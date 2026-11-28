@@ -23,6 +23,7 @@ import { AiBadge } from './AiPanel.tsx';
 import { book, type Amounts, type HireChoice, type HiredAgent, type Mode } from './runner.ts';
 import { hiredName, money } from './hiredText.ts';
 import { setLimits, setSession, setStopLoss, type SendResult } from './account.ts';
+import { WaitDots } from './motion.tsx';
 
 const AMOUNT = /^\d+(\.\d{1,6})?$/;
 
@@ -210,7 +211,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
     <Modal title={editing ? t.hsEditTitle(name) : t.hsTitle(name)} onClose={onClose} actions={<>
       <button className="btn-text" onClick={onClose} disabled={busy > 0}>{t.cancel}</button>
       <button className={editing ? 'btn-primary' : 'btn-primary hire'} disabled={!valid || busy > 0 || (editing && !changed)} onClick={() => void go()}>
-        {busy ? t.hsStep(busy, steps) : editing ? t.hsSave : steps ? t.hsHireSave : t.hsHire}
+        {busy ? <><WaitDots />{t.hsStep(busy, steps)}</> : editing ? t.hsSave : steps ? t.hsHireSave : t.hsHire}
       </button>
     </>}>
       <div className="hire">

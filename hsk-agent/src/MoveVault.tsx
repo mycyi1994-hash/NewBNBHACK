@@ -10,6 +10,7 @@ import { limitsText, sendNote, type VaultInfo } from './parts.tsx';
 import { useT } from './i18n.ts';
 import { Icon } from './Icons.tsx';
 import { useToast } from './ui.tsx';
+import { Tick, WaitDots } from './motion.tsx';
 
 const money = (s?: string | number) => { const v = Number(s); return (Number.isFinite(v) ? v : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 const AMOUNT = /^\d+(\.\d{1,6})?$/;
@@ -41,6 +42,12 @@ export default function MoveVault({ vault, onReload, compact }: { vault: VaultIn
   // The server's next answer ends the wait; so does ten seconds without one.
   useEffect(() => { setBusy((b) => (b === 'wait' ? null : b)); }, [vault]);
   useEffect(() => { if (busy !== 'wait') return; const x = setTimeout(() => setBusy(null), 10_000); return () => clearTimeout(x); }, [busy]);
+  // A step that finished while the card was open: its tick draws and the line runs on to the next one. A step that
+  // was already done when the card appeared just shows its tick.
+  const stepNow = stepOf(stage) ?? 0;
+  const stepSeen = useRef(stepNow);
+  const [fresh, setFresh] = useState(0);
+  useEffect(() => { if (stepSeen.current > 0 && stepNow > stepSeen.current) setFresh(stepSeen.current); stepSeen.current = stepNow; }, [stepNow]);
   if (!vault || !stage) return null;
   if (stage === 'putIn' && busy === null && isLater(vault.vault)) return null;
 
@@ -109,9 +116,10 @@ export default function MoveVault({ vault, onReload, compact }: { vault: VaultIn
         {t.mvSteps.map((s, i) => {
           const n = i + 1;
           return (
-            <li key={s} className={n < step ? 'done' : n === step ? 'on' : ''} aria-current={n === step ? 'step' : undefined}>
-              <span aria-hidden>{n < step ? <Icon name="check" size={14} /> : n}</span>
-              <div className="move-step"><b>{s}</b>{notes[i] && <small>{notes[i]}</small>}</div>
+            <li key={s} className={n < step ? 'done' : n === step ? 'on' : ''} aria-current={n === step ? 'step' : undefined} data-wait={n === step && working ? '' : undefined} data-fresh={n === fresh ? '' : undefined}>
+              <span aria-hidden>{n < step ? (n === fresh ? <Tick size={14} /> : <Icon name="check" size={14} />) : n}</span>
+              {/* the step in progress says it is waiting (on Moa, the wallet or the chain) with three calm dots */}
+              <div className="move-step"><b>{s}{n === step && working && <WaitDots />}</b>{notes[i] && <small>{notes[i]}</small>}</div>
             </li>
           );
         })}

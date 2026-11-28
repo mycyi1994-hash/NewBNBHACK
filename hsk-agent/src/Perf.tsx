@@ -11,6 +11,7 @@ import { markColor } from './Mark.tsx';
 import { LIST_TIERS, byMerit, periodResult, tierOf, type Agent, type ListTier, type Period } from './agents.ts';
 import { useT, type Strings } from './i18n.ts';
 import { lineKind, stakeOf, verdictOf, vsHold, won, type Verdict } from './vsHold.ts';
+import { CountTo, Reveal, SlidePill } from './motion.tsx';
 
 export type PeriodDays = 90 | 365 | 1095;
 export const PERIODS: PeriodDays[] = [90, 365, 1095];
@@ -49,6 +50,7 @@ export function PeriodSwitch({ value, onChange }: { value: PeriodDays; onChange:
   const { t } = useT();
   return (
     <div className="pf-switch" role="group" aria-label={t.pfPeriod}>
+      <SlidePill dep={value} />
       {PERIODS.map((p) => <button key={p} className={value === p ? 'on' : ''} aria-pressed={value === p} onClick={() => onChange(p)}>{t.pfName[p]}</button>)}
     </div>
   );
@@ -80,7 +82,10 @@ export function VsHold({ r }: { r: { total: number; hold: number } }) {
   return <span className={`pf-vs ${v}${v === 'ahead' && !up ? ' down' : ''}`}>{t.pfVs(`${diff > 0 ? '+' : '−'}${amt}`)}</span>;
 }
 
-/** The hero: "1년 · 100만원 맡겼다면", the agent's money, then "그냥 보유 …". Same slot and size up or down. */
+/**
+ * The hero: "1년 · 100만원 맡겼다면", the agent's money, then "그냥 보유 …". Same slot and size up or down.
+ * Inside a Reveal the amount counts up from what was put in, and travels to the new figure when the period changes.
+ */
 export function MoneyHero({ a, period, size = 'md' }: { a: Agent; period: PeriodDays; size?: 'md' | 'lg' | 'sm' }) {
   const { t, lang } = useT();
   const r = periodResult(a, period), stake = stakeOf(lang);
@@ -88,7 +93,7 @@ export function MoneyHero({ a, period, size = 'md' }: { a: Agent; period: Period
   return (
     <div className={`pf-hero ${size}`}>
       <small>{t.pfIf(t.pfName[period], won(lang, stake))}</small>
-      <b>{won(lang, stake * (1 + r.total))}</b>
+      <b><CountTo value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /></b>
       <span className="pf-hold">{t.pfHold(won(lang, stake * (1 + r.hold)))}<VsHold r={r} /></span>
     </div>
   );
@@ -101,7 +106,7 @@ export function HoldRow({ coin, a, period }: { coin: string; a: Agent | undefine
   return (
     <li className="pf-holdrow">
       <span className="pf-holdrow-name">{t.pfHoldName(coin)}</span>
-      <span className="pf-holdrow-v">{r ? won(lang, stakeOf(lang) * (1 + r.hold)) : '—'}</span>
+      <span className="pf-holdrow-v">{r ? <CountTo className="end" value={stakeOf(lang) * (1 + r.hold)} format={(v) => won(lang, v)} /> : '—'}</span>
     </li>
   );
 }
@@ -154,22 +159,24 @@ export function HoldLine({ groups, period, className }: { groups: { tier: ListTi
 /**
  * One agent as a list row: mark, name with a live dot, its one line, its own money for the period and how that
  * compares with just holding; the list ends with just holding as a row. No rank. `pending` shows the
- * row before its number is worked out, with only the number shimmering.
+ * row before its number is worked out, with only the number shimmering. When the row first comes into view its
+ * amount counts up from what was put in and the badge lands after it; a change of period carries both.
  */
-export function AgentRow({ a, period, onOpen, hire, pending }: { a: Pick<Agent, 'rule' | 'base' | 'made' | 'live' | 'kind'> & Partial<Agent>; period: PeriodDays; onOpen?: () => void; hire?: ReactNode; pending?: boolean }) {
+export function AgentRow({ a, period, onOpen, hire, pending, scope = 'list' }: { a: Pick<Agent, 'rule' | 'base' | 'made' | 'live' | 'kind'> & Partial<Agent>; period: PeriodDays; onOpen?: () => void; hire?: ReactNode; pending?: boolean; /** Which list this row is in: its count-up plays once per list per page view. */ scope?: string }) {
   const { t, lang } = useT();
   const r = !pending && a.equity && a.bench ? periodResult(a as Agent, period) : undefined;
+  const stake = stakeOf(lang);
   return (
-    <li className="ar-row" style={{ '--fam': markColor(a.rule) } as CSSProperties}>
+    <Reveal as="li" className="ar-row" k={pending ? undefined : `${scope}-${a.id}`} dep={period} data-agent={a.id} style={{ '--fam': markColor(a.rule) } as CSSProperties}>
       <button className="ar-open" onClick={onOpen} disabled={!onOpen}>
         <Face rule={a.rule} base={a.base} size="md" />
         <span className="ar-main">
           <b>{a.made?.name ?? `${a.base} ${t.agNick[a.rule]}`}{a.live && a.kind === 'position' && <i className="ar-live" aria-label={t.frHolding} />}</b>
           <small>{a.made ? '' : t.agPlain[a.rule]}</small>
         </span>
-        <span className="ar-num">{pending ? <span className="skel ar-skel" /> : r ? <>{won(lang, stakeOf(lang) * (1 + r.total))}<VsHold r={r} /></> : '—'}</span>
+        <span className="ar-num">{pending ? <span className="skel ar-skel" /> : r ? <><CountTo className="end" value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /><VsHold r={r} /></> : '—'}</span>
       </button>
       {hire}
-    </li>
+    </Reveal>
   );
 }

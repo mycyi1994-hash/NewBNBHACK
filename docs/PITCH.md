@@ -38,8 +38,8 @@ deposit first) and can always see what it did and why.
 
 1. **Vault version 3** (factory on mainnet since 28 Nov 2026; moving every wallet to it): a 10-minute average price floor, agent sessions with an
    expiry, per-agent budgets on-chain, a guardian halt, creator fees.
-2. **A track record for Moa AI:** its paper result and its real trades accumulate from the first decision; publish
-   them monthly, next to holding.
+2. **A track record for Moa AI:** its paper result, a day-later grade of every decision (in the app today) and its
+   real trades accumulate from the first decision; publish them monthly, next to holding.
 3. **An agent market with creators:** shared agents with an on-chain fee the hirer approves.
 4. **An audit** before any marketing of real money, and more HSK Chain venues as liquidity grows.
 

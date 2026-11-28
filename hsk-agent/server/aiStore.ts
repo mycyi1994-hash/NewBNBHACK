@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Asset } from '../src/intent.ts';
-import { AI_EVERY_MS, COINS, paperTrack, type AiDecision, type AiFeed, type AiState } from '../src/aiPilot.ts';
+import { AI_EVERY_MS, COINS, gradeAll, paperTrack, type AiDecision, type AiFeed, type AiState } from '../src/aiPilot.ts';
 
 export const KEEP = 3000;
 export const aiFile = (env: Record<string, string | undefined>) => join(env.MOA_DATA_DIR || './data', 'ai-decisions.json');
@@ -43,7 +43,10 @@ export function openAiStore(file?: string): AiStore {
       const all = list(asset);
       // An AI that is off is off, not failing: the feed names trouble only while it is deciding.
       const t = state === 'on' ? trouble(asset) : undefined;
-      return { asset, state, every: AI_EVERY_MS, model, ...(t ? { trouble: t } : {}), decisions: all.slice(-Math.max(1, Math.min(200, n))), paper: paperTrack(all), count: all.length };
+      const { grades, score } = gradeAll(all);
+      const decisions = all.slice(-Math.max(1, Math.min(200, n)));
+      const shown = Object.fromEntries(decisions.filter((d) => grades.has(d.hash)).map((d) => [d.hash, grades.get(d.hash)!]));
+      return { asset, state, every: AI_EVERY_MS, model, ...(t ? { trouble: t } : {}), decisions, paper: paperTrack(all), ...(score ? { score, grades: shown } : {}), count: all.length };
     },
   };
 }

@@ -10,6 +10,7 @@ import { useT } from './i18n.ts';
 import { Icon } from './Icons.tsx';
 import { CopyAddress, CopyButton, Modal, useToast } from './ui.tsx';
 import Qr from './Qr.tsx';
+import { WaitDots } from './motion.tsx';
 
 const money = (s?: string | number) => { const v = Number(s); return (Number.isFinite(v) ? v : 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 const qty = (s: string) => { const v = Number(s); return v >= 1 ? v.toLocaleString('en-US', { maximumFractionDigits: 4 }) : v.toPrecision(4).replace(/\.?0+$/, ''); };
@@ -195,7 +196,7 @@ function Deposit({ vault, onClose, onDone }: { vault: VaultInfo; onClose: () => 
   return (
     <Modal title={t.dpTitle} onClose={onClose} actions={<>
       <button className="btn-text" onClick={onClose}>{t.close}</button>
-      <button className="btn-primary" disabled={!valid || tooMuch || busy} onClick={() => void go()}>{busy ? t.txWaiting : t.dpSend(valid ? money(amount) : '')}</button>
+      <button className="btn-primary" disabled={!valid || tooMuch || busy} onClick={() => void go()}>{busy ? <><WaitDots />{t.txWaiting}</> : t.dpSend(valid ? money(amount) : '')}</button>
     </>}>
       <div className="fund">
         <p className="fund-lead">{t.dpLead}</p>
@@ -253,7 +254,7 @@ function Withdraw({ vault, owner, onClose, onDone }: { vault: VaultInfo; owner: 
   return (
     <Modal title={t.wdTitle} onClose={onClose} actions={<>
       <button className="btn-text" onClick={onClose}>{t.close}</button>
-      <button className="btn-primary" disabled={!valid || busy} onClick={() => void go()}>{busy ? t.txWaiting : t.wdSend}</button>
+      <button className="btn-primary" disabled={!valid || busy} onClick={() => void go()}>{busy ? <><WaitDots />{t.txWaiting}</> : t.wdSend}</button>
     </>}>
       <div className="fund">
         {!token ? <p className="fund-lead">{t.wdNothing}</p> : (
@@ -337,7 +338,7 @@ function Limits({ vault, onClose, onDone }: { vault: VaultInfo; onClose: () => v
   return (
     <Modal title={t.lmTitle} onClose={onClose} actions={<>
       <button className="btn-text" onClick={onClose}>{t.close}</button>
-      <button className="btn-primary" disabled={!valid || same || !!busy} onClick={() => void run('save', saveAll, t.lmSaved)}>{busy === 'save' ? t.txWaiting : t.lmSave}</button>
+      <button className="btn-primary" disabled={!valid || same || !!busy} onClick={() => void run('save', saveAll, t.lmSaved)}>{busy === 'save' ? <><WaitDots />{t.txWaiting}</> : t.lmSave}</button>
     </>}>
       <div className="lim">
         <p className="lim-now"><Icon name="shield" size={14} />{t.lmNow(`${limitsText(t, vault)}${vault.stopLossBps ? ` · ${t.lmStopShort(String(vault.stopLossBps / 100))}` : ''}`)}</p>
@@ -360,7 +361,7 @@ function Limits({ vault, onClose, onDone }: { vault: VaultInfo; onClose: () => v
         {!order && <p className="fund-note warn">{t.lmBad}</p>}
         <div className="lim-lock">
           <div><b>{vault.paused ? t.lmLocked : t.lmLock}</b><small>{t.lmLockNote}</small></div>
-          <button className="btn" disabled={!!busy} onClick={() => void run('lock', () => setPaused(vault.net!, vault.vault!, !vault.paused), vault.paused ? t.lmUnlocked : t.lmLocked)}>{busy === 'lock' ? t.txWaiting : vault.paused ? t.lmUnlock : t.lmLock}</button>
+          <button className="btn" disabled={!!busy} onClick={() => void run('lock', () => setPaused(vault.net!, vault.vault!, !vault.paused), vault.paused ? t.lmUnlocked : t.lmLocked)}>{busy === 'lock' ? <><WaitDots />{t.txWaiting}</> : vault.paused ? t.lmUnlock : t.lmLock}</button>
         </div>
         {error && <p className="fund-note warn">{error}</p>}
         <p className="fund-note">{!limitsSame && !stopSame ? t.hsWallet(2) : t.dpGas}</p>

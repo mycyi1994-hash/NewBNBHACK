@@ -13,7 +13,7 @@ import { AiAlso } from './AiRow.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { Quote } from './market.ts';
 import { useT } from './i18n.ts';
-import { SlidePill } from './motion.tsx';
+import { SlidePill, Tick } from './motion.tsx';
 import { Icon as SIcon, Spark } from './Icons.tsx';
 import { limitsText, type VaultInfo } from './parts.tsx';
 import { parseOrder, parseVaultChange, type ChatOrder, type VaultChange } from './chatOrders.ts';
@@ -787,7 +787,7 @@ function OrderCard({ h, orderId, sending, vault, onApprove, onDecline }: {
       )}
       {outcome?.k === 'filled' && (
         <div className="receipt-mini ok">
-          <span className="rc-ic" aria-hidden><SIcon name="check" size={14} /></span>
+          <span className="rc-ic" aria-hidden><Tick size={14} /></span>
           <b>{t.receiptOk}</b>
           <span>{outcome.fill.side === 'buy' ? t.filledBuy(money(outcome.fill.usd), qtyText(outcome.fill.qty), h.asset) : t.filledSell(qtyText(outcome.fill.qty), h.asset, money(outcome.fill.usd))}</span>
           {outcome.fill.explorerUrl && <a href={outcome.fill.explorerUrl} target="_blank" rel="noreferrer">{t.viewTx} ↗</a>}
@@ -894,7 +894,7 @@ function Receipt({ x }: { x: Exec }) {
   const { t } = useT();
   return (
     <div className={`receipt-mini ${x.ok ? 'ok' : 'fail'}`}>
-      <span className="rc-ic" aria-hidden><SIcon name={x.ok ? 'check' : 'close'} size={14} /></span>
+      <span className="rc-ic" aria-hidden>{x.ok ? <Tick size={14} /> : <SIcon name="close" size={14} />}</span>
       <b>{x.ok ? t.receiptOk : t.receiptFail}</b>
       <span>{x.request.side === 'buy' ? t.buy : t.sell} {x.request.asset} · ${x.request.amount}{x.reason ? ` · ${x.reason}` : ''}</span>
       {x.txHash && <code className="rc-tx">{x.txHash.slice(0, 8)}…{x.txHash.slice(-6)}</code>}

@@ -12,7 +12,7 @@ import { defaultPlan, type LpPlan } from './lp.ts';
 import { strategyPlan } from './lpStrategies.ts';
 import type { VaultInfo } from './parts.tsx';
 import { useT } from './i18n.ts';
-import { RollNum, SlidePill } from './motion.tsx';
+import { reduced, RollNum, SlidePill } from './motion.tsx';
 import { StateBox } from './ui.tsx';
 import { INTERVAL_SECONDS, type MadeSpec } from './spec.ts';
 import { LEAD_DAYS, SPEEDS, useReplay, type Replay } from './replay.ts';
@@ -457,6 +457,13 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
     const byTime = new Map(candles.map((x) => [x.time, x]));
     const CLUSTER_PX = 24, LABELS = 3;
     let raf = 0, sig = '';
+    // A mark drops onto its candle the first time it is shown: all of them, left to right, when the study opens, and
+    // each new one as a replay reaches it. `born` is when each mark's drop starts, so a rebuild of the layer in the
+    // middle (the chart still settling) continues the drop instead of restarting or cutting it. Panning and zooming
+    // show marks that were already there: those do not move.
+    const DROP_MS = 320, still = reduced();
+    const born = new Map<string, number>();
+    const idOf = (b: Badge) => `${b.time}-${b.side}`;
     const node = (cls: string, mark: string, text?: string, tip?: string) => {
       const n = document.createElement('span');
       n.className = cls;
@@ -491,6 +498,8 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
       let left = LABELS - groups.filter((g) => g[0].b.side === 'note').length;
       const lastTrade = [...groups].reverse().find((g) => g.length === 1 && g[0].b.side !== 'note');
       const out: HTMLElement[] = [];
+      const at = performance.now(), opening = born.size === 0;
+      let fresh = 0;
       for (const g of groups) {
         let n: HTMLElement;
         if (g.length > 1) {
@@ -503,6 +512,12 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
           const words = b.side === 'note' || (g === lastTrade && left-- > 0);
           n = node(`cb cb-${b.side}${words ? '' : ' mini'}`, b.side === 'buy' ? '▲' : b.side === 'sell' ? '▼' : '•', words ? b.text : undefined, words ? undefined : b.text);
           n.style.left = `${x}px`; n.style.top = `${y}px`;
+        }
+        if (!still) {
+          const isNew = g.some((x) => !born.has(idOf(x.b)));
+          const t0 = isNew ? at + (opening ? 150 : 0) + Math.min(fresh++ * 25, 300) : Math.max(...g.map((x) => born.get(idOf(x.b))!));
+          for (const x of g) if (!born.has(idOf(x.b))) born.set(idOf(x.b), t0);
+          if (at < t0 + DROP_MS) { n.classList.add('drop'); n.style.animationDelay = `${Math.round(t0 - at)}ms`; }
         }
         out.push(n);
       }

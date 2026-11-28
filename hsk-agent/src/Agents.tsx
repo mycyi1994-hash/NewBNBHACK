@@ -8,7 +8,7 @@
 // "Hire" opens the hire sheet over this page; a row or a card title hands the agent to Moa on the right. Every
 // number comes from each agent's own curves; nothing is invented, so there are no followers or subscriber counts.
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
-import { SlidePill } from './motion.tsx';
+import { MorphPaths, Reveal, SlidePill } from './motion.tsx';
 import { StateBox } from './ui.tsx';
 import { useT } from './i18n.ts';
 import { AiSection } from './AiPanel.tsx';
@@ -18,6 +18,7 @@ import { CoinMark } from './CoinMark.tsx';
 import { markColor } from './Mark.tsx';
 import { Icon, Spark } from './Icons.tsx';
 import { SharedMarket } from './Shared.tsx';
+import type { Pt } from './tween.ts';
 import { AgentRow, AsOf, byTier, FOLDED, HoldLine, HoldRow, MoneyHero, PeriodMarks, PeriodSwitch, usePeriod, won, stakeOf, periodResult, type PeriodDays, type ListTier } from './Perf.tsx';
 
 type Tab = 'top' | 'market' | 'people';
@@ -40,14 +41,20 @@ function CardChart({ a, days }: { a: Agent; days: PeriodDays }) {
   const e0 = eq[0].value || 1, b0 = bn[0]?.value || 1;
   const ev = eq.map((p) => p.value / e0), bv = bn.map((p) => p.value / b0);
   const lo = Math.min(...ev, ...bv), hi = Math.max(...ev, ...bv), span = hi - lo || 1;
-  const line = (vs: number[]) => vs.map((v, i) => `${i ? 'L' : 'M'}${((i / (vs.length - 1)) * W).toFixed(1)},${(H - 4 - ((v - lo) / span) * (H - 8)).toFixed(1)}`).join('');
+  const y = (v: number) => H - 4 - ((v - lo) / span) * (H - 8);
+  const line = (vs: number[]) => vs.map((v, i) => `${i ? 'L' : 'M'}${((i / (vs.length - 1)) * W).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const at = (vs: number[]) => (): Pt[] => vs.map((v, i) => [(i / (vs.length - 1)) * W, y(v)]);
   const d = line(ev);
+  // The curve is drawn left to right when the card first comes into view (the stylesheet, under the card's
+  // data-m), and travels to its new shape when the period changes (MorphPaths).
   return (
     <div className="mc-chart">
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden className={ev[ev.length - 1] >= 1 ? 'up' : 'down'}>
-        {bv.length > 1 && <path className="hold" d={line(bv)} fill="none" vectorEffect="non-scaling-stroke" />}
-        <path className="area" d={`${d}L${W},${H}L0,${H}Z`} />
-        <path className="draw line" pathLength={1} d={d} fill="none" vectorEffect="non-scaling-stroke" />
+        <MorphPaths w={W} curves={[
+          ...(bv.length > 1 ? [{ className: 'hold', d: line(bv), pts: at(bv), fill: 'none', vectorEffect: 'non-scaling-stroke' as const }] : []),
+          { className: 'area', d: `${d}L${W},${H}L0,${H}Z`, pts: at(ev), floor: H },
+          { className: 'line', d, pts: at(ev), fill: 'none', vectorEffect: 'non-scaling-stroke' as const },
+        ]} />
       </svg>
     </div>
   );
@@ -60,7 +67,7 @@ function CardChart({ a, days }: { a: Agent; days: PeriodDays }) {
 function MarketCard({ a, period, starred, onStar, onOpen, onHire }: { a: Agent; period: PeriodDays; starred: boolean; onStar: () => void; onOpen: (a: Agent) => void; onHire: (a: Agent) => void }) {
   const { t } = useT();
   return (
-    <article className={`mc${a.runnable ? '' : ' signal-only'}`} style={{ '--fam': markColor(a.rule) } as CSSProperties}>
+    <Reveal as="article" k={`card-${a.id}`} dep={period} className={`mc${a.runnable ? '' : ' signal-only'}`} style={{ '--fam': markColor(a.rule) } as CSSProperties}>
       <header className="mc-top">
         <button className="mc-title" onClick={() => onOpen(a)}>
           <Face rule={a.rule} base={a.base} size="lg" />
@@ -82,7 +89,7 @@ function MarketCard({ a, period, starred, onStar, onOpen, onHire }: { a: Agent; 
         <button className="mp-run ghost" onClick={() => onOpen(a)}>{t.mpMore}</button>
         <button className="mp-run" onClick={() => onHire(a)} disabled={!a.runnable}>{t.acHire}</button>
       </footer>
-    </article>
+    </Reveal>
   );
 }
 
@@ -172,8 +179,8 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
           <HoldLine groups={glance} period={period} className="mp-empty" />
           {glance.map((g) => (
             <TierBlock key={g.tier} tier={g.tier} n={g.agents.length}>
-              <ol className="tp-list">
-                {g.agents.map((a) => <AgentRow key={a.id} a={a} period={period} onOpen={() => onOpen(a)} />)}
+              <ol className="tp-list stagger">
+                {g.agents.map((a) => <AgentRow key={a.id} a={a} period={period} scope="glance" onOpen={() => onOpen(a)} />)}
                 <HoldRow coin={board} a={holdOf(g.agents)} period={period} />
               </ol>
             </TierBlock>
@@ -202,7 +209,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
           {!q.trim() && <HoldLine groups={groups} period={period} className="mp-empty" />}
           {groups.map((g) => (
             <TierBlock key={g.tier} tier={g.tier} n={g.agents.length}>
-              <div className="mp-grid stagger">{g.agents.map((a) => <MarketCard key={a.id} a={a} period={period} starred={stars.has(a.id)} onStar={() => star(a.id)} onOpen={onOpen} onHire={onHire} />)}</div>
+              <div className="mp-grid">{g.agents.map((a) => <MarketCard key={a.id} a={a} period={period} starred={stars.has(a.id)} onStar={() => star(a.id)} onOpen={onOpen} onHire={onHire} />)}</div>
             </TierBlock>
           ))}
           {agents && !shown.length && <p className="mp-empty">{t.mpNone}</p>}

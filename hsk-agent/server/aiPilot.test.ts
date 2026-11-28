@@ -121,6 +121,7 @@ test('decisions persist in MOA_DATA_DIR and come back after a restart', async ()
   const f = again.feed('ETH', 'on', 'claude-sonnet-5-5', 10);
   assert.equal(f.count, 1);
   assert.equal(f.paper?.since, NOW);
+  assert.deepEqual({ graded: f.score?.graded, waiting: f.score?.waiting, grades: f.grades }, { graded: 0, waiting: 1, grades: {} }, 'one decision, not a day old: on the scorecard as waiting, no grade');
 });
 
 const OWNER = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';

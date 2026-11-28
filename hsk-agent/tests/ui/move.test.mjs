@@ -76,6 +76,27 @@ describe('moving to a new vault', () => {
     await done();
   });
 
+  test('the step in progress says it is waiting; when it is done its tick is drawn and the next step lights up', async () => {
+    let state = STATES.make;
+    const { page, errors, done } = await at('desktop', () => state);
+    await page.route('**/api/vault/upgrade', async (r) => { await new Promise((ok) => setTimeout(ok, 1_200)); state = STATES.takeOut; return r.fulfill({ json: { ok: true, vault: NEW, made: true, from: OLD, paused: 0 } }); });
+    const card = page.locator('.vault-card .move');
+    await card.waitFor({ timeout: 15_000 });
+    assert.equal(await card.locator('.pf-steps li[data-wait]').count(), 0, 'nothing waits before the press');
+    assert.equal(await card.locator('.pf-steps .tick').count(), 0);
+    await card.locator('.move-go').click({ timeout: 15_000 });
+    // While Moa makes the vault: step 1, and only step 1, shows that it is waiting.
+    await card.locator('.pf-steps li.on[data-wait] .dots.wait').waitFor({ timeout: 5_000 });
+    assert.equal(await card.locator('.pf-steps li[data-wait]').count(), 1);
+    assert.deepEqual(await steps(card), ['on', '', ''], 'the steps themselves have not moved yet');
+    await page.waitForFunction(() => document.querySelectorAll('.vault-card .move .pf-steps li.done').length === 1, null, { timeout: 15_000 });
+    assert.deepEqual(await steps(card), ['done', 'on', '']);
+    assert.equal(await card.locator('.pf-steps li.done[data-fresh] .tick').count(), 1, 'the step finished just now draws its tick');
+    assert.equal(await card.locator('.pf-steps li[data-wait]').count(), 0, 'and nothing waits any more');
+    assert.deepEqual(errors, []);
+    await done();
+  });
+
   test('coming back with the old vault emptied is step 3, with the wallet\'s USDT offered', async () => {
     const { page, errors, done } = await at('desktop', () => STATES.putIn);
     const card = page.locator('.vault-card .move');

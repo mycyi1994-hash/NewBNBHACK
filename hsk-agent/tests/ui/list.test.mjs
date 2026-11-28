@@ -3,7 +3,7 @@
 // marked "recommended".
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { close, go, open } from './helpers.mjs';
+import { close, go, open, settled } from './helpers.mjs';
 
 after(close);
 
@@ -36,6 +36,7 @@ describe('the list under the chart', () => {
       for (let p = 0; p < 3; p++) {
         await page.locator('.tdock-head .pf-switch button').nth(p).click();
         await page.waitForTimeout(300);
+        await settled(page);   // the amounts have finished travelling to the new period
         const lists = await readLists(page);
         assert.ok(lists.length >= 1 && lists[0].rows.length >= 1, 'the list is there');
         let seen = 0, ahead = 0;
@@ -114,6 +115,7 @@ describe('the list under the chart', () => {
     // Above Moa's default.
     const [aiY, firstY] = await Promise.all([ai.boundingBox(), page.locator('.tk-agents div.tk-tier .ar-row').first().boundingBox()]);
     assert.ok(aiY.y < firstY.y, 'above the default');
+    await settled(page);   // the share has finished counting up
     const text = await ai.innerText();
     assert.match(text, /Moa AI/);
     assert.match(text, /every 4 hours/);

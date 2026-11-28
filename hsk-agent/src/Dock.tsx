@@ -21,11 +21,12 @@ import type { IconName } from './Icons.tsx';
 import { fmtPrice } from './market.ts';
 import { useT } from './i18n.ts';
 import { Icon, Spark } from './Icons.tsx';
-import { SlidePill } from './motion.tsx';
+import { CountTo, go, MorphPaths, Reveal, SlidePill } from './motion.tsx';
+import type { Pt } from './tween.ts';
 import { StateBox } from './ui.tsx';
 import SpreadPanel from './SpreadPanel.tsx';
 import { AiRow } from './AiRow.tsx';
-import { AgentRow, AsOf, byTier, FOLDED, HoldLine, HoldRow, PERIODS, PeriodSwitch, periodResult, usePeriod, verdictOf, VERDICT_MARK, type PeriodDays } from './Perf.tsx';
+import { AgentRow, AsOf, byTier, FOLDED, HoldLine, HoldRow, PERIODS, PeriodSwitch, periodResult, usePeriod, verdictOf, VERDICT_MARK, type ListTier, type PeriodDays } from './Perf.tsx';
 import OnchainPanel from './OnchainPanel.tsx';
 import { ASSETS } from './intent.ts';
 import { feeText } from './share.ts';
@@ -107,6 +108,9 @@ export function moneyText(lang: 'ko' | 'en', v: number, short = false): string {
   return `${man.toLocaleString('ko-KR', { maximumFractionDigits: short || Math.abs(man) >= 1000 ? 0 : 1 })}만${short ? '' : '원'}`;
 }
 
+/** A whole percent with its sign: "+12%", "−7%", "0%". */
+const signedPct = (v: number) => { const n = Math.round(v); return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)}%`; };
+
 /** Where the backtest stands on a day (the replay's cursor), or at its end: the agent's value and holding's, as multiples of the start. */
 export function standing(a: Agent, cursor: number | null) {
   const last = a.equity.length - 1;
@@ -148,6 +152,7 @@ function Curves({ a, peers, upto, label, onPick }: { a: Agent; peers: Agent[]; u
   const lo = Math.min(1, ...all.map((p) => p.value)), hi = Math.max(1, ...all.map((p) => p.value)), span = hi - lo || 1;
   const yOf = (v: number) => H - 3 - ((v - lo) / span) * (H - 6);
   const d = (pts: { time: number; value: number }[]) => pts.filter((p) => upto === null || p.time <= upto).map((p, i) => `${i ? 'L' : 'M'}${(((p.time - t0) / (t1 - t0 || 1)) * W).toFixed(1)},${yOf(p.value).toFixed(1)}`).join('');
+  const xy = (pts: { time: number; value: number }[]): Pt[] => pts.map((p) => [((p.time - t0) / (t1 - t0 || 1)) * W, yOf(p.value)]);
   const base = yOf(1);
   // Three amounts on the side: the most it was worth, what was put in, the least.
   const marks = [hi, 1, lo].filter((v, i, xs) => i === 1 ? Math.abs(yOf(1) - yOf(hi)) > 16 && Math.abs(yOf(1) - yOf(lo)) > 16 : xs.indexOf(v) === i);
@@ -161,8 +166,13 @@ function Curves({ a, peers, upto, label, onPick }: { a: Agent; peers: Agent[]; u
             <path d={d(o.pts)} className="bt-peer-line" fill="none" vectorEffect="non-scaling-stroke" />
           </g>
         ))}
-        <path d={d(a.bench)} className="bt-hold" fill="none" vectorEffect="non-scaling-stroke" />
-        <path d={d(a.equity)} className="bt-agent" fill="none" vectorEffect="non-scaling-stroke" />
+        {/* A change of period carries the two lines to their new shapes; a replay redraws them day by day. */}
+        {upto === null ? (
+          <MorphPaths w={W} curves={[
+            { className: 'bt-hold', d: d(a.bench), pts: () => xy(a.bench), fill: 'none', vectorEffect: 'non-scaling-stroke' },
+            { className: 'bt-agent', d: d(a.equity), pts: () => xy(a.equity), fill: 'none', vectorEffect: 'non-scaling-stroke' },
+          ]} />
+        ) : <><path d={d(a.bench)} className="bt-hold" fill="none" vectorEffect="non-scaling-stroke" /><path d={d(a.equity)} className="bt-agent" fill="none" vectorEffect="non-scaling-stroke" /></>}
       </svg>
       {marks.map((v) => <span key={v} className={`bt-axis${v === 1 ? ' start' : ''}`} style={{ top: `${(yOf(v) / H) * 100}%` }}>{label(v)}</span>)}
     </div>
@@ -254,6 +264,7 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
   const conds = a.made ?? (a.rule !== 'made' ? TEMPLATES[a.rule] : undefined);
   const cash = usePrincipal(lang);
   const m = (mult: number, short = false) => moneyText(lang, cash.amount * mult, short);
+  const money = (v: number) => moneyText(lang, v);
   const [pre, post] = t.btIf('\u0000', a.kind === 'collect').split('\u0000');
   const p = profile(a);
   // The three periods are the switch: the hero and the curve follow the one picked (the page's period to start with).
@@ -267,7 +278,7 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
   const dir = now.eq > 1.0005 ? 'up' : now.eq < 0.9995 ? 'down' : 'flat';
   const steady = a.sharpe >= 1 ? 'hi' : a.sharpe >= 0.4 ? 'mid' : 'lo';
   return (
-    <div className="bt v2" key={a.id}>
+    <Reveal className="bt v2" key={a.id} dep={`${win}-${cash.at}`}>
       <section className="dt-main">
         <div className="dt-who">
           <Face rule={a.rule} base={a.base} size="lg" />
@@ -289,8 +300,9 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
             </select>
             {post}
           </small>
-          <div className="dt-bar me"><span className="dt-bar-name">{a.made?.name ?? t.agNick[a.rule]}</span><i style={{ width: `${(now.eq / top) * 100}%` }} /><b className={dir}>{m(now.eq)}<em aria-hidden>{dir === 'up' ? '▲' : dir === 'down' ? '▼' : ''}</em></b></div>
-          <div className="dt-bar hold"><span className="dt-bar-name">{t.acHold}</span><i style={{ width: `${(now.hold / top) * 100}%` }} /><b>{m(now.hold)}</b></div>
+          {/* The two bars grow from nothing and the amounts count up from what was put in; a period change carries them. */}
+          <div className="dt-bar me"><span className="dt-bar-name">{a.made?.name ?? t.agNick[a.rule]}</span><i style={{ width: `${(now.eq / top) * 100}%` }} /><b className={dir}><CountTo value={cash.amount * now.eq} from={cash.amount} format={money} still={live} /><em aria-hidden>{dir === 'up' ? '▲' : dir === 'down' ? '▼' : ''}</em></b></div>
+          <div className="dt-bar hold"><span className="dt-bar-name">{t.acHold}</span><i style={{ width: `${(now.hold / top) * 100}%` }} /><b><CountTo value={cash.amount * now.hold} from={cash.amount} format={money} still={live} /></b></div>
         </div>
 
         <div className="dt-cells" role="group" aria-label={t.pfPeriod}>
@@ -299,7 +311,7 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
             return (
               <button key={d} className={`dt-cell${win === d && !live ? ' on' : ''} ${v ?? ''}`} disabled={!x || live} aria-pressed={win === d} onClick={() => setPagePeriod(d)}>
                 <small>{t.pfName[d]}</small>
-                <b>{x ? `${x.total > 0 ? '+' : x.total < 0 ? '−' : ''}${Math.abs(Math.round(x.total * 100))}%` : '—'}</b>
+                <b>{x ? <CountTo value={Math.round(x.total * 100)} from={0} format={signedPct} /> : '—'}</b>
                 <em data-tip={v ? t.pfVerdict[v] : t.pfNoData}>{v ? `${VERDICT_MARK[v]} ${t.pfVerdictShort[v]}` : t.pfNoData}</em>
               </button>
             );
@@ -398,11 +410,13 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
           </details>
         </details>
       </section>
-    </div>
+    </Reveal>
   );
 }
 
 type Tab = 'mine' | 'top' | 'spread' | 'chain' | 'bt' | 'swaps';
+/** A person taking hold of a list: after any of these it is theirs to scroll. */
+const HANDS = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 
 const LP_ICON: Record<LpStrategy['goal'], IconName> = { buy: 'dip', sell: 'trend', both: 'collect' };
 
@@ -454,6 +468,42 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
   const tiered = useMemo(() => byTier(all), [all]);
   const ranked = tiered.flatMap((g) => g.agents);
   const holdAgent = all.find((a) => periodResult(a, pPeriod));
+  // Tabs fade through (motion.tsx go). Opening an agent carries its mark from its row to the detail view's title,
+  // and closing carries it back to that row, with the list scrolled where it was.
+  const body = useRef<HTMLDivElement>(null);
+  const listAt = useRef(0);
+  // The folded tiers the user opened, for this market: they are still open when the detail view closes.
+  const [unfolded, setUnfolded] = useState<{ key: string; tiers: ListTier[] }>({ key: '', tiers: [] });
+  const marketKey = `${venue}-${coin}`;
+  const isOpen = (tier: ListTier) => unfolded.key === marketKey && unfolded.tiers.includes(tier);
+  const fold = (tier: ListTier, open: boolean) => setUnfolded((cur) => {
+    const had = cur.key === marketKey ? cur.tiers : [];
+    return had.includes(tier) === open ? cur : { key: marketKey, tiers: open ? [...had, tier] : had.filter((x) => x !== tier) };
+  });
+  const pick = (next: Tab) => { if (next !== tab) go(() => setTab(next), { scope: 'dock' }); };
+  const rowOf = (id: string) => body.current?.querySelector(`[data-agent="${CSS.escape(id)}"] .ar-open .face`) ?? null;
+  const title = () => body.current?.querySelector('.dt-who .face') ?? null;
+  const openAgent = (a: Agent) => { listAt.current = body.current?.scrollTop ?? 0; go(() => { onSelect(a); setTab('bt'); }, { scope: 'dock', from: rowOf(a.id), to: title }); };
+  /**
+   * Put the list back where it was. Its top rows can still change height for a moment (Moa AI's row reads its feed
+   * again), so the place is held until the list stops changing or the person scrolls it themselves.
+   */
+  const restoreList = () => {
+    const el = body.current, want = listAt.current;
+    if (!el) return;
+    el.scrollTop = want;
+    const inner = el.firstElementChild;
+    if (!inner || typeof ResizeObserver !== 'function') return;
+    const ro = new ResizeObserver(() => { if (el.scrollTop !== want) el.scrollTop = want; });
+    const stop = () => { ro.disconnect(); for (const k of HANDS) el.removeEventListener(k, stop); };
+    ro.observe(inner);
+    for (const k of HANDS) el.addEventListener(k, stop, { passive: true });
+    setTimeout(stop, 1500);
+  };
+  const closeAgent = () => {
+    const id = sel?.id;
+    go(() => { onSelect(null); setTab('top'); }, { scope: 'dock', from: tab === 'bt' ? title() : null, to: () => { restoreList(); return id ? rowOf(id) : null; } });
+  };
   const note = tab === 'bt' && shown ? `${seamDay ? `${t.btSeam(seamDay)} ` : ''}${t.acFoot(`${(shown.fee * 100).toFixed(1)}%`, shown.days, shown.interval)}` : '';
 
   return (
@@ -461,33 +511,33 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
       <header className="tdock-head">
         <div className="tdock-tabs has-line" role="tablist">
           <SlidePill dep={`${tab}-${sel?.id ?? ''}-${mineCount}`} />
-          {mine && <button role="tab" aria-selected={tab === 'mine'} className={tab === 'mine' ? 'on' : ''} onClick={() => setTab('mine')}>{t.navMine}{mineCount > 0 && <span className={`tdock-count${mineAsks ? ' ask' : ''}`}>{mineCount}</span>}</button>}
-          <button role="tab" aria-selected={tab === 'top'} className={tab === 'top' ? 'on' : ''} onClick={() => setTab('top')}>{t.dkTopTab}</button>
+          {mine && <button role="tab" aria-selected={tab === 'mine'} className={tab === 'mine' ? 'on' : ''} onClick={() => pick('mine')}>{t.navMine}{mineCount > 0 && <span className={`tdock-count${mineAsks ? ' ask' : ''}`}>{mineCount}</span>}</button>}
+          <button role="tab" aria-selected={tab === 'top'} className={tab === 'top' ? 'on' : ''} onClick={() => pick('top')}>{t.dkTopTab}</button>
           {/* HSKSwap against the exchange, for the three coins a vault trades */}
-          {(ASSETS as string[]).includes(coin) && <button role="tab" aria-selected={tab === 'spread'} className={tab === 'spread' ? 'on' : ''} onClick={() => setTab('spread')}>{t.sxTab}</button>}
+          {(ASSETS as string[]).includes(coin) && <button role="tab" aria-selected={tab === 'spread'} className={tab === 'spread' ? 'on' : ''} onClick={() => pick('spread')}>{t.sxTab}</button>}
           {/* HSK's own chain: the WHSK pool's swaps and liquidity */}
-          {coin === 'HSK' && <button role="tab" aria-selected={tab === 'chain'} className={tab === 'chain' ? 'on' : ''} onClick={() => setTab('chain')}>{t.owTab}</button>}
+          {coin === 'HSK' && <button role="tab" aria-selected={tab === 'chain'} className={tab === 'chain' ? 'on' : ''} onClick={() => pick('chain')}>{t.owTab}</button>}
           {sel && (
-            <button role="tab" aria-selected={tab === 'bt'} className={tab === 'bt' ? 'on' : ''} onClick={() => setTab('bt')}>
+            <button role="tab" aria-selected={tab === 'bt'} className={tab === 'bt' ? 'on' : ''} onClick={() => pick('bt')}>
               {t.btTab}<span className="tdock-tab-sub">{sel.made?.name ?? t.agNick[sel.rule]}</span>
             </button>
           )}
-          {swaps && <button role="tab" aria-selected={tab === 'swaps'} className={tab === 'swaps' ? 'on' : ''} onClick={() => setTab('swaps')}>{t.recentSwaps}</button>}
+          {swaps && <button role="tab" aria-selected={tab === 'swaps'} className={tab === 'swaps' ? 'on' : ''} onClick={() => pick('swaps')}>{t.recentSwaps}</button>}
         </div>
         <p className="tdock-note">{note}</p>
-        {tab === 'mine' && <button className="btn sm tdock-build" onClick={() => setTab('top')}><Icon name="plus" size={14} />{t.mdAdd}</button>}
+        {tab === 'mine' && <button className="btn sm tdock-build" onClick={() => pick('top')}><Icon name="plus" size={14} />{t.mdAdd}</button>}
         {tab === 'top' && <PeriodSwitch value={pPeriod} onChange={setPPeriod} />}
         {tab === 'top' && <AsOf at={at} t={t} />}
         {tab === 'top' && onBuild && <button className="btn sm tdock-build" onClick={onBuild}><Icon name="plus" size={14} />{t.mkBuild}</button>}
-        {tab === 'bt' && sel && <button className="icon-btn sm" onClick={() => onSelect(null)} aria-label={t.btBack} data-tip={t.btBack}><Icon name="close" size={16} /></button>}
+        {tab === 'bt' && sel && <button className="icon-btn sm" onClick={closeAgent} aria-label={t.btBack} data-tip={t.btBack}><Icon name="close" size={16} /></button>}
       </header>
 
-      <div className="tdock-body">
+      <div className="tdock-body" ref={body}>
         {tab === 'mine' && (mineCount > 0 ? mine : (
           <div className="md-empty">
             <b>{t.mineEmpty}</b>
             <p>{t.mdEmptySub}</p>
-            <button className="btn sm" onClick={() => setTab('top')}>{t.mdSee}</button>
+            <button className="btn sm" onClick={() => pick('top')}>{t.mdSee}</button>
           </div>
         ))}
         {tab === 'top' && (
@@ -514,14 +564,14 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
               {list && !failed && <HoldLine groups={tiered} period={pPeriod} className="tk-none" />}
               {tiered.map((g) => {
                 const rows = (
-                  <ol className="tk-list">
-                    {g.agents.map((a) => <AgentRow key={a.id} a={a} period={pPeriod} onOpen={() => { onSelect(a); setTab('bt'); }} hire={a.runnable ? <button className="btn-primary sm tk-hire" onClick={() => onHire(a)}>{t.acHire}</button> : <span className="tk-only">{t.wzSignalOnly}</span>} />)}
+                  <ol className="tk-list stagger">
+                    {g.agents.map((a) => <AgentRow key={a.id} a={a} period={pPeriod} scope={`dock-${venue}`} onOpen={() => openAgent(a)} hire={a.runnable ? <button className="btn-primary sm tk-hire" onClick={() => onHire(a)}>{t.acHire}</button> : <span className="tk-only">{t.wzSignalOnly}</span>} />)}
                     <HoldRow coin={coin} a={holdAgent} period={pPeriod} />
                   </ol>
                 );
                 const head = <><b data-tip={t.tierWhy[g.tier]}>{t.tierName[g.tier]}</b><small>{t.pfTierSub[g.tier]}</small></>;
                 return FOLDED.has(g.tier)
-                  ? <details key={g.tier} className="tk-tier"><summary className="tk-head">{head}<Icon name="down" size={14} /></summary>{rows}</details>
+                  ? <details key={g.tier} className="tk-tier" open={isOpen(g.tier)} onToggle={(e) => fold(g.tier, e.currentTarget.open)}><summary className="tk-head">{head}<Icon name="down" size={14} /></summary>{rows}</details>
                   : <div key={g.tier} className="tk-tier"><header className="tk-head">{head}</header>{rows}</div>;
               })}
             </section>

@@ -14,9 +14,12 @@ let browser;
 export async function launch() { browser ??= await chromium.launch(); return browser; }
 export async function close() { await browser?.close(); browser = undefined; }
 
-/** A page in English with a known Moa level, opened at `query`. `errors` collects uncaught page errors. */
-export async function open(size, query = '', storage = {}) {
-  const ctx = await (await launch()).newContext({ viewport: SIZES[size] });
+/**
+ * A page in English with a known Moa level, opened at `query`. `errors` collects uncaught page errors.
+ * `context` adds browser settings, e.g. { reducedMotion: 'reduce' }.
+ */
+export async function open(size, query = '', storage = {}, context = {}) {
+  const ctx = await (await launch()).newContext({ viewport: SIZES[size], ...context });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -31,7 +34,12 @@ const NAV = { trade: 'Trade', agents: 'Agent market', build: 'Make an agent', mi
 export async function go(page, screen) {
   const label = NAV[screen];
   const link = page.locator('.nav-item:visible, .tab:visible').filter({ hasText: label }).first();
-  if (await link.count()) { await link.click(); return; }
+  if (await link.count()) {
+    await link.click();
+    // The screen changes a frame after the press (it fades through): wait until it is the one asked for.
+    await page.waitForFunction((name) => [...document.querySelectorAll('.nav-item, .tab')].some((el) => el.getAttribute('aria-current') === 'page' && el.textContent.includes(name)), label, { timeout: 10_000 });
+    return;
+  }
   if (screen === 'build') {
     await go(page, 'mine');
     await page.locator('.slot.add .btn-text').first().click();
@@ -42,3 +50,9 @@ export async function go(page, screen) {
 
 /** The page is no wider than the window. */
 export const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1);
+
+/**
+ * The screen has stopped moving: no amount is still counting and no card or row is in the middle of its entrance or
+ * of carrying to new values (src/motion.tsx: data-counting, data-m). Read numbers after this, as a person would.
+ */
+export const settled = (page, timeout = 15_000) => page.waitForFunction(() => !document.querySelector('.ct[data-counting], [data-m="run"], [data-m="carry"]'), null, { timeout });

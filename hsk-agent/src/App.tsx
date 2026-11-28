@@ -36,6 +36,7 @@ import { countHire, scoreHired } from './shareClient.ts';
 import { linkedId } from './share.ts';
 import VaultView from './VaultView.tsx';
 import Trust from './Trust.tsx';
+import { flyTo, go as move } from './motion.tsx';
 
 type View = 'trade' | 'agents' | 'build' | 'mine' | 'vault' | 'trust';
 /** Pages opened by address: ?vault=0x… (any vault, read only; ?vault alone lists them) and ?trust (fees and risks). */
@@ -101,7 +102,7 @@ function useNow(ms: number) {
 function Sidebar({ view, go, hired, vault, onOpenHired }: { view: View; go: (v: View) => void; hired: HiredAgent[]; vault: VaultInfo | null; onOpenHired: (id: string) => void }) {
   const { t, lang, setLang } = useT();
   const item = (label: string, v: View, icon: IconName, more?: 'chevron' | 'down') => (
-    <button className={`nav-item${view === v ? ' active' : ''}`} onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} data-tip={label}>
+    <button className={`nav-item${view === v ? ' active' : ''}`} onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} data-tip={label} data-fly={v}>
       <span className="nav-icon"><Icon name={icon} size={18} /></span>
       <span className="nav-text">{label}</span>
       {more && <span className={`nav-more ${more}`} aria-hidden><Icon name="chevron" size={16} /></span>}
@@ -138,7 +139,7 @@ function Sidebar({ view, go, hired, vault, onOpenHired }: { view: View; go: (v: 
 function TabBar({ view, go, count, asks, onMoa }: { view: View; go: (v: View) => void; count: number; asks: number; onMoa: () => void }) {
   const { t } = useT();
   const tab = (label: string, v: View, icon: IconName, badge?: number) => (
-    <button className={`tab${view === v ? ' on' : ''}`} onClick={() => go(v)} aria-current={view === v ? 'page' : undefined}>
+    <button className={`tab${view === v ? ' on' : ''}`} onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} data-fly={v}>
       <span className="tab-icon"><Icon name={icon} /></span>{label}{badge ? <span className="nav-badge">{badge}</span> : null}
     </button>
   );
@@ -210,7 +211,9 @@ function Shell() {
     if (v !== 'trade') setTradeCtx({ label: '' });
     // Leaving a page opened by address drops the address, so a reload lands where the user is.
     if (urlView() && v !== urlView()) { try { window.history.replaceState(null, '', window.location.pathname); } catch { /* the address stays */ } }
-    setView(v); window.scrollTo(0, 0);
+    // The screens cross-fade briefly (motion.tsx); going to the screen already open is not a move.
+    if (v === view) { window.scrollTo(0, 0); return; }
+    move(() => { setView(v); window.scrollTo(0, 0); }, { scope: 'screen' });
   };
   const tell = (x: MoaAsk) => setInject({ ...x, n: ++injectN.current });
   const attention = () => { if (window.matchMedia(NARROW).matches) setMoaOpen(true); };
@@ -385,6 +388,8 @@ function Shell() {
         h = { id: choice.id ?? newId(), createdAt: at, source: { type: 'custom', goal: sheet.goal, plan: sheet.plan }, asset: first?.asset ?? 'HSK', ...v, mode, paused: false, fired: [], fills: [], log: [{ at, k: 'hired', to: v }] };
       }
       add(h);
+      // The agent's mark travels from the sheet to where "My agents" lives (sidebar, or the tab on a phone).
+      flyTo(document.querySelector('.modal .hire-who .face, .modal .hire-ai .aip-badge'), [...document.querySelectorAll('[data-fly="mine"]')].find((el) => el.getClientRects().length > 0) ?? null);
       if (mode === 'auto') pushAuto(h);
       toast(t.hiredSay(hiredName(t, h)));
       tell({ kind: 'hired', hiredId: h.id });

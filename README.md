@@ -17,6 +17,55 @@ owner sets them, and the one funded vault today is one of those.)
 
 Log in with a wallet on HSK Chain. Without one, the whole app works as a demo that sends nothing.
 
+한국어: [README.ko.md](README.ko.md)
+
+## Status (28 Nov 2026)
+
+| Part | State |
+| --- | --- |
+| Live app, demo mode and wallet login | running |
+| Vault factory version 3 on HSK Chain mainnet, source published | deployed 28 Nov |
+| Moa AI decision record, public | 6 decisions per coin since 28 Nov, 2 of them from the model; **calls failing since 08:03 UTC (API credit)**, each failure recorded as "kept" |
+| Each AI decision graded a day later, public | in the app's decision log; the first grades appear 29 Nov |
+| An agent trading on its own on mainnet | **not done yet** (run on a fork of mainnet only) |
+| A stop-loss on mainnet | **not done yet** (fork only) |
+| A liquidity supply on mainnet | **not done yet** (fork only) |
+| A version-3 vault holding money | **not done yet** (the factory has made no vault) |
+| Demo video | **not done yet** |
+| Audit | **none**; the contracts are open and unaudited |
+
+## What Track 1 asks for, and where to see it
+
+The track's own words are in the left column (from the hackathon page).
+
+| The track asks for | In Moa | Where |
+| --- | --- | --- |
+| "automated trading on a decentralized exchange such as HSKSwap" | Agents trade on HSKSwap from the user's own vault | `hsk-agent/contracts/src/MoaVault.sol`, `hsk-agent/server/executor.ts`; one $1 trade on mainnet (table below) |
+| "monitor markets" | The server reads HashKey Global candles and the three HSKSwap pools, and records the gap between them every 5 minutes | `hsk-agent/src/cex.ts`, `src/dex.ts`, the Spread tab |
+| "analyze on-chain data" | The on-chain tab reads the pools' swaps (who bought, who sold, how much); Moa AI's snapshot carries the pool gap and HSK's flow when they could be read | `hsk-agent/server/onchainStore.ts`, Trade → On-chain |
+| "identify signals" | Rule agents with published parameters, and Moa AI: a model that sets a share every 4 hours | `hsk-agent/src/agents.ts`, `src/aiPilot.ts`; `/api/ai/decisions?asset=BTC` |
+| "execute orders autonomously" | An agent hired to "run on its own" trades from the server inside its budget and the vault's limits | `hsk-agent/server/autoRunner.ts`; **on mainnet not done yet** |
+| "arbitrage and spread opportunities in real time" | The Spread tab: pool against exchange, net of fees and price impact, with the break-even size; a spread-hunter agent | `hsk-agent/src/spread.ts`. Moving money between venues is not modelled, and the app says so |
+| "sustained profitability" | Not claimed. After real costs no agent here clearly beat holding over three years, and the app shows that instead of a winner | "Honest numbers" below; `hsk-agent/research/` |
+| "strict risk controls and stop-loss rules" | Enforced by the vault contract: per-trade and daily limits, listed coins only, a price floor, a stop-loss anyone can trigger, no withdrawal by the agent | `MoaVault.sol`; fork tests 69 + 51 + 53, Foundry 20; **a stop-loss on mainnet not done yet** |
+| "a conversational interface … positions and profit and loss in real time … adjust position size, trade frequency, risk appetite and target assets" | Moa sits on every screen: it explains the market and the spread, recommends an agent, proposes an order or a plan that runs only from its Confirm button, and reports what the agents did. The coin, the budget, how often an agent checks (daily, 4 hours, 1 hour) and the stop are set in the hire sheet and the builder; holdings and profit or loss are on My agents | `hsk-agent/src/MoaFeed.tsx`, `src/HireSheet.tsx`, My agents |
+
+## Official HSK products used
+
+Each row was checked against HSK Chain mainnet on 28 Nov 2026 (block 30,775,459).
+
+| Product | What Moa uses it for | Address / endpoint | Checked |
+| --- | --- | --- | --- |
+| HSK Chain mainnet RPC | every read and every transaction | `https://mainnet.hsk.xyz` | `eth_chainId` = 177 |
+| HSKSwap SwapRouter02 | the only contract a vault may trade through | `0x2c16f75b95Cf1390c328aB70e2CEE7f4b80bD8F3` | `WETH9()` is WHSK; `factory()` is the factory below |
+| HSKSwap factory | finding the pools | `0x972cA9D1662F5e029cD18327D29026532E84c742` | `getPool(coin, USDT, 3000)` returns the three pools below |
+| HSKSwap pools, 0.30% | prices, depth, swaps, the 10-minute average the vault's price floor reads | WHSK/USDT `0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC` · WETH/USDT `0xb92b79ed6b370D5cFee2E14B1D0983C258304C16` · WBTC/USDT `0xd9EA2cE468957Ba49cCC38C4758Ed6ecD561449A` | `fee()` = 3000 on each |
+| HSKSwap position manager | liquidity supply (the DEX tab) | `0xDF0A9b833Db0E4CeEa103A4408f3B68e7FC0cad5` | `factory()` is the factory above |
+| Tokens | what vaults hold | USDT `0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029` · WHSK `0xB210D2120d57b758EE163cFfb43e73728c471Cf1` · WETH `0xefd4bC9afD210517803f293ABABd701CaeeCdfd0` · WBTC `0x6119ca49a79f5825c8b345f8d7ac36b272565b14` | `symbol()` and `decimals()` (6, 18, 18, 8) |
+| HashKey Global market data | candles for every agent and the "exchange" side of the spread | `https://api-glb.hashkey.com` | HTTP 200 |
+| HSK Chain explorer (Blockscout) | published contract source, the public vault view's history, every link in the app | `https://hsk.blockscout.com` | both factories read as verified through its API |
+| Multicall3 | reading many vaults in one request | `0xcA11bde05977b3631167028862bE2a173976CA11` | 3,808 bytes of code on mainnet |
+
 ## Where this code comes from
 
 - **Built for this hackathon, from scratch.** Everything in `hsk-agent/` was written from 21 November 2026 on, and is
@@ -94,6 +143,8 @@ moves to a new one from the app (three steps, two wallet confirmations). [`docs/
   answers with the share of the budget to hold and a reason. Code, not the model, sets the limits (see below). Every
   decision is recorded with a hash and is public: `/api/ai/decisions?asset=BTC`. It has no backtest and says so; its
   result is counted from its first recorded decision.
+  Each decision is also graded a day later against just holding the coin for the same day, decisions that kept the
+  share included, and the count of better, worse and same is shown above the log (`gradeAll` in `src/aiPilot.ts`).
 - **Agent market.** One card per agent: a mark, a plain one-line rule, and what 1,000,000 won (or $1,000) given to it
   would be now, with just holding the coin under it, for 3 months, 1 year or 3 years (one switch for the page).
   Agents are grouped, not ranked: Moa's default, the ones that beat holding, the calmer ones, classics, and a lab for

@@ -3,7 +3,7 @@
 // and a detail view whose extra numbers stay closed under "More".
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { close, go, open } from './helpers.mjs';
+import { close, go, open, settled } from './helpers.mjs';
 
 after(close);
 
@@ -14,12 +14,14 @@ describe('cards and lists', () => {
     await page.locator('.subnav button').nth(1).click();
     const card = page.locator('.mc:not(.mp-skel)').first();
     await card.waitFor({ timeout: 90_000 });
+    await settled(page);   // the amount has finished counting up
     assert.match(await card.locator('.pf-hero > b').innerText(), /^\$[\d,]+/, 'the hero is money');
     assert.match(await card.locator('.pf-hold').innerText(), /^Just holding \$[\d,]+/);
     assert.equal(await card.locator('.pf-mark').count(), 3);
     const label = async () => card.locator('.pf-hero small').innerText();
     const before = await label();
     await page.locator('.pf-switch button').first().click();
+    await settled(page);
     assert.notEqual(await label(), before, 'the card follows the period switch');
     assert.match(await page.locator('.pf-switch button').first().getAttribute('aria-pressed'), /true/);
     assert.deepEqual(errors, []);
@@ -48,6 +50,7 @@ describe('cards and lists', () => {
     await row.waitFor({ timeout: 90_000 });
     await row.click();
     await page.waitForSelector('.bt.v2', { timeout: 30_000 });
+    await settled(page);   // the bars have grown and the amounts have counted up
     assert.equal(await page.locator('.dt-cell').count(), 3);
     assert.equal(await page.locator('.dt-more').getAttribute('open'), null, '"More" starts closed');
     assert.equal(await page.locator('.dt-bar').count(), 2, 'agent and holding as two bars');

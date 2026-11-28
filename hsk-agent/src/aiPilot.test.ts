@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AI_EVERY_MS, BAND, COOLDOWN_MS, CUT, LIMITS, STEP, aiAgent, buildSnapshot, decisionHash, forModel, guard, guardPoints, heldDecision, inputsMissing, isDue, lastClosedCandle, madeDecision,
-  paperTrack, parseOutput, plain, verifyDecision, type AiDecision, type AiFeed, type AiSnapshot,
+  gradeAll, paperTrack, parseOutput, plain, verifyDecision, type AiDecision, type AiFeed, type AiSnapshot,
 } from './aiPilot.ts';
 import { AI_TEXT } from './aiText.ts';
 import { beatsHold } from './agents.ts';
@@ -207,6 +207,33 @@ test('paper result: the recorded targets at the recorded prices, fee on each cha
   assert.equal(p.since, NOW, 'starts at the first decision the model made');
   assert.equal(p.changes, 2);
   assert.equal(paperTrack([heldDecision({ at: NOW, candle: 0, asset: 'ETH', prev: null, model: null }, 'stale')]), null, 'no decision yet: no result');
+});
+
+test('scorecard: each decision graded on the price a day later, holds included, against holding the coin', () => {
+  const D = 6 * AI_EVERY_MS;   // 24 hours
+  const before = heldDecision({ at: NOW - AI_EVERY_MS, candle: 0, asset: 'ETH', prev: null, model: null, snapshot: { ...snap, price: 2100 } }, 'callFailed');
+  const a = made(NOW, null, 0.25, 2000);                                   // 25% in; a day later 1800 (-10%)
+  const b = heldDecision({ at: NOW + AI_EVERY_MS, candle: 0, asset: 'ETH', prev: 0.25, model: 'm', snapshot: { ...snap, price: 2000 } }, 'callFailed');   // kept 25%; a day later 2200 (+10%)
+  const c = heldDecision({ at: NOW + 2 * AI_EVERY_MS, candle: 0, asset: 'ETH', prev: 0.25, model: null }, 'stale');   // no price: never graded
+  const d = made(NOW + D, 0.25, 0.25, 1800);
+  const e = made(NOW + D + AI_EVERY_MS, 0.25, 0.25, 2200);
+  const { grades, score } = gradeAll([before, a, b, c, d, e]);
+  assert.equal(grades.has(before.hash), false, 'nothing is graded before the model first decided');
+  const ga = grades.get(a.hash)!, gb = grades.get(b.hash)!;
+  assert.ok(Math.abs(ga.move + 0.1) < 1e-12 && Math.abs(ga.ai + 0.025) < 1e-12 && ga.verdict === 'ahead', 'fell 10% with 25% in: lost less than holding');
+  assert.ok(Math.abs(gb.move - 0.1) < 1e-12 && Math.abs(gb.diff + 0.075) < 1e-12 && gb.verdict === 'behind', 'a kept share is graded too: rose 10% with 25% in');
+  assert.equal(ga.at, d.at);
+  assert.deepEqual({ ...score!, ai: 0, hold: 0 }, { graded: 2, ahead: 1, behind: 1, same: 0, waiting: 2, noPrice: 1, ai: 0, hold: 0 });
+  assert.ok(Math.abs(score!.ai - 0) < 1e-12 && Math.abs(score!.hold - 0) < 1e-12);
+  // The price a day later was never recorded (the next one is 9 hours late): no grade, and it does not wait for ever.
+  const late = made(NOW + D + 9 * 3_600_000, 0.25, 0.25, 2500);
+  const g2 = gradeAll([a, late, made(late.at + D, 0.25, 0.25, 2500)]);
+  assert.equal(g2.grades.has(a.hash), false);
+  assert.equal(g2.score!.noPrice, 1);
+  // Fully in is the same as holding; nothing decided yet has no scorecard.
+  const full = gradeAll([made(NOW, 0.75, 1, 2000), made(NOW + D, 1, 1, 2300)]);
+  assert.equal(full.grades.values().next().value!.verdict, 'same');
+  assert.equal(gradeAll([before]).score, null);
 });
 
 test('the agent: a weight signal only with the AI on and a decision made; never "beats holding"', () => {

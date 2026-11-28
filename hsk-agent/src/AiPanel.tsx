@@ -2,13 +2,14 @@
 // It shows only what the server recorded: each decision's time, the share it set, what the model asked for and which
 // limit changed it, its reason, the inputs it named and its hash. The paper result is labelled as paper; there is no
 // backtest, so it never appears in a "beats holding" list or a ranking.
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useT, type Strings } from './i18n.ts';
 import { aiAgent, aiFeed, guardPoints, inputsMissing, verifyDecision, COINS, type AiDecision, type AiFeed } from './aiPilot.ts';
 import type { Agent } from './agents.ts';
 import type { Asset } from './intent.ts';
 import { markColor } from './Mark.tsx';
 import { Face, pct } from './AgentCard.tsx';
+import { CountTo, Gauge, Reveal, Tick, Words } from './motion.tsx';
 
 const P = (x: number) => `${Math.round(x * 100)}%`;
 const sign = (x: number) => (x > 0 ? 'pos' : x < 0 ? 'neg' : '');
@@ -63,6 +64,32 @@ function TargetSteps({ ds }: { ds: AiDecision[] }) {
   );
 }
 
+const GUARDS = ['clamped', 'stepped', 'banded'] as const;
+/** A whole percent that counts: "55%". */
+const wholePct = (v: number) => `${Math.round(v)}%`;
+
+/**
+ * The latest decision in three beats, once, when it comes into view: what the model asked for, the limit the code
+ * applied (if one did), the share that is held. Then its reason, written out. A decision that kept the previous
+ * share says so in one beat. A new decision is a new element, so its beats play when it arrives.
+ */
+export function DecisionBeats({ d }: { d: AiDecision }) {
+  const { t, lang } = useT();
+  const guards = d.held ? [] : GUARDS.filter((g) => d.guard?.[g]);
+  const asked = !d.held && d.proposed !== undefined;
+  const beats: { k: string; text: ReactNode }[] = [
+    ...(asked ? [{ k: 'ask', text: t.aiAsked(P(d.proposed!)) }] : []),
+    ...guards.map((g) => ({ k: 'limit', text: guardText(t, d, g) })),
+    { k: 'now', text: <>{d.held ? `${t.aiKept} · ${t.aiHeld[d.held] ?? d.held}` : t.aiNow} <b>{P(d.target)}</b></> },
+  ];
+  return (
+    <Reveal className="aib">
+      <ol className="aib-steps" aria-label={t.aiLog}>{beats.map((b, i) => <li key={i} className={b.k} style={{ '--beat': i } as CSSProperties}>{b.text}</li>)}</ol>
+      <p className="aip-reason"><span>{t.aiReason}</span><Words text={reasonOf(d, lang)} after={beats.length * 300} /></p>
+    </Reveal>
+  );
+}
+
 /** One coin's card in the market. */
 export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agent) => void; onLog: () => void; open: boolean }) {
   const { t, lang } = useT();
@@ -73,7 +100,7 @@ export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agen
   const off = f.state !== 'on';
   const missing = missingLine(t, f.decisions[f.decisions.length - 1]);
   return (
-    <article className={`mp-card aip-card${off ? ' off' : ''}`} style={{ '--fam': markColor('aiPilot') } as CSSProperties}>
+    <Reveal as="article" k={`ai-card-${f.asset}`} className={`mp-card aip-card${off ? ' off' : ''}`} style={{ '--fam': markColor('aiPilot') } as CSSProperties}>
       <header className="mp-top">
         <div className="mp-title">
           <Face rule="aiPilot" base={f.asset} size="xl" />
@@ -87,13 +114,15 @@ export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agen
         {decided && last ? (
           <div className="aip-now">
             <small>{t.aiNow}</small>
-            <b>{P(last.target)}</b>
-            <span>{last.proposed !== undefined && last.proposed !== last.target ? t.aiAsked(P(last.proposed)) : when(last.at, lang)}</span>
+            <b><CountTo value={last.target * 100} from={0} format={wholePct} /></b>
+            {/* The share as a bar that fills; the lighter fill behind it is what the model asked for. */}
+            <Gauge value={last.target} ghost={last.held ? undefined : last.proposed} label={`${t.aiNow} ${P(last.target)}`} />
+            <span>{when(last.at, lang)}</span>
           </div>
         ) : <p className="aip-wait">{off ? stateLine(t, f) : t.aiWaiting}</p>}
         <TargetSteps ds={f.decisions} />
       </div>
-      {decided && last && <p className="aip-reason"><span>{t.aiReason}</span>{reasonOf(last, lang)}</p>}
+      {decided && last && <DecisionBeats key={last.hash} d={last} />}
       {f.trouble && <p className="aip-note warn">{t.aiTroubleSub(troubleKind(t, f))}</p>}
       {missing && <p className="aip-note">{missing}</p>}
       <p className="aip-paper">
@@ -103,7 +132,7 @@ export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agen
         <button className={`mp-run ghost${open ? ' on' : ''}`} onClick={onLog} aria-expanded={open}>{t.aiLog}{f.count ? ` · ${f.count}` : ''}</button>
         <button className="mp-run" onClick={() => onHire(a)} disabled={off}>{off ? (f.state === 'noKey' ? t.aiNoKey : t.aiOff) : t.acHire}</button>
       </footer>
-    </article>
+    </Reveal>
   );
 }
 
@@ -130,26 +159,40 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
           <p>{t.aiPaperNote(t.aiDays(Math.floor(p.days)))}</p>
         </div>
       )}
+      {f.score && (
+        <div className="aip-log-paper aip-score">
+          <strong>{t.aiScore}</strong>
+          <span><small>{t.aiScoreAhead}</small><b>{f.score.ahead}</b></span>
+          <span><small>{t.aiScoreBehind}</small><b>{f.score.behind}</b></span>
+          <span><small>{t.aiScoreSame}</small><b>{f.score.same}</b></span>
+          <p>{t.aiScoreNote(f.score.waiting, f.score.noPrice)}</p>
+        </div>
+      )}
       {!ds.length && <p className="muted">{t.aiLogEmpty}</p>}
       <ol className="aip-list">
-        {ds.map((d) => {
+        {ds.map((d, i) => {
           const moved = d.prev !== null && d.prev !== d.target;
+          // Rows come in one after another; on the newest, the tags follow in order (asked, limit).
+          let beat = 0;
+          const tag = () => ({ '--beat': beat++ } as CSSProperties);
+          const g = f.grades?.[d.hash];
           return (
-            <li key={d.hash} className={d.held ? 'held' : ''}>
+            <li key={d.hash} className={d.held ? 'held' : ''} style={{ '--i': Math.min(i, 8) } as CSSProperties}>
               <div className="aip-row">
                 <time dateTime={new Date(d.at).toISOString()}>{when(d.at, lang)}</time>
                 <b className="aip-t">{d.prev !== null && moved ? <>{P(d.prev)} <i aria-hidden>→</i> {P(d.target)}</> : P(d.target)}</b>
-                {d.held && <span className="aip-tag warn">{t.aiKept} · {t.aiHeld[d.held]}{d.fail && d.fail !== d.held ? ` · ${d.fail}` : ''}</span>}
-                {!d.held && d.proposed !== undefined && d.proposed !== d.target && <span className="aip-tag">{t.aiAsked(P(d.proposed))}</span>}
-                {d.guard && (Object.keys(d.guard) as ('clamped' | 'stepped' | 'banded')[]).map((g) => <span key={g} className="aip-tag">{guardText(t, d, g)}</span>)}
-                {missingLine(t, d) && <span className="aip-tag warn">{missingLine(t, d)}</span>}
+                {d.held && <span className="aip-tag warn" style={tag()}>{t.aiKept} · {t.aiHeld[d.held]}{d.fail && d.fail !== d.held ? ` · ${d.fail}` : ''}</span>}
+                {!d.held && d.proposed !== undefined && d.proposed !== d.target && <span className="aip-tag" style={tag()}>{t.aiAsked(P(d.proposed))}</span>}
+                {d.guard && (Object.keys(d.guard) as ('clamped' | 'stepped' | 'banded')[]).map((g) => <span key={g} className="aip-tag" style={tag()}>{guardText(t, d, g)}</span>)}
+                {missingLine(t, d) && <span className="aip-tag warn" style={tag()}>{missingLine(t, d)}</span>}
               </div>
               <p className="aip-why">{reasonOf(d, lang)}</p>
+              {g && <p className={`aip-grade ${g.verdict}`}>{t.aiGrade(g.verdict, Math.abs(g.diff * 100).toFixed(1))} <small>{f.asset} {pct(g.move)} · AI {pct(g.ai)}</small></p>}
               {d.signals.length > 0 && <p className="aip-sigs"><span>{t.aiSignals}</span>{d.signals.map((s) => <i key={s}>{t.aiSig[s] ?? s}</i>)}</p>}
               <div className="aip-hash">
                 <code title={d.hash}>{d.hash.slice(0, 10)}…{d.hash.slice(-6)}</code>
                 <button type="button" className="btn sm" onClick={() => setChecked((c) => ({ ...c, [d.hash]: verifyDecision(d) }))}>{t.aiCheck}</button>
-                {checked[d.hash] !== undefined && <span className={checked[d.hash] ? 'jr-ok' : 'jr-bad'}>{checked[d.hash] ? t.aiOk : t.aiBad}</span>}
+                {checked[d.hash] !== undefined && <span className={checked[d.hash] ? 'jr-ok' : 'jr-bad'}>{checked[d.hash] && <Tick />}{checked[d.hash] ? t.aiOk : t.aiBad}</span>}
               </div>
             </li>
           );

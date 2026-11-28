@@ -15,6 +15,7 @@ export const TOKENS: { asset: Asset; symbol: string; address: Address; decimals:
 ];
 /** Moa's vault factories on HSK Chain mainnet, newest first (see contracts/MAINNET.md). Each vault is listed by its factory's VaultCreated event. */
 export const FACTORIES: { address: Address; label: string }[] = [
+  { address: '0x57669b1ff8e4c8ee9770b857eee35c6c3080eade', label: 'v3' },
   { address: '0xd6bF84aF1a81EB88EF2fD0c5B254b955E8256546', label: 'v2' },
   { address: '0x49807417fcebfb90e59933f0c44e4f1edf96444c', label: 'v1' },
 ];

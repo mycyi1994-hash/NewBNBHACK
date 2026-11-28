@@ -8,6 +8,7 @@ import { madeById } from './madeStore.ts';
 import type { Cond, MadeSpec } from './spec.ts';
 import { Mark, RuleGlyph } from './Mark.tsx';
 import { MoneyHero, PeriodMarks, usePeriod } from './Perf.tsx';
+import { Reveal } from './motion.tsx';
 
 /** Signed percent with a true minus sign, one decimal: the one number format used across the app. */
 export const pct = (v: number, d = 1) => { const x = Math.abs(v * 100).toFixed(d); return `${Number(x) === 0 ? '' : v > 0 ? '+' : '−'}${x}%`; };
@@ -108,7 +109,7 @@ export function AgentCard({ agent: a, size, actions }: { agent: Agent; size: 'ch
   if (size === 'chat') {
     // Compact: Moa's column is narrow, so the card says who, what, three numbers; the rules fold away.
     return (
-      <div className="acard">
+      <Reveal className="acard" k={`chat-${a.id}`} dep={period}>
         {head}
         <p className="ag-line">{a.made ? ruleLines(t, a)[0] : t.agPlain[a.rule]}</p>
         <div className="acard-perf">
@@ -123,7 +124,7 @@ export function AgentCard({ agent: a, size, actions }: { agent: Agent; size: 'ch
           <p className="acard-foot">{t.acFoot(`${(a.fee * 100).toFixed(1)}%`, a.days, a.interval)}</p>
         </details>
         {actions}
-      </div>
+      </Reveal>
     );
   }
   return null;

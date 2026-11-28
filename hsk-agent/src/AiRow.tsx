@@ -9,6 +9,7 @@ import type { Agent } from './agents.ts';
 import type { Asset } from './intent.ts';
 import { markColor } from './Mark.tsx';
 import { useT } from './i18n.ts';
+import { CountTo, Gauge, Reveal } from './motion.tsx';
 
 export function AiRow({ coin, onHire }: { coin: string; onHire: (a: Agent) => void }) {
   const { t } = useT();
@@ -29,7 +30,14 @@ export function AiRow({ coin, onHire }: { coin: string; onHire: (a: Agent) => vo
             <b>{t.agNick.aiPilot}<AiBadge sm /></b>
             <small className={f?.trouble ? 'warn' : undefined}>{f?.state === 'noKey' ? t.aiNoKey : f?.state === 'off' ? t.aiOff : f?.trouble ? t.aiTrouble : `${t.tkAiSub} · ${t.tkAiNoPast}`}</small>
           </span>
-          <span className="ar-num">{!f ? <span className="skel ar-skel" /> : now !== undefined && <>{Math.round(now * 100)}%<span className="pf-vs even">{t.aiNow}</span></>}</span>
+          {/* The share it holds: the number counts to it and the bar fills, and both move when a new decision arrives. */}
+          <span className="ar-num">{!f ? <span className="skel ar-skel" /> : now !== undefined && (
+            <Reveal as="span" className="ai-share" k={`ai-row-${coin}`}>
+              <CountTo className="end" value={now * 100} from={0} format={(v) => `${Math.round(v)}%`} />
+              <Gauge value={now} label={`${t.aiNow} ${Math.round(now * 100)}%`} />
+              <span className="pf-vs even">{t.aiNow}</span>
+            </Reveal>
+          )}</span>
         </button>
         <button className="btn-primary sm tk-hire" onClick={() => f && onHire(aiAgent(f))} disabled={!f || off}>{t.acHire}</button>
       </div>
