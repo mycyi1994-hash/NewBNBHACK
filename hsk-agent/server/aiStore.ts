@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Asset } from '../src/intent.ts';
-import { AI_EVERY_MS, COINS, gradeAll, paperTrack, type AiDecision, type AiFeed, type AiState } from '../src/aiPilot.ts';
+import { AI_EVERY_MS, COINS, NEXT, gradeAll, paperTrack, type AiDecision, type AiFeed, type AiState } from '../src/aiPilot.ts';
 
 export const KEEP = 3000;
 export const aiFile = (env: Record<string, string | undefined>) => join(env.MOA_DATA_DIR || './data', 'ai-decisions.json');
@@ -45,8 +45,9 @@ export function openAiStore(file?: string): AiStore {
       const t = state === 'on' ? trouble(asset) : undefined;
       const { grades, score } = gradeAll(all);
       const decisions = all.slice(-Math.max(1, Math.min(200, n)));
-      const shown = Object.fromEntries(decisions.filter((d) => grades.has(d.hash)).map((d) => [d.hash, grades.get(d.hash)!]));
-      return { asset, state, every: AI_EVERY_MS, model, ...(t ? { trouble: t } : {}), decisions, paper: paperTrack(all), ...(score ? { score, grades: shown } : {}), count: all.length };
+      const pick = (m: typeof grades) => Object.fromEntries(decisions.filter((d) => m.has(d.hash)).map((d) => [d.hash, m.get(d.hash)!]));
+      const next = gradeAll(all, NEXT);
+      return { asset, state, every: AI_EVERY_MS, model, ...(t ? { trouble: t } : {}), decisions, paper: paperTrack(all), ...(score ? { score, grades: pick(grades) } : {}), ...(next.score ? { scoreNext: next.score, gradesNext: pick(next.grades) } : {}), count: all.length };
     },
   };
 }

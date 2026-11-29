@@ -106,6 +106,8 @@ export interface AiFeed {
   score?: Score;
   /** The grades of the decisions sent here, by decision hash. A decision with no grade yet (or ever) has no key. */
   grades?: Record<Hex, Grade>;
+  /** The same two, graded at the next decision instead of a day later. */
+  scoreNext?: Score; gradesNext?: Record<Hex, Grade>;
   /** How many decisions there are in all. */
   count: number;
 }
@@ -339,6 +341,11 @@ export const GRADE_AFTER_MS = 24 * 3_600_000;
 export const GRADE_LATE_MS = 8 * 3_600_000;
 /** A difference under this (0.1 points) is "the same". */
 export const GRADE_TIE = 0.001;
+/** When a decision is graded: on the first price recorded `after` ms later, unless that comes more than `late` ms past it. */
+export interface Horizon { after: number; late: number }
+export const DAY: Horizon = { after: GRADE_AFTER_MS, late: GRADE_LATE_MS };
+/** The next decision's price (about 4 hours on): how long a decision is in force before the model is asked again. */
+export const NEXT: Horizon = { after: 0, late: AI_EVERY_MS + GRADE_LATE_MS };
 export interface Grade {
   /** When the price it was graded on was recorded (ms). */
   at: number;
@@ -355,13 +362,13 @@ export interface Score {
   ai: number; hold: number;
 }
 /**
- * Every decision since the model's first one, graded a day later: the share it left in force, as if kept for 24 hours,
- * against holding the coin for the same 24 hours. Decisions that kept the previous share are graded too (keeping is a
+ * Every decision since the model's first one, graded a day later (or, with NEXT, at the next decision): the share it
+ * left in force, as if kept that long, against holding the coin for the same time. Decisions that kept the previous share are graded too (keeping is a
  * decision). No fee and no price impact: this grades the call, the paper result follows the money. The prices are the
  * ones recorded in later decisions, so a grade never reads anything the record does not hold; a decision with no price
  * at either end gets no grade (it is counted in `noPrice`), and a young one waits.
  */
-export function gradeAll(ds: AiDecision[]): { grades: Map<Hex, Grade>; score: Score | null } {
+export function gradeAll(ds: AiDecision[], h: Horizon = DAY): { grades: Map<Hex, Grade>; score: Score | null } {
   const grades = new Map<Hex, Grade>();
   const first = ds.findIndex((d) => !d.held);
   if (first < 0) return { grades, score: null };
@@ -372,11 +379,11 @@ export function gradeAll(ds: AiDecision[]): { grades: Map<Hex, Grade>; score: Sc
   const score: Score = { graded: 0, ahead: 0, behind: 0, same: 0, waiting: 0, noPrice: 0, ai: 0, hold: 0 };
   let j = 0;
   for (const d of run) {
-    const due = d.at + GRADE_AFTER_MS;
+    const due = d.at + h.after;
     if (!(d.price !== undefined && d.price > 0)) { score.noPrice++; continue; }
-    while (j < priced.length && priced[j].at < due) j++;
+    while (j < priced.length && (priced[j].at < due || priced[j].at <= d.at)) j++;
     const e = priced[j];
-    if (!e || e.at > due + GRADE_LATE_MS) { if (!e && newest <= due + GRADE_LATE_MS) score.waiting++; else score.noPrice++; continue; }
+    if (!e || e.at > due + h.late) { if (!e && newest <= due + h.late) score.waiting++; else score.noPrice++; continue; }
     const move = e.price! / d.price - 1, ai = d.target * move, diff = ai - move;
     const verdict = diff > GRADE_TIE ? 'ahead' : diff < -GRADE_TIE ? 'behind' : 'same';
     grades.set(d.hash, { at: e.at, move, ai, diff, verdict });

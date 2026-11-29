@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AI_EVERY_MS, BAND, COOLDOWN_MS, CUT, LIMITS, STEP, aiAgent, buildSnapshot, decisionHash, forModel, guard, guardPoints, heldDecision, inputsMissing, isDue, lastClosedCandle, madeDecision,
-  gradeAll, paperTrack, parseOutput, plain, verifyDecision, type AiDecision, type AiFeed, type AiSnapshot,
+  NEXT, gradeAll, paperTrack, parseOutput, plain, verifyDecision, type AiDecision, type AiFeed, type AiSnapshot,
 } from './aiPilot.ts';
 import { AI_TEXT } from './aiText.ts';
 import { beatsHold } from './agents.ts';
@@ -234,6 +234,14 @@ test('scorecard: each decision graded on the price a day later, holds included, 
   const full = gradeAll([made(NOW, 0.75, 1, 2000), made(NOW + D, 1, 1, 2300)]);
   assert.equal(full.grades.values().next().value!.verdict, 'same');
   assert.equal(gradeAll([before]).score, null);
+  // At the next decision: a (25% in) is graded on b's price (flat: the same); b's next price is 20 hours on, too late
+  // to be "the next decision", so it has no grade; d is graded on e (rose with 25% in: behind); the newest waits.
+  const nx = gradeAll([before, a, b, c, d, e], NEXT);
+  assert.equal(nx.grades.get(a.hash)!.at, b.at);
+  assert.equal(nx.grades.get(a.hash)!.verdict, 'same');
+  assert.equal(nx.grades.has(b.hash), false);
+  assert.equal(nx.grades.get(d.hash)!.verdict, 'behind');
+  assert.deepEqual([nx.score!.graded, nx.score!.waiting, nx.score!.noPrice], [2, 1, 2]);
 });
 
 test('the agent: a weight signal only with the AI on and a decision made; never "beats holding"', () => {

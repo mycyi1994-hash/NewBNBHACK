@@ -26,7 +26,7 @@ Log in with a wallet on HSK Chain. Without one, the whole app works as a demo th
 | Live app, demo mode and wallet login | running |
 | Vault factory version 3 on HSK Chain mainnet, source published | deployed 28 Nov |
 | Moa AI decision record, public | 6 decisions per coin since 28 Nov, 2 of them from the model; **calls failing since 08:03 UTC (API credit)**, each failure recorded as "kept" |
-| Each AI decision graded a day later, public | in the app's decision log; the first grades appear 29 Nov |
+| Each AI decision graded against holding, public | in the app's decision log: at the next decision (grades since 28 Nov) and a day later (first grades 29 Nov) |
 | An agent trading on its own on mainnet | **not done yet** (run on a fork of mainnet only) |
 | A stop-loss on mainnet | **not done yet** (fork only) |
 | A liquidity supply on mainnet | **not done yet** (fork only) |
@@ -143,8 +143,9 @@ moves to a new one from the app (three steps, two wallet confirmations). [`docs/
   answers with the share of the budget to hold and a reason. Code, not the model, sets the limits (see below). Every
   decision is recorded with a hash and is public: `/api/ai/decisions?asset=BTC`. It has no backtest and says so; its
   result is counted from its first recorded decision.
-  Each decision is also graded a day later against just holding the coin for the same day, decisions that kept the
-  share included, and the count of better, worse and same is shown above the log (`gradeAll` in `src/aiPilot.ts`).
+  Each decision is also graded against just holding the coin, twice: at the next decision (about 4 hours on) and a day
+  later, decisions that kept the share included. The count of better, worse and same is shown above the log
+  (`gradeAll` in `src/aiPilot.ts`).
 - **Agent market.** One card per agent: a mark, a plain one-line rule, and what 1,000,000 won (or $1,000) given to it
   would be now, with just holding the coin under it, for 3 months, 1 year or 3 years (one switch for the page).
   Agents are grouped, not ranked: Moa's default, the ones that beat holding, the calmer ones, classics, and a lab for

@@ -2703,6 +2703,10 @@ button.pf-row:hover, .pf-row.on { background: color-mix(in srgb, var(--agent) 7%
 .aip-log-paper b { font-size: 22px; line-height: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .aip-log-paper p { flex: 1 1 100%; margin: 0; font-size: 12px; line-height: 17px; color: var(--ink-3); }
 .aip-score strong { flex: 1 1 100%; font-size: 13.5px; font-weight: 700; }
+.aip-score table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.aip-score th { padding: 2px 18px 2px 0; font-size: 12.5px; font-weight: 600; color: var(--ink-2); text-align: left; }
+.aip-score thead th { text-align: right; }
+.aip-score td { padding: 2px 18px 2px 0; font-size: 18px; line-height: 26px; font-weight: 800; text-align: right; }
 .aip-grade { margin: 4px 0 0; font-size: 12.5px; line-height: 18px; font-weight: 600; color: var(--ink-2); }
 .aip-grade.ahead { color: var(--pos); }
 .aip-grade small { margin-left: 6px; font-size: 12px; font-weight: 500; color: var(--ink-3); font-variant-numeric: tabular-nums; }

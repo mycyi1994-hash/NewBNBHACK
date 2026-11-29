@@ -159,13 +159,18 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
           <p>{t.aiPaperNote(t.aiDays(Math.floor(p.days)))}</p>
         </div>
       )}
-      {f.score && (
+      {(f.scoreNext || f.score) && (
         <div className="aip-log-paper aip-score">
           <strong>{t.aiScore}</strong>
-          <span><small>{t.aiScoreAhead}</small><b>{f.score.ahead}</b></span>
-          <span><small>{t.aiScoreBehind}</small><b>{f.score.behind}</b></span>
-          <span><small>{t.aiScoreSame}</small><b>{f.score.same}</b></span>
-          <p>{t.aiScoreNote(f.score.waiting, f.score.noPrice)}</p>
+          <table>
+            <thead><tr><th /><th>{t.aiScoreAhead}</th><th>{t.aiScoreBehind}</th><th>{t.aiScoreSame}</th><th>{t.aiScoreWait}</th></tr></thead>
+            <tbody>
+              {([['next', f.scoreNext], ['day', f.score]] as const).map(([h, sc]) => sc && (
+                <tr key={h}><th>{h === 'next' ? t.aiScoreNext : t.aiScoreDay}</th><td className={sc.ahead ? 'pos' : ''}>{sc.ahead}</td><td>{sc.behind}</td><td>{sc.same}</td><td>{sc.waiting}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <p>{t.aiScoreNote(f.score?.noPrice ?? 0)}</p>
         </div>
       )}
       {!ds.length && <p className="muted">{t.aiLogEmpty}</p>}
@@ -175,7 +180,7 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
           // Rows come in one after another; on the newest, the tags follow in order (asked, limit).
           let beat = 0;
           const tag = () => ({ '--beat': beat++ } as CSSProperties);
-          const g = f.grades?.[d.hash];
+          const gs = ([['next', f.gradesNext?.[d.hash]], ['day', f.grades?.[d.hash]]] as const).filter((x) => x[1]);
           return (
             <li key={d.hash} className={d.held ? 'held' : ''} style={{ '--i': Math.min(i, 8) } as CSSProperties}>
               <div className="aip-row">
@@ -187,7 +192,7 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
                 {missingLine(t, d) && <span className="aip-tag warn" style={tag()}>{missingLine(t, d)}</span>}
               </div>
               <p className="aip-why">{reasonOf(d, lang)}</p>
-              {g && <p className={`aip-grade ${g.verdict}`}>{t.aiGrade(g.verdict, Math.abs(g.diff * 100).toFixed(1))} <small>{f.asset} {pct(g.move)} · AI {pct(g.ai)}</small></p>}
+              {gs.map(([h, g]) => <p key={h} className={`aip-grade ${g!.verdict}`}>{t.aiGrade(h, g!.verdict, Math.abs(g!.diff * 100).toFixed(1))} <small>{f.asset} {pct(g!.move, 2)} · AI {pct(g!.ai, 2)}</small></p>)}
               {d.signals.length > 0 && <p className="aip-sigs"><span>{t.aiSignals}</span>{d.signals.map((s) => <i key={s}>{t.aiSig[s] ?? s}</i>)}</p>}
               <div className="aip-hash">
                 <code title={d.hash}>{d.hash.slice(0, 10)}…{d.hash.slice(-6)}</code>
