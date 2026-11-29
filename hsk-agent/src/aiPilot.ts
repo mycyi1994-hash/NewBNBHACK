@@ -13,6 +13,7 @@ import type { Asset } from './intent.ts';
 import type { Decision } from './journal.ts';
 import { canonical } from './journal.ts';
 import type * as cex from './cex.ts';
+import type { AnchorRef, AnchorStatus } from './aiAnchor.ts';
 
 export const AI_RULE = 'aiPilot' as const;
 export const AI_INTERVAL = '4h' as const;
@@ -110,6 +111,10 @@ export interface AiFeed {
   scoreNext?: Score; gradesNext?: Record<Hex, Grade>;
   /** How many decisions there are in all. */
   count: number;
+  /** Where the decisions sent here are recorded on HSK Chain (src/aiAnchor.ts), by decision hash. A decision that is not has no key. */
+  anchors?: Record<Hex, AnchorRef>;
+  /** Whether this server records each round on chain: off, on, or failing with the reason. */
+  anchor?: AnchorStatus;
 }
 
 /* ---------- the limits ---------- */

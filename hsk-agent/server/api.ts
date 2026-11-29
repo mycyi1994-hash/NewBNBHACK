@@ -2,7 +2,7 @@
 // The Anthropic key and the agent key live here and never reach the browser.
 // Every vault action is for the vault of the wallet that logged in: the session token on the request says whose.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { checkFactory, platformFee, createVault, execConfigFromEnv, executeTrade, feesLive, feesReceived, forOwner, moveStatus, serviceOn, upgradeVault, vaultStatus, vaultView, type CreatorRef, type ExecConfig, type FactoryCheck } from './executor.ts';
+import { anchorReceipt, checkFactory, platformFee, createVault, execConfigFromEnv, executeTrade, feesLive, feesReceived, forOwner, hasAgentKey, localChain, moveStatus, sendAnchor, serviceOn, upgradeVault, vaultStatus, vaultView, type CreatorRef, type ExecConfig, type FactoryCheck } from './executor.ts';
 import * as session from './session.ts';
 import { openStore, storeFile, type AutoStore } from './autoStore.ts';
 import { gzipSync } from 'node:zlib';
@@ -12,6 +12,7 @@ import { autoBlock, newRunnerState, pauseForMove, runnerEvery, startRunner, undo
 import { frameCheck } from './nanoFrame.ts';
 import { cleanHistory, cleanOrder, issueTicket, MOA_LIMITS, rateLimiter, ticketBook } from './guard.ts';
 import type { HiredAgent } from '../src/runner.ts';
+import { cleanMine } from '../src/chatAgents.ts';
 import { openShares, sharesFile, type ShareStore } from './shareStore.ts';
 import { openSpreads, spreadsFile, startRecorder, type SpreadStore } from './spreadStore.ts';
 import { setGapSource, RECORD_EVERY_MS } from '../src/spread.ts';
@@ -21,11 +22,13 @@ import { setLogPace } from '../src/dex.ts';
 import { aiFile, openAiStore, type AiStore } from './aiStore.ts';
 import { aiState, claudeAsk, liveSnapshot, startAiPilot, type AiDeps } from './aiPilot.ts';
 import { FAIL_KEEP_MS, openAiHealth } from './aiHealth.ts';
+import { anchorConfig, anchorOnce, anchorStatus } from './aiAnchor.ts';
 import { COINS, setAiSource } from '../src/aiPilot.ts';
 import { MODEL } from './moaAgent.ts';
 import { isRunnable, SIGNAL_MARKETS } from '../src/agents.ts';
 import type { Address } from 'viem';
 import type { SharedRef } from '../src/share.ts';
+import { cexRoute } from './cexKeys.ts';
 
 /** Shared agents may read only the markets a vault can trade. */
 const SHARE_MARKETS = SIGNAL_MARKETS.filter((m) => isRunnable(m.base)).map((m) => m.symbol);
@@ -49,6 +52,20 @@ export function cleanAgent(x: unknown, shares?: ShareStore): HiredAgent | null {
     mode: 'auto', spec: a.spec, ...sharedOf(a.shared, shares), paused: !!a.paused, lastRunAt: a.lastRunAt, declined: a.declined,
     fired: Array.isArray(a.fired) ? a.fired.slice(0, 50) : [], fills: Array.isArray(a.fills) ? a.fills.slice(-500) : [], log: Array.isArray(a.log) ? a.log.slice(-500) : [],
   };
+}
+
+/**
+ * A plan's pace is the owner's to set, like its amounts: the plan the server has, with how often each buying step
+ * buys (hour, day or week) as the browser now says. Nothing else of the plan or of a market agent's rule is taken.
+ */
+export function withPace(had: HiredAgent['source'], sent: HiredAgent['source']): HiredAgent['source'] {
+  if (had.type !== 'custom' || sent?.type !== 'custom' || !Array.isArray(sent.plan?.steps)) return had;
+  const steps = had.plan.steps.map((s, i) => {
+    const n = sent.plan.steps[i] as { kind?: unknown; every?: unknown } | undefined;
+    const every = (['hour', 'day', 'week'] as const).find((e) => e === n?.every);
+    return s.kind === 'accumulate' && n?.kind === 'accumulate' && every ? { ...s, every } : s;
+  });
+  return { ...had, plan: { ...had.plan, steps } };
 }
 
 /** The record's own creator and fee for a shared agent the browser names; nothing when the server has no such agent. */
@@ -78,6 +95,10 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
   // last call is also in its record, so a restart does not forget that it failed.
   const aiHealth = openAiHealth();
   const aiFailing = (now = Date.now()) => aiHealth.failing(now) || (aiOn === 'on' && COINS.some((c) => { const t = ai.trouble(c); return !!t && now - t.at < FAIL_KEEP_MS.pilot; }));
+  // Recording each round of decisions on HSK Chain (server/aiAnchor.ts): off unless MOA_AI_ANCHOR=on. The state is
+  // read from the store's own attempts, so it survives a restart; the key stays in the executor.
+  const anchorCfg = anchorConfig(env);
+  const anchorNow = (now = Date.now()) => anchorStatus(anchorCfg, ai.anchors(), { hasKey: hasAgentKey(asSet), local: localChain(asSet), explorer: asSet.explorer }, now);
   // Trades Moa proposes run only from their Confirm button's single-use ticket; Moa's answers are rationed.
   const tickets = ticketBook(secret);
   // The scored agent lists, kept and refreshed here so the browser gets a market's list in one request.
@@ -130,6 +151,8 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
       const host = String(req.headers.host ?? '');
       // Who is asking: the wallet that logged in, or nobody.
       const who = session.fromHeader(secret, req.headers.authorization);
+      // A user's HashKey Global API key (connect, status, check again, disconnect): server/cexKeys.ts.
+      if (req.url.startsWith('/api/cex/')) return await cexRoute(env, req, { who, send, posted });
       if (req.url === '/api/login/challenge' && req.method === 'POST') {
         const body = await posted();
         if (!body) return;
@@ -205,7 +228,7 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         // Amounts, pause and the rule come from the owner; what the agent already did stays as the server has it.
         const had = store.list(who).find((a) => a.id === agent.id);
         // Resuming it clears the reason the server paused it for.
-        store.put(who, had ? { ...had, perBuyUsd: agent.perBuyUsd, budgetUsd: agent.budgetUsd, paused: agent.paused, pausedWhy: agent.paused ? had.pausedWhy : undefined, spec: agent.spec, shared: agent.shared, declined: agent.paused ? had.declined : undefined } : agent);
+        store.put(who, had ? { ...had, source: withPace(had.source, agent.source), perBuyUsd: agent.perBuyUsd, budgetUsd: agent.budgetUsd, paused: agent.paused, pausedWhy: agent.paused ? had.pausedWhy : undefined, spec: agent.spec, shared: agent.shared, declined: agent.paused ? had.declined : undefined } : agent);
         return send(200, { ok: true, agent: store.list(who).find((a) => a.id === agent.id) });
       }
 
@@ -224,7 +247,7 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         const q = new URL(req.url, 'http://x').searchParams;
         const asset = String(q.get('asset') ?? '');
         if (!ASSETS.includes(asset)) return send(400, { error: 'asset must be HSK, ETH or BTC' });
-        return send(200, ai.feed(asset as 'HSK' | 'ETH' | 'BTC', aiOn, aiOn === 'on' ? MODEL : null, Number(q.get('n')) || 30));
+        return send(200, { ...ai.feed(asset as 'HSK' | 'ETH' | 'BTC', aiOn, aiOn === 'on' ? MODEL : null, Number(q.get('n')) || 30), anchor: anchorNow() });
       }
       // The gap history, public and read-only: only what this server recorded.
       if (path === '/api/spread' && req.method === 'GET') {
@@ -301,7 +324,9 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
       }
       if (path === '/api/health' && req.method === 'GET') {
         // ai: 'off' with no key; 'failing' while the last call to the model (the chat's or Moa AI's) failed; else 'on'.
-        return send(200, { ok: true, vaults: serviceOn(base) ? 'on' : 'demo', factory: factory === 'ok' ? 'ok' : factory === 'none' ? 'not configured' : factory === 'old' ? 'not the current version' : 'not reachable', ai: !env.ANTHROPIC_API_KEY ? 'off' : aiFailing() ? 'failing' : 'on' });
+        // anchor: Moa AI's decisions on chain: 'off' (the default), 'on', or 'failing' with the reason in anchorWhy.
+        const anchor = anchorNow();
+        return send(200, { ok: true, vaults: serviceOn(base) ? 'on' : 'demo', factory: factory === 'ok' ? 'ok' : factory === 'none' ? 'not configured' : factory === 'old' ? 'not the current version' : 'not reachable', ai: !env.ANTHROPIC_API_KEY ? 'off' : aiFailing() ? 'failing' : 'on', anchor: anchor.state, ...(anchor.reason ? { anchorWhy: anchor.reason } : {}) });
       }
       if (req.url === '/api/moa' && req.method === 'POST') {
         const body = await posted();
@@ -312,8 +337,10 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         const limited = askLimit.take(who ? `w:${who.toLowerCase()}` : `ip:${ipOf(req)}`, !!who);
         if (limited) return send(429, { error: limited === 'minute' ? 'Too many questions at once. Wait a minute.' : limited === 'day' ? (who ? 'That is all the questions for today.' : 'Log in to ask more today.') : 'Moa has answered all it can today.', why: limited });
         if (!env.ANTHROPIC_API_KEY) return send(503, { error: 'The AI is off on this server.' });
-        const raw = (body.context ?? {}) as { level?: unknown; asset?: unknown };
-        const context = { level: (['new', 'some', 'pro'] as const).find((l) => l === raw.level) ?? null, asset: typeof raw.asset === 'string' ? raw.asset.slice(0, 12) : undefined };
+        const raw = (body.context ?? {}) as { level?: unknown; asset?: unknown; mine?: unknown };
+        // `mine`: the user's hired agents as their browser shows them (they live there, and only the ones on auto are
+        // also here), cleaned; the chat's tools about them answer from it and can change nothing (server/moaTools.ts).
+        const context = { level: (['new', 'some', 'pro'] as const).find((l) => l === raw.level) ?? null, asset: typeof raw.asset === 'string' ? raw.asset.slice(0, 12) : undefined, mine: cleanMine(raw.mine), hasVault: !!who && !!cfg.vault };
         // A proposed trade becomes a ticket for this wallet's Confirm button; nothing is sent from here.
         const propose = (o: Parameters<typeof issueTicket>[2]) => (!who ? 'The user is not logged in: no trade can be proposed. Tell them to log in first.' : !cfg.vault ? 'The user has no vault yet: no trade can be proposed.' : issueTicket(secret, who, o));
         const { runMoa } = await import('./moaAgent.ts');
@@ -415,8 +442,16 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
       // Each call Moa AI makes is noted: an answer (even one it then refuses to use) or the kind of failure.
       const ask = aiOn === 'on' ? claudeAsk(env.ANTHROPIC_API_KEY!) : undefined;
       const noted: AiDeps['ask'] = async (snap, signal) => { try { const r = await ask!(snap, signal); aiHealth.ok('pilot'); return r; } catch (e) { aiHealth.fail('pilot', e); throw e; } };
-      const stopAi = aiOn === 'on' ? startAiPilot(ai, { snapshot: liveSnapshot, ask: noted }, Number(env.MOA_AI_TICK_MS) || undefined) : () => {};
-      console.log(`[moa] Moa AI ${aiOn === 'on' ? `on (${MODEL}, every 4 hours)` : aiOn === 'off' ? 'switched off (MOA_AI_TRADER=off)' : 'off: no ANTHROPIC_API_KEY'}`);
+      // After each look, a round that is complete is recorded on chain, once, when MOA_AI_ANCHOR=on. The send goes
+      // through the executor's one-at-a-time line with the agent key; a failure is recorded, not retried.
+      const record = anchorCfg.on ? async () => {
+        for (const a of await anchorOnce(ai, anchorCfg, { send: (data, lim) => sendAnchor(asSet, data, lim), receipt: (tx) => anchorReceipt(asSet, tx) })) {
+          const line = `[moa ai] on chain: candle ${new Date(a.candle * 1000).toISOString().slice(0, 16)}Z ${a.status}${a.tx ? ` ${a.tx}` : ''}${a.block !== undefined ? ` block ${a.block}` : ''}${a.reason ? ` (${a.reason})` : ''}`;
+          if (a.status === 'ok') console.log(line); else console.error(line);
+        }
+      } : undefined;
+      const stopAi = aiOn === 'on' ? startAiPilot(ai, { snapshot: liveSnapshot, ask: noted }, Number(env.MOA_AI_TICK_MS) || undefined, record) : () => {};
+      console.log(`[moa] Moa AI ${aiOn === 'on' ? `on (${MODEL}, every 4 hours)` : aiOn === 'off' ? 'switched off (MOA_AI_TRADER=off)' : 'off: no ANTHROPIC_API_KEY'} · decisions on chain ${anchorCfg.on ? `on (at most ${anchorCfg.perDay} a day)` : 'off (MOA_AI_ANCHOR is not "on")'}`);
       return () => { stop(); stopRec(); stopChain(); stopAgents(); stopAi(); };
     },
   };

@@ -238,7 +238,7 @@ test('a failed call records its kind; the feed, and through it /api/health, say 
   const off = await serve({}, live);
   try {
     assert.equal((await failing.get('/api/health')).ai, 'failing', 'a key is set, but the last call failed');
-    assert.deepEqual(Object.keys(await failing.get('/api/health')).sort(), ['ai', 'factory', 'ok', 'vaults'], 'and nothing else is added to the public health');
+    assert.deepEqual(Object.keys(await failing.get('/api/health')).sort(), ['ai', 'anchor', 'factory', 'ok', 'vaults'], 'and nothing else is added to the public health');
     assert.deepEqual((await failing.get('/api/ai/decisions?asset=BTC')).trouble, { held: 'callFailed', kind: '400 invalid_request_error', at: now });
     assert.equal((await fine.get('/api/health')).ai, 'on');
     assert.equal((await off.get('/api/health')).ai, 'off');

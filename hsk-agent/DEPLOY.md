@@ -34,7 +34,13 @@ Environment variables:
 Optional: `MOA_RPC_URL` (default `https://mainnet.hsk.xyz`), `MOA_MAX_VAULTS_PER_DAY` (default 20: how many
 vaults the agent wallet will pay to create per day).
 
-`/api/health` says only what works (`vaults`, `factory`, `ai`) and nothing about keys, files or paths; it never calls
+Optional, and off by default: `MOA_AI_ANCHOR=on` records each round of Moa AI's decisions on HSK Chain, one
+transaction per 4-hour candle paid by the agent wallet (about 0.013 HSK each at 500 gwei, 0.08 HSK a day). It stops
+by itself under `MOA_AI_ANCHOR_FLOOR_HSK` (default 2), sends at most `MOA_AI_ANCHOR_PER_DAY` (default 8) a day and
+never more than `MOA_AI_ANCHOR_MAX_FEE_HSK` (default 0.05) for one. `/api/health` then says `anchor: on`, or
+`failing` with `anchorWhy`. To switch it off again, remove the variable. See the README, *Moa AI's decisions on HSK Chain*.
+
+`/api/health` says only what works (`vaults`, `factory`, `ai`, `anchor`) and nothing about keys, files or paths; it never calls
 the model. `ai` is `off` with no key, `failing` while the last call to the model (the chat's or Moa AI's) failed, for
 example with no credit left, and `on` otherwise; the kind of failure is in the log and in `/api/ai/decisions` (`trouble`). Where the agents on auto are kept, and how many wallets the server knows, is printed in the service's
 log when it starts. Moa's answers are rationed: `MOA_AI_PER_MINUTE` (default 6), `MOA_AI_PER_DAY` per logged-in

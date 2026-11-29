@@ -73,7 +73,7 @@ test('/api/health says what works and nothing about keys, files or paths, and ne
   try {
     for (const path of ['/api/health', '/api/health?ping']) {
       const text = await (await fetch(url + path)).text();
-      assert.deepEqual(JSON.parse(text), { ok: true, vaults: 'demo', factory: 'not configured', ai: 'on' });
+      assert.deepEqual(JSON.parse(text), { ok: true, vaults: 'demo', factory: 'not configured', ai: 'on', anchor: 'off' });
       assert.ok(!/sk-ant|chars|starts|\/tmp|\.env|dataDir|envDir|ping/.test(text), text);
     }
   } finally { close(); }

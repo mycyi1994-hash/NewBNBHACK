@@ -3,7 +3,7 @@
 //  - "ask": the app calls decide() on a timer while it is open, and every order waits for the user's OK;
 //  - "auto": the server calls the same decide() on its own timer and sends the order at once, app open or not.
 // Either way the order goes to the owner's vault, which enforces the owner's limits again.
-import type { Asset, Plan } from './intent.ts';
+import type { Asset, Every, Plan } from './intent.ts';
 import type { Agent, RuleId } from './agents.ts';
 import type { MadeSpec } from './spec.ts';
 import { makeJournal, noteWithHash, type Decision as RuleDecision, type Journal } from './journal.ts';
@@ -42,7 +42,9 @@ export type LogEvent =
   | { at: number; k: 'skipped'; why: SkipWhy }
   | { at: number; k: 'paused' }
   | { at: number; k: 'resumed' }
-  | { at: number; k: 'changed'; from: Amounts; to: Amounts };
+  | { at: number; k: 'changed'; from: Amounts; to: Amounts }
+  /** A plan's buying pace was changed by its owner. */
+  | { at: number; k: 'paced'; from: Every; to: Every };
 
 export type Source =
   | { type: 'market'; agentId: string; kind: 'position' | 'collect'; rule: RuleId; base: string }

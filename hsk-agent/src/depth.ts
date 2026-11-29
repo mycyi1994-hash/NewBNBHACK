@@ -4,7 +4,8 @@
 
 /** One initialized tick near the price: crossing it upward adds `net` to the liquidity in range. */
 export interface PoolTick { tick: number; net: number }
-export interface PoolState { sqrtPrice: number; tick: number; liquidity: number; ticks: PoolTick[] }
+/** `block`: the block the price and the in-range liquidity were read at, when the reader knows it. */
+export interface PoolState { sqrtPrice: number; tick: number; liquidity: number; ticks: PoolTick[]; block?: number }
 /** USDT that moves the price this far: paid in for a move up, paid out for a move down. */
 export interface DepthBand { pct: number; usdt: number }
 /**

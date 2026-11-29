@@ -76,6 +76,8 @@ export interface Spread {
   /** What a vault can do itself (HSKSwap only): buy at REF_USD and later sell back there. The round trip's cost, and
    *  what is left of the discount if the pool rises all the way to the exchange price. Pool cheaper and depth known only. */
   roundTrip?: number; vaultNet?: number;
+  /** A live read only: when the pool was read (ms), and the block its price was read at (it rides on that read). */
+  at?: number; block?: number;
 }
 
 /** The gap between HSKSwap and an exchange for one coin, with what is left of it after costs at each size. */
@@ -248,7 +250,7 @@ export async function liveSpread(asset: Asset): Promise<Spread | null> {
   const r = await readNow(asset);
   const ref = r && refOf(r.point);
   if (!r || !ref) return null;
-  return spreadOf({ asset, pool: r.point.pool, exchange: ref, venue: r.point.hk ? 'HashKey Global' : 'Gate', state: r.state });
+  return { ...spreadOf({ asset, pool: r.point.pool, exchange: ref, venue: r.point.hk ? 'HashKey Global' : 'Gate', state: r.state }), at: r.point.t, ...(r.state.block ? { block: r.state.block } : {}) };
 }
 
 /** Where the records come from: the server's own recorder in the server, its API in the browser. */

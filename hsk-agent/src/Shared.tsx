@@ -1,11 +1,14 @@
-// Agents people made and shared: the market's "Made by people" tab, the page a share link opens, the sheet that
+// Agents people made and shared: the market's "Made by people" section, the page a share link opens, the sheet that
 // shares one of your own, and the creator's own list with what it has earned.
 // Every number is real: the backtest runs in this browser on the same candles and code as every agent, the hire
 // count is the server's (one per hiring wallet), and the fees received are read from the vaults' events on-chain.
 // Shared agents are labelled for what they are: a person's rule, not verified by anyone.
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { Agent } from './agents.ts';
-import { pct, ruleLines, Face } from './AgentCard.tsx';
+import { ruleLines, Face } from './AgentCard.tsx';
+import { CardChart, CardSkel } from './MarketCard.tsx';
+import { MoneyHero, usePeriod, type PeriodDays } from './Perf.tsx';
+import { Reveal } from './motion.tsx';
 import { Icon } from './Icons.tsx';
 import { markColor } from './Mark.tsx';
 import { Modal, StateBox, useToast } from './ui.tsx';
@@ -17,7 +20,6 @@ import { getShared, publishShared, scoreShared, unpublishShared, useFeesLive, us
 import { money } from './hiredText.ts';
 import type { MadeSpec } from './spec.ts';
 
-const sign = (v: number) => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
 const baseOf = (market: string) => cex.MARKETS.find((m) => m.symbol === market)?.base ?? '';
 /** "Calm Otter · 0x12ab…9f0c": the name the creator shared under, and the wallet the fee goes to. */
 export const whoText = (lang: Lang, s: Pick<SharedRef, 'creator' | 'nick'>) => `${s.nick || nickOf(s.creator, lang)} · ${shortAddress(s.creator)}`;
@@ -34,85 +36,71 @@ function copy(text: string, done: () => void) {
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
 }
 
-/** The agent's money line over just holding the coin (dashed), from the same start. */
-function Duo({ a }: { a: Agent }) {
-  const W = 200, H = 72;
-  const thin = <T,>(xs: T[]) => xs.filter((_, i) => i % Math.max(1, Math.floor(xs.length / 64)) === 0 || i === xs.length - 1);
-  const eq = thin(a.equity), bn = thin(a.bench);
-  if (eq.length < 2) return null;
-  const ev = eq.map((p) => p.value / (eq[0].value || 1)), bv = bn.map((p) => p.value / (bn[0]?.value || 1));
-  const lo = Math.min(...ev, ...bv), span = Math.max(...ev, ...bv) - lo || 1;
-  const line = (vs: number[]) => vs.map((v, i) => `${i ? 'L' : 'M'}${((i / (vs.length - 1)) * W).toFixed(1)},${(H - 4 - ((v - lo) / span) * (H - 8)).toFixed(1)}`).join('');
-  const d = line(ev);
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden className={a.total >= a.hold ? 'up' : 'down'}>
-      {bv.length > 1 && <path className="hold" d={line(bv)} fill="none" vectorEffect="non-scaling-stroke" />}
-      <path className="area" d={`${d}L${W},${H}L0,${H}Z`} />
-      <path className="draw line" pathLength={1} d={d} fill="none" vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-}
-
-/** The backtest box: the one number against just holding, over its curve; or what is happening instead. */
-function Result({ a }: { a: Agent | null | 'fail' | undefined }) {
-  const { t } = useT();
-  if (a === undefined) return <div className="mp-result sh-wait" role="status"><span className="spin" aria-hidden />{t.shScoring}</div>;
-  if (a === null || a === 'fail') return <div className="mp-result sh-wait">{t.shNoScore}</div>;
-  const edge = a.total - a.hold;
-  return (
-    <div className="mp-result">
-      <div className="mp-num"><small>{t.mpVsHold}</small><b className={sign(edge)}>{pct(edge)}</b><span>{t.mpOver(a.days)}</span></div>
-      <figure className="mp-chart"><Duo a={a} /><figcaption><i aria-hidden />{t.mpHoldLine}</figcaption></figure>
-    </div>
-  );
-}
-
-/** One shared agent: its mark, name and maker, the label, its rule, the backtest, the fee and the real hire count. */
-export function SharedCard({ s, a, onOpen, onHire, flat }: { s: SharedAgent; a: Scored['a']; onOpen?: (a: Agent) => void; onHire?: (a: Agent) => void; flat?: boolean }) {
+/**
+ * One shared agent, in the market card's shape (src/MarketCard.tsx): its mark, name and maker, the label, its rule,
+ * its money for the period with just holding under it (or what is happening instead), the fee and the real hire
+ * count. `period` is the page's; a card on its own (a share link) reads the one this browser remembers.
+ */
+export function SharedCard({ s, a, onOpen, onHire, flat, period }: { s: SharedAgent; a: Scored['a']; onOpen?: (a: Agent) => void; onHire?: (a: Agent) => void; flat?: boolean; period?: PeriodDays }) {
   const { t, lang } = useT();
+  const [own] = usePeriod();
+  const days = period ?? own;
   const ready = a && a !== 'fail' ? a : null;
   const base = baseOf(s.spec.market);
   return (
-    <article className={`mp-card sh-card${flat ? ' flat' : ''}`} style={{ '--fam': markColor('made') } as CSSProperties}>
-      <header className="mp-top">
-        <button className="mp-title" onClick={() => ready && onOpen?.(ready)} disabled={!ready || !onOpen}>
-          <Face rule="made" base={base} size="xl" />
-          <span className="mp-name">
+    <Reveal as="article" k={flat ? undefined : `shared-${s.id}`} dep={days} className={`mc sh-card${flat ? ' flat' : ''}`} data-shared={s.id} style={{ '--fam': markColor('made') } as CSSProperties}>
+      <header className="mc-top">
+        <button className="mc-title" onClick={() => ready && onOpen?.(ready)} disabled={!ready || !onOpen}>
+          <Face rule="made" base={base} size="lg" />
+          <span className="mc-name">
             <b>{s.spec.name}</b>
-            <span className="sh-by"><Icon name="user" size={14} />{t.shBy(whoText(lang, s))}</span>
+            <small className="sh-by">{t.shBy(whoText(lang, s))}</small>
           </span>
         </button>
       </header>
       <p className="sh-label"><Icon name="info" size={14} />{t.shLabel}</p>
-      <p className="mp-plain sh-rule">{ruleLines(t, { rule: 'made', made: s.spec }).join(' · ')}</p>
-      <Result a={a} />
+      <p className="sh-rule">{ruleLines(t, { rule: 'made', made: s.spec }).join(' · ')}</p>
+      <div className="mc-body">
+        {ready ? <><MoneyHero a={ready} period={days} /><CardChart a={ready} days={days} /></>
+          : a === undefined ? <p className="sh-wait" role="status"><span className="spin" aria-hidden />{t.shScoring}</p>
+          : <p className="sh-wait">{t.shNoScore}</p>}
+      </div>
       <ul className="sh-facts">
         <li className={s.feeBps ? 'fee' : ''}><Icon name="coin" size={14} />{feeLabel(t, s.feeBps)}</li>
         <li><Icon name="bot" size={14} />{t.shHires(s.hires)}</li>
       </ul>
       {(onOpen || onHire) && (
-        <footer className="mp-foot">
+        <footer className="mc-foot">
           <button className="mp-run ghost" disabled={!ready} onClick={() => ready && onOpen?.(ready)}>{t.mpMore}</button>
           <button className="mp-run" disabled={!ready || !!s.removedAt} onClick={() => ready && onHire?.(ready)}>{t.acHire}</button>
         </footer>
       )}
-    </article>
+    </Reveal>
   );
 }
 
-/** The market's "Made by people" tab. */
-export function SharedMarket({ onOpen, onHire, onBuild }: { onOpen: (a: Agent) => void; onHire: (a: Agent) => void; onBuild: () => void }) {
+/**
+ * The market's "Made by people" section, for the coin and the search on screen. While a search or filter is on and
+ * nothing here matches, the section is left out.
+ */
+export function SharedMarket({ onOpen, onHire, onBuild, coin, q, period, filtering }: {
+  onOpen: (a: Agent) => void; onHire: (a: Agent) => void; onBuild: () => void; coin: string; /** The search, lower case. */ q: string; period: PeriodDays; filtering: boolean;
+}) {
   const { t } = useT();
   const { list, reload } = useShared();
+  const rows = Array.isArray(list) ? list.filter((x) => baseOf(x.s.spec.market) === coin && (!q || x.s.spec.name.toLowerCase().includes(q))) : [];
+  if (filtering && !rows.length) return null;
   return (
-    <section className="sh-market" aria-label={t.shHead}>
-      <p className="sh-intro">{t.shSub}</p>
-      {list === 'fail' && <StateBox title={t.shFail} retry={t.retry} onRetry={reload} />}
-      {list === null && <div className="mp-grid">{[0, 1, 2].map((i) => <div key={i} className="mp-card mp-skel skel-block" />)}</div>}
-      {Array.isArray(list) && !list.length && (
-        <div className="sh-empty"><Face rule="made" size="xl" /><b>{t.shEmpty}</b><button className="btn-primary" onClick={onBuild}><Icon name="plus" size={16} />{t.shMake}</button></div>
-      )}
-      {Array.isArray(list) && list.length > 0 && <div className="mp-grid stagger">{[...list].sort((x, y) => y.s.hires - x.s.hires || y.s.createdAt - x.s.createdAt).map((x) => <SharedCard key={x.s.id} s={x.s} a={x.a} onOpen={onOpen} onHire={onHire} />)}</div>}
+    <section className="mp-sec sh-market" aria-label={t.shHead}>
+      <div className="mp-sec-head">
+        <h2 className="mp-h2">{t.shHead}{rows.length > 0 && <small>{rows.length}</small>}</h2>
+        <p className="mp-sub">{t.amPeopleSub}</p>
+        <button className="btn sm sh-make" onClick={onBuild}><Icon name="plus" size={14} />{t.shMake}</button>
+      </div>
+      {list === 'fail' && <StateBox title={t.shFail} retry={t.retry} onRetry={reload} compact />}
+      {list === null && <div className="mp-grid">{[0, 1].map((i) => <CardSkel key={i} />)}</div>}
+      {Array.isArray(list) && !rows.length && <p className="sh-empty"><Face rule="made" base={coin} size="md" />{list.length ? t.amPeopleNone(coin) : t.shEmpty}</p>}
+      {rows.length > 0 && <div className="mp-grid">{[...rows].sort((x, y) => y.s.hires - x.s.hires || y.s.createdAt - x.s.createdAt).map((x) => <SharedCard key={x.s.id} s={x.s} a={x.a} period={period} onOpen={onOpen} onHire={onHire} />)}</div>}
     </section>
   );
 }

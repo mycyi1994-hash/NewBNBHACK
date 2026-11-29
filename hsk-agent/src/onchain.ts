@@ -16,6 +16,8 @@ export type FlowSide = 'buyers' | 'sellers' | 'even' | 'quiet';
 export interface OnchainView {
   /** `at`: the moment the chain was last read up to its newest block; every window below ends there. */
   asset: Asset; at: number;
+  /** That newest block's number, where the reader kept it (a record from before it was kept has none). */
+  block?: number;
   /** The oldest moment read: flows before it are unknown, not zero. The server reads further back over its first hour. */
   since: number;
   day: Flow; week: Flow; side: FlowSide;

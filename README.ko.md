@@ -15,18 +15,21 @@ Moa로 할 수 있는 일은 세 가지입니다.
 - 금고 공개 화면(로그인 없음): `https://grabitmoa.onrender.com/?vault=<주소>`
 - Moa AI 판단 기록: `https://grabitmoa.onrender.com/api/ai/decisions?asset=BTC`
 
-## 지금 상태 (2026년 11월 28일)
+## 지금 상태 (2026년 11월 29일)
 
 | 항목 | 상태 |
 | --- | --- |
 | 라이브 앱 (데모 모드, 지갑 로그인) | 동작 중 |
 | 금고 공장 버전 3, HSK Chain 메인넷, 소스 공개 | 11월 28일 배포 |
-| Moa AI 판단 기록 (공개) | 코인마다 6건, 그중 모델이 답한 것 2건. **08:03 UTC부터 호출 실패 (API 크레딧)**, 실패는 "유지"로 기록 |
+| Moa AI 판단 기록 (공개) | 11월 28일부터 4시간마다 코인별 1건. 28일 대부분은 호출 실패(API 크레딧)였고 실패는 "유지"로 기록. 29일부터 다시 동작 |
 | 판단마다 그냥 보유와 비교해 채점 (공개) | 앱의 판단 기록에 표시: 다음 판단 때(11월 28일부터)와 하루 뒤(11월 29일부터) |
-| 에이전트가 메인넷에서 스스로 거래 | **아직 안 됨** (메인넷 포크에서만 실행) |
+| 에이전트가 메인넷에서 스스로 거래 | 11월 29일 완료: 든든 바구니가 버전 3 금고에서 $3.33어치 WBTC를 자동으로 삼 ([거래](https://hsk.blockscout.com/tx/0xcc31638692e0acfdebdf72b2c595f08fd9b000974745fb62b0ece53da7d161cc)) |
+| 금고가 막는지 누구나 시험 | 금고 공개 화면의 버튼: 에이전트 키로 6가지를 모의 호출, 5개는 컨트랙트가 거절하고 정상 거래 1건은 통과 |
+| AI 판단 해시를 체인에 기록 | 포크에서 시험 완료. **메인넷에서는 아직 켜지 않음** |
+| HashKey 거래소에서 거래 ("CEX 전략") | **안 됨**: 읽기 전용 API 키를 연결해 잔고만 봄. 거래소 주문은 보내지 않음 |
 | 메인넷 손절 | **아직 안 됨** (포크만) |
 | 메인넷 유동성 공급 | **아직 안 됨** (포크만) |
-| 돈이 든 버전 3 금고 | **아직 안 됨** |
+| 돈이 든 버전 3 금고 | 11월 29일 완료: [`0xCe9E…EcB6`](https://grabitmoa.onrender.com/?vault=0xCe9Efcf1D4b698DEa245221654bac35cbD64EcB6), 29 USDT 입금, 1회 $5, 하루 $5, 손절 10% (주인이 설정) |
 | 데모 영상 | **아직 안 됨** |
 | 감사(audit) | **없음**. 컨트랙트는 공개돼 있고 감사받지 않았습니다 |
 
@@ -38,11 +41,11 @@ Moa로 할 수 있는 일은 세 가지입니다.
 | 시장 모니터링 | HashKey Global 캔들과 HSKSwap 풀 3개를 읽고, 둘의 차이를 5분마다 기록 | `hsk-agent/src/cex.ts`, `src/dex.ts`, 스프레드 탭 |
 | 온체인 데이터 분석 | 풀의 스왑(누가 사고 팔았는지)을 읽는 온체인 탭. Moa AI 입력에도 포함 | `hsk-agent/server/onchainStore.ts` |
 | 신호 식별 | 논문 기반 규칙 에이전트와 Moa AI(4시간마다 모델이 비중을 정함) | `hsk-agent/src/agents.ts`, `src/aiPilot.ts` |
-| 자율 주문 실행 | "알아서 하기"로 맡긴 에이전트는 서버가 예산과 금고 한도 안에서 거래 | `hsk-agent/server/autoRunner.ts`. **메인넷에서는 아직 안 됨** |
+| 자율 주문 실행 | "알아서 하기"로 맡긴 에이전트는 서버가 예산과 금고 한도 안에서 거래 | `hsk-agent/server/autoRunner.ts`. 메인넷 첫 거래 11월 29일 |
 | 차익, 스프레드 기회 | 스프레드 탭: 풀과 거래소 가격 차이에서 수수료와 가격 영향을 뺀 값 | `hsk-agent/src/spread.ts`. 거래소 사이 자금 이동은 계산하지 않습니다 |
 | 지속적 수익 | 주장하지 않습니다. 비용을 넣으면 3년 동안 그냥 보유를 확실히 이긴 에이전트가 없었고, 앱이 그대로 보여 줍니다 | `hsk-agent/research/` |
 | 엄격한 위험 관리와 손절 | 금고 컨트랙트가 강제: 1회/하루 한도, 등록된 코인만, 가격 하한, 손절, 에이전트 출금 불가 | `MoaVault.sol`, 포크 테스트 69 + 51 + 53, Foundry 20 |
-| 대화형 인터페이스 | 모든 화면 오른쪽의 Moa: 설명, 추천, 주문 제안(확인 버튼을 눌러야 실행), 보고 | `hsk-agent/src/MoaFeed.tsx` |
+| 대화형 인터페이스 | 모든 화면 오른쪽의 Moa: 설명, 추천, 주문 제안, 내 에이전트 상태와 손익 보기, 예산·멈춤·삭제 바꾸기(확인 버튼을 눌러야 실행) | `hsk-agent/src/MoaFeed.tsx`, `src/chatAgents.ts` |
 
 ## Moa AI는 어떻게 판단하나
 
@@ -63,6 +66,8 @@ Moa로 할 수 있는 일은 세 가지입니다.
 | --- | --- |
 | 금고 공장 버전 3 | [`0x57669b1ff8e4c8ee9770b857eee35c6c3080eade`](https://hsk.blockscout.com/address/0x57669b1ff8e4c8ee9770b857eee35c6c3080eade) |
 | 금고 공장 버전 2 | [`0xd6bF84aF1a81EB88EF2fD0c5B254b955E8256546`](https://hsk.blockscout.com/address/0xd6bF84aF1a81EB88EF2fD0c5B254b955E8256546) |
+| 사용자 금고 (버전 3, 돈이 든 금고) | [`0xCe9Efcf1D4b698DEa245221654bac35cbD64EcB6`](https://hsk.blockscout.com/address/0xCe9Efcf1D4b698DEa245221654bac35cbD64EcB6) |
+| 에이전트의 첫 자동 거래 ($3.33 WBTC, 11월 29일) | [거래](https://hsk.blockscout.com/tx/0xcc31638692e0acfdebdf72b2c595f08fd9b000974745fb62b0ece53da7d161cc) |
 | 사용자 금고 (버전 2) | [`0x6A355aE335f06971C337c900783C2e016410b33C`](https://hsk.blockscout.com/address/0x6A355aE335f06971C337c900783C2e016410b33C) |
 | 금고를 통한 첫 거래 ($1, 이전 금고 버전) | [거래](https://hsk.blockscout.com/tx/0x955cd89b5e89200d606300df1afeca3c3adb337c200e6743af7b64595c2441ee) |
 | 에이전트 지갑 (거래와 손절만 가능, 출금 불가) | [`0x8C35f99f3c0D210EA54fe4AF68d5f548cCCC1bAE`](https://hsk.blockscout.com/address/0x8C35f99f3c0D210EA54fe4AF68d5f548cCCC1bAE) |

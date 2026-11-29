@@ -1,0 +1,141 @@
+{
+ "feed": {
+  "asset": "BTC",
+  "state": "on",
+  "every": 14400000,
+  "model": "test-model",
+  "decisions": [
+   {
+    "at": 1795925100000,
+    "candle": 1795910400,
+    "asset": "BTC",
+    "model": "test-model",
+    "target": 0.25,
+    "proposed": 0.25,
+    "prev": null,
+    "reason": "Up 4% on the week; volatility 45%.",
+    "reasonKo": "한 주에 4% 올랐고 변동성은 45%예요.",
+    "signals": [
+     "ret7d",
+     "vol20"
+    ],
+    "limits": {
+     "band": 0.1,
+     "step": 0.25,
+     "cut": 0.5
+    },
+    "price": 91000,
+    "snapshot": {
+     "asset": "BTC",
+     "candle": 1795910400,
+     "price": 91000,
+     "ret7d": 0.04,
+     "vol20": 0.45
+    },
+    "hash": "0xe668df82504d5454853d9247391e6686a71ebae1ea460f16f54469573da4497b"
+   },
+   {
+    "at": 1795939500000,
+    "candle": 1795924800,
+    "asset": "BTC",
+    "model": "test-model",
+    "target": 0.5,
+    "proposed": 0.5,
+    "prev": 0.25,
+    "reason": "Up 4% on the week; volatility 45%.",
+    "reasonKo": "한 주에 4% 올랐고 변동성은 45%예요.",
+    "signals": [
+     "ret7d",
+     "vol20"
+    ],
+    "limits": {
+     "band": 0.1,
+     "step": 0.25,
+     "cut": 0.5
+    },
+    "price": 91910,
+    "snapshot": {
+     "asset": "BTC",
+     "candle": 1795924800,
+     "price": 91910,
+     "ret7d": 0.04,
+     "vol20": 0.45
+    },
+    "hash": "0xec34225bd9f80cfad7e843555b6a83d8f10d2838c5133c3a7a9414d75ff61f94"
+   }
+  ],
+  "paper": {
+   "since": 1795925100000,
+   "to": 1795939500000,
+   "days": 0.16666666666666666,
+   "total": 0.0009968139062499493,
+   "hold": 0.010000000000000009,
+   "maxDd": 0.0007500000000000284,
+   "changes": 2,
+   "equity": [
+    {
+     "time": 1795925100,
+     "value": 0.99925
+    },
+    {
+     "time": 1795939500,
+     "value": 1.00099681390625
+    }
+   ],
+   "bench": [
+    {
+     "time": 1795925100,
+     "value": 1
+    },
+    {
+     "time": 1795939500,
+     "value": 1.01
+    }
+   ]
+  },
+  "score": {
+   "graded": 0,
+   "ahead": 0,
+   "behind": 0,
+   "same": 0,
+   "waiting": 2,
+   "noPrice": 0,
+   "ai": 0,
+   "hold": 0
+  },
+  "grades": {},
+  "scoreNext": {
+   "graded": 1,
+   "ahead": 0,
+   "behind": 1,
+   "same": 0,
+   "waiting": 1,
+   "noPrice": 0,
+   "ai": 0.0025000000000000022,
+   "hold": 0.010000000000000009
+  },
+  "gradesNext": {
+   "0xe668df82504d5454853d9247391e6686a71ebae1ea460f16f54469573da4497b": {
+    "at": 1795939500000,
+    "move": 0.010000000000000009,
+    "ai": 0.0025000000000000022,
+    "diff": -0.007500000000000007,
+    "verdict": "behind"
+   }
+  },
+  "count": 2,
+  "anchors": {
+   "0xec34225bd9f80cfad7e843555b6a83d8f10d2838c5133c3a7a9414d75ff61f94": {
+    "tx": "0x5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+    "block": 30802035,
+    "at": 1795939560000
+   }
+  },
+  "anchor": {
+   "state": "on",
+   "explorer": "https://hsk.blockscout.com"
+  }
+ },
+ "input": "0x4d4f41016b0ba340ec34225bd9f80cfad7e843555b6a83d8f10d2838c5133c3a7a9414d75ff61f942789ce7fa7be5f6b2bcac58830d1e75f7af018e9d2af009917dd1acf35f46fd6b4487ee3ed63656ecf5994cf0340306999acfb52d084d001428b8a9ac33a5df5",
+ "tx": "0x5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+}

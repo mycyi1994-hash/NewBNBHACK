@@ -7,6 +7,8 @@ import type { Quote } from './market.ts';
 import { Icon } from './Icons.tsx';
 import { CopyAddress, StateBox } from './ui.tsx';
 import RunnerPanel from './RunnerPanel.tsx';
+import VaultProbe from './VaultProbe.tsx';
+import ReadStamp from './ReadStamp.tsx';
 import { useHired } from './store.ts';
 import { asVault, EXPLORER, listVaults, readVault, vaultHistory, vaultLink, type VaultEvent, type VaultListing, type VaultSnapshot } from './vaultRead.ts';
 
@@ -118,6 +120,8 @@ function OneVault({ address, quotes }: { address: `0x${string}`; quotes: Quote[]
           ))}
           {snap && !snap.holdings.length && <div><dt>{t.vvCoins}</dt><dd className="muted-dd">{t.vvNoCoins}</dd></div>}
         </dl>
+        {/* every number in this card and the next came from one request: this block, this long ago */}
+        {snap && <div className="vv-stamp"><ReadStamp block={snap.block} at={snap.at} /></div>}
       </section>
 
       <section className="vv-card">
@@ -140,6 +144,9 @@ function OneVault({ address, quotes }: { address: `0x${string}`; quotes: Quote[]
           </ul>
         )}
       </section>
+
+      {/* anyone can ask the contract itself what its agent key could do: simulated calls, nothing sent */}
+      {snap && <VaultProbe address={address} />}
 
       {snap && <RunnerPanel hired={hired} owner={snap.owner} />}
 

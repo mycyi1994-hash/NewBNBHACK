@@ -1,0 +1,40 @@
+// What the hire sheet knows that others need too, as plain data and one pure function: the amounts its − and +
+// buttons step through, and which changes on the vault (each one confirmation in the owner's wallet) an agent's
+// amounts need. The sheet uses these itself; Moa's chat reads them to know whether a change of amounts can be saved
+// at once or has to go through the sheet, where the wallet is asked.
+import type { VaultInfo } from './parts.tsx';
+import type { Amounts, HiredAgent } from './runner.ts';
+
+/** Steps for the − and + buttons of "amount per buy" and "total budget". */
+export const PER_STEPS = [1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 2000, 5000];
+export const BUDGET_STEPS = [10, 20, 30, 50, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 50000];
+
+export interface WalletSteps {
+  /** Version 3: Moa's agent key trades only inside the owner's session; it is missing, ending within a week, on
+   *  another key, without this coin or below this buy, so it is renewed. */
+  session: boolean;
+  /** Version 3 with per-agent budgets on: this agent's budget is kept on the vault too. */
+  budget: boolean;
+}
+
+/**
+ * The vault changes these amounts need. `per` is the most one buy may spend (twice the amount for the collect agents
+ * that may double a day's buy); `budgetWas` is the budget before an edit, absent for a new hire.
+ */
+export function walletSteps(vault: VaultInfo | null, x: { coin: string; per: number; budgetUsd: number; budgetWas?: number }, now = Date.now()): WalletSteps {
+  const v3 = !!vault?.configured && (vault.version ?? 0) >= 3;
+  const ses = vault?.session;
+  return {
+    session: v3 && !!vault?.net?.agent && (!ses || !ses.ours || ses.until * 1000 < now + 7 * 86_400_000 || !ses.assets.includes(x.coin) || (ses.maxTradeUsdt !== undefined && Number(ses.maxTradeUsdt) < x.per)),
+    budget: v3 && !!vault?.budgetsOn && (x.budgetWas === undefined || x.budgetUsd !== x.budgetWas),
+  };
+}
+
+/** The collect agents that may double a day's buy: a session's per-buy cap has to leave room for twice the amount. */
+export const mayDouble = (rule?: string) => rule === 'smart' || rule === 'rsiDca';
+
+/** The vault changes a hired agent's new amounts need: the same question the sheet asks when it is opened on them. */
+export function editSteps(vault: VaultInfo | null, h: Pick<HiredAgent, 'asset' | 'budgetUsd' | 'source'>, to: Amounts, now = Date.now()): WalletSteps {
+  const twice = h.source.type === 'market' && mayDouble(h.source.rule);
+  return walletSteps(vault, { coin: h.asset, per: twice ? to.perBuyUsd * 2 : to.perBuyUsd, budgetUsd: to.budgetUsd, budgetWas: h.budgetUsd }, now);
+}

@@ -20,6 +20,9 @@ export interface AgentRow {
   value: number;
   /** True when it holds coins but there is no price yet, so they are counted at what they cost. */
   atCost: boolean;
+  /** The coins it holds, and what they are worth now (at cost while `atCost`); 0 when it holds none. */
+  qty: number;
+  coins: number;
   /** Undefined before the first fill or without a price. */
   pnl?: number;
   /** pnl over the money spent on buys. */
@@ -49,7 +52,7 @@ export function agentRows(hired: HiredAgent[], priceOf: PriceOf, now: number): A
     const value = Math.max(0, h.budgetUsd - b.spent) + b.proceeds + coins;
     const status = statusOf(h, now);
     return {
-      h, color: colors.get(h.id) ?? OTHER_COLOR, value, atCost: b.qty > 0 && price === undefined,
+      h, color: colors.get(h.id) ?? OTHER_COLOR, value, atCost: b.qty > 0 && price === undefined, qty: b.qty, coins,
       pnl: p, pnlPct: p !== undefined && b.spent > 0 ? p / b.spent : undefined, share: 0, status,
       running: status !== 'paused' && status !== 'done',
     };

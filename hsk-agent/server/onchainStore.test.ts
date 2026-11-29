@@ -149,3 +149,26 @@ test('the store keeps a swap once, drops what is older than KEEP_DAYS, and reads
   assert.equal(l.view()!.day.sell, 7);
   assert.equal(l.state().complete, true);
 });
+
+test('the view says which block it was read up to; a read that has not reached the head keeps the block of the last one that did; an older file gives no block', async () => {
+  const file = tmp(), store = openOnchain('HSK', file), { c, chain } = fakeChain();
+  await readOnce(store, chain, NOW, FIRST_DAY_CALLS);
+  assert.equal(store.view()!.block, HEAD, 'the head the read reached');
+  assert.deepEqual([store.state().block, store.state().at], [HEAD, NOW]);
+  // Two days away: the first pass back does not reach the head, so both the time and the block stay those of the last read that did.
+  c.head += 2 * BLOCKS_PER_DAY;
+  assert.equal((await readOnce(store, chain, NOW + 2 * DAY)).behind, true);
+  assert.deepEqual([store.view()!.block, store.view()!.at], [HEAD, NOW]);
+  await readOnce(store, chain, NOW + 2 * DAY + 60_000);
+  await readOnce(store, chain, NOW + 2 * DAY + 120_000);
+  assert.deepEqual([store.view()!.block, store.view()!.at], [c.head, NOW + 2 * DAY + 120_000]);
+  assert.equal(openOnchain('HSK', file).view()!.block, c.head, 'kept across a restart');
+  // A file from before the block was kept: the time is known, the block is not, and none is made up.
+  const legacy = tmp();
+  writeFileSync(legacy, JSON.stringify({ swaps: [], first: HEAD - 2 * BLOCKS_PER_DAY, last: HEAD, since: NOW - 2 * DAY, at: NOW, liq: [] }));
+  const l = openOnchain('HSK', legacy);
+  assert.equal(l.view()!.at, NOW);
+  assert.equal('block' in l.view()!, false);
+  assert.equal(l.state().block, null);
+  assert.equal(openOnchain('HSK').state().block, null, 'nothing read yet: no block');
+});

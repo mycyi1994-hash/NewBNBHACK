@@ -34,7 +34,7 @@ describe('the list under the chart', () => {
       const { page, errors, done } = await open('desktop', '', { 'moa.lang': lang });
       await page.locator('.tk-agents div.tk-tier .ar-row').first().waitFor({ timeout: 120_000 });
       for (let p = 0; p < 3; p++) {
-        await page.locator('.tdock-head .pf-switch button').nth(p).click();
+        await page.locator('.tdock .pf-switch button').nth(p).click();
         await page.waitForTimeout(300);
         await settled(page);   // the amounts have finished travelling to the new period
         const lists = await readLists(page);

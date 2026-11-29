@@ -7,6 +7,7 @@
 // agent's record shows "—".
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Face } from './AgentCard.tsx';
+import { CoinMark } from './CoinMark.tsx';
 import { markColor } from './Mark.tsx';
 import { LIST_TIERS, byMerit, periodResult, tierOf, type Agent, type ListTier, type Period } from './agents.ts';
 import { useT, type Strings } from './i18n.ts';
@@ -99,13 +100,18 @@ export function MoneyHero({ a, period, size = 'md' }: { a: Agent; period: Period
   );
 }
 
-/** Just holding the coin, as a row in a list of agents: the benchmark every number in the list is read against. */
-export function HoldRow({ coin, a, period }: { coin: string; a: Agent | undefined; period: PeriodDays }) {
+/**
+ * Just holding the coin, as a row in a list of agents: the benchmark every number in the list is read against.
+ * With `note` (the list under the chart) it is a card like the agents beside it: the coin's mark, the name, that
+ * one line, the amount.
+ */
+export function HoldRow({ coin, a, period, note }: { coin: string; a: Agent | undefined; period: PeriodDays; note?: string }) {
   const { t, lang } = useT();
   const r = a && periodResult(a, period);
   return (
-    <li className="pf-holdrow">
-      <span className="pf-holdrow-name">{t.pfHoldName(coin)}</span>
+    <li className={`pf-holdrow${note ? ' card' : ''}`}>
+      {note && <CoinMark base={coin} big />}
+      <span className="pf-holdrow-name">{t.pfHoldName(coin)}{note && <small>{note}</small>}</span>
       <span className="pf-holdrow-v">{r ? <CountTo className="end" value={stakeOf(lang) * (1 + r.hold)} format={(v) => won(lang, v)} /> : '—'}</span>
     </li>
   );
@@ -162,19 +168,19 @@ export function HoldLine({ groups, period, className }: { groups: { tier: ListTi
  * row before its number is worked out, with only the number shimmering. When the row first comes into view its
  * amount counts up from what was put in and the badge lands after it; a change of period carries both.
  */
-export function AgentRow({ a, period, onOpen, hire, pending, scope = 'list' }: { a: Pick<Agent, 'rule' | 'base' | 'made' | 'live' | 'kind'> & Partial<Agent>; period: PeriodDays; onOpen?: () => void; hire?: ReactNode; pending?: boolean; /** Which list this row is in: its count-up plays once per list per page view. */ scope?: string }) {
+export function AgentRow({ a, period, onOpen, hire, pending, scope = 'list', venue }: { a: Pick<Agent, 'rule' | 'base' | 'made' | 'live' | 'kind'> & Partial<Agent>; period: PeriodDays; onOpen?: () => void; hire?: ReactNode; pending?: boolean; /** Which list this row is in: its count-up plays once per list per page view. */ scope?: string; /** Where it trades (agents.ts `tradesOn`), when the list is split by it. */ venue?: string }) {
   const { t, lang } = useT();
   const r = !pending && a.equity && a.bench ? periodResult(a as Agent, period) : undefined;
   const stake = stakeOf(lang);
   return (
-    <Reveal as="li" className="ar-row" k={pending ? undefined : `${scope}-${a.id}`} dep={period} data-agent={a.id} style={{ '--fam': markColor(a.rule) } as CSSProperties}>
+    <Reveal as="li" className="ar-row" k={pending ? undefined : `${scope}-${a.id}`} dep={period} data-agent={a.id} data-venue={venue} style={{ '--fam': markColor(a.rule) } as CSSProperties}>
       <button className="ar-open" onClick={onOpen} disabled={!onOpen}>
         <Face rule={a.rule} base={a.base} size="md" />
         <span className="ar-main">
           <b>{a.made?.name ?? `${a.base} ${t.agNick[a.rule]}`}{a.live && a.kind === 'position' && <i className="ar-live" aria-label={t.frHolding} />}</b>
           <small>{a.made ? '' : t.agPlain[a.rule]}</small>
         </span>
-        <span className="ar-num">{pending ? <span className="skel ar-skel" /> : r ? <><CountTo className="end" value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /><VsHold r={r} /></> : '—'}</span>
+        <span className="ar-num">{pending ? <span className="skel ar-skel" /> : r ? <><CountTo className="end" value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /><VsHold r={r} /></> : <span>—</span>}</span>
       </button>
       {hire}
     </Reveal>

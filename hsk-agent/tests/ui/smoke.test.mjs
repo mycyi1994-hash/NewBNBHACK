@@ -78,21 +78,24 @@ describe('key flows', () => {
     await page.waitForSelector('.chart-card', { timeout: 30_000 });
     await page.locator('.segmented.venue button').nth(1).click();
     await page.waitForSelector('.pr', { timeout: 60_000 });
+    // The pool's candles arrive a moment after its row (0.4 to 1.5 s measured): measure the chart once it is drawn.
+    await page.waitForSelector('.chart-main', { timeout: 60_000 });
     await page.waitForTimeout(1000);
     const share = await page.evaluate(() => document.querySelector('.chart-main').getBoundingClientRect().height / document.querySelector('.trade-main').getBoundingClientRect().height);
     assert.ok(share >= 0.44, `chart share ${share.toFixed(2)}`);
     await done();
   });
 
-  test('the market tabs switch', async () => {
+  test('the market is one page: no sub-tabs, and the DEX | CEX switch changes sides', async () => {
     const { page, errors, done } = await open('desktop');
     await go(page, 'agents');
-    const tabs = page.locator('.subnav button');
-    assert.equal(await tabs.count(), 3);
-    for (let i = 0; i < 3; i++) {
-      await tabs.nth(i).click();
-      await page.waitForTimeout(500);
-      assert.match((await tabs.nth(i).getAttribute('class')) ?? '', /\bon\b/);
+    assert.equal(await page.locator('.market-page .subnav').count(), 0, 'the three tabs are one page now');
+    const sides = page.locator('.mp-venue button');
+    assert.equal(await sides.count(), 2);
+    for (const i of [1, 0]) {
+      await sides.nth(i).click();
+      await page.waitForFunction((k) => document.querySelectorAll('.mp-venue button')[k].getAttribute('aria-pressed') === 'true', i, { timeout: 5_000 });
+      assert.match((await sides.nth(i).getAttribute('class')) ?? '', /\bon\b/);
     }
     assert.deepEqual(errors, []);
     await done();

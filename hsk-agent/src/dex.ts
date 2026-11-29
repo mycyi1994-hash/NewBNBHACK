@@ -16,9 +16,14 @@ export const POOLS: Record<Asset, { pool: string; token: string; decimals: numbe
 };
 
 let id = 1;
-async function send<T>(method: string, params: unknown[]): Promise<T> {
+interface RpcAnswer<T> { result?: T; error?: { code?: number; message: string; data?: unknown } }
+/** One request to the node, answered as the node answered it (its error, if any, with the error's own data). */
+async function post<T>(method: string, params: unknown[]): Promise<RpcAnswer<T>> {
   const r = await fetch(RPC, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }), signal: AbortSignal.timeout(15_000) });
-  const j = (await r.json()) as { result?: T; error?: { message: string } };
+  return (await r.json()) as RpcAnswer<T>;
+}
+async function send<T>(method: string, params: unknown[]): Promise<T> {
+  const j = await post<T>(method, params);
   if (j.error || j.result === undefined) throw new Error(j.error?.message ?? 'empty RPC result');
   return j.result;
 }
@@ -58,12 +63,42 @@ function logTurn(): Promise<void> {
   paceLine = turn;
   return turn;
 }
-async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+/** A request's turn at the node: the ration for log reads, then one of the MAX_IN_FLIGHT places. */
+async function turn<T>(method: string, run: () => Promise<T>): Promise<T> {
   if (pace && method === 'eth_getLogs') await logTurn();
   if (inFlight >= MAX_IN_FLIGHT) await new Promise<void>((go) => waiting.push(go));
   inFlight++;
-  try { return await send<T>(method, params); } finally { inFlight--; waiting.shift()?.(); }
+  try { return await run(); } finally { inFlight--; waiting.shift()?.(); }
 }
+const rpc = <T>(method: string, params: unknown[]): Promise<T> => turn(method, () => send<T>(method, params));
+
+/**
+ * What one simulated call (eth_call) came back with. A revert is an answer here, not a failure: `data` is the
+ * contract's own error, as it gave it ('0x' when it gave none). `reverted: false` means the node did not run the call
+ * (no answer, a block it does not have): nothing is known about the contract then.
+ */
+export type CallAnswer = { ok: true; data: Hex } | { ok: false; reverted: true; data: Hex } | { ok: false; reverted: false; message: string };
+/** Read a node's answer to an eth_call. Nodes mark a revert with code 3 and the error data; some only say "revert" in the message. */
+export function answerOf(j: { result?: unknown; error?: { code?: number; message?: string; data?: unknown } }): CallAnswer {
+  if (!j.error && typeof j.result === 'string') return { ok: true, data: j.result as Hex };
+  const e = j.error;
+  if (!e) return { ok: false, reverted: false, message: 'empty RPC result' };
+  // some nodes put the data one level down ({ data: { data: '0x…' } })
+  const raw = typeof e.data === 'string' ? e.data : typeof (e.data as { data?: unknown } | undefined)?.data === 'string' ? (e.data as { data: string }).data : undefined;
+  const hex = raw && /^0x[0-9a-fA-F]*$/.test(raw) ? (raw as Hex) : undefined;
+  if (e.code === 3 || hex !== undefined || /revert/i.test(e.message ?? '')) return { ok: false, reverted: true, data: hex ?? '0x' };
+  return { ok: false, reverted: false, message: e.message ?? `RPC error ${e.code ?? ''}`.trim() };
+}
+/**
+ * Simulate one call at a block, from any sender (an eth_call may name any `from`; nothing is signed or sent). It
+ * takes its turn at the node like every other read here and never throws.
+ */
+export async function callAs(tx: { from?: string; to: string; data: string }, block: number | 'latest' = 'latest'): Promise<CallAnswer> {
+  try { return answerOf(await turn('eth_call', () => post<Hex>('eth_call', [tx, block === 'latest' ? 'latest' : '0x' + block.toString(16)]))); }
+  catch (e) { return { ok: false, reverted: false, message: e instanceof Error ? e.message : String(e) }; }
+}
+/** The code at an address ('0x' when nothing is deployed there). */
+export const codeAt = (address: string) => rpc<Hex>('eth_getCode', [address, 'latest']);
 /** Multicall3 on HSK Chain: many reads in one call to the node, all at the same block. */
 const MULTICALL = '0xcA11bde05977b3631167028862bE2a173976CA11';
 /** Several contract reads as one request. Any read that fails fails them all, as one failed request did before. */
@@ -73,11 +108,32 @@ async function readAll(calls: { to: string; data: string }[]): Promise<string[]>
   const out = decodeFunctionResult({ abi: multicall3Abi, functionName: 'aggregate3', data: await rpc<Hex>('eth_call', [{ to: MULTICALL, data }, 'latest']) });
   return out.map((r) => r.returnData);
 }
+/** Multicall3's own two reads: the block the request ran at, and that block's time (seconds). */
+export const MC_BLOCK = { to: MULTICALL, data: '0x42cbb15c' }, MC_TIME = { to: MULTICALL, data: '0x0f28c97d' };
+/**
+ * Several contract reads as one request, each allowed to fail on its own: a read the contract refused or does not
+ * have comes back undefined, the rest are kept. All of them are answered at the same block (ask MC_BLOCK for which).
+ */
+export async function readSome(calls: { to: string; data: string }[]): Promise<(Hex | undefined)[]> {
+  if (!calls.length) return [];
+  const data = encodeFunctionData({ abi: multicall3Abi, functionName: 'aggregate3', args: [calls.map((c) => ({ target: c.to as Hex, allowFailure: true, callData: c.data as Hex }))] });
+  const out = decodeFunctionResult({ abi: multicall3Abi, functionName: 'aggregate3', data: await rpc<Hex>('eth_call', [{ to: MULTICALL, data }, 'latest']) });
+  return out.map((r) => (r.success ? r.returnData : undefined));
+}
 const pad = (a: string) => a.toLowerCase().replace('0x', '').padStart(64, '0');
 const s256 = (h: string) => { let v = BigInt('0x' + h); if (v >= 2n ** 255n) v -= 2n ** 256n; return v; };
 
 export interface Swap { block: number; time: number; side: 'buy' | 'sell'; baseQty: number; usdt: number; price: number; tx: string }
 export interface PoolDetail { asset: Asset; price: number; reserveBase: number; reserveUsdt: number; swaps: Swap[]; head: number; at: number }
+
+/**
+ * A transaction's input data as the chain holds it; null when the chain has no such transaction. Throws when the
+ * node could not be asked. (Used to check a Moa AI decision against its record on chain: src/aiAnchor.ts.)
+ */
+export async function txInput(hash: string): Promise<string | null> {
+  const tx = await rpc<{ input?: string } | null>('eth_getTransactionByHash', [hash]);
+  return tx ? tx.input ?? '0x' : null;
+}
 
 /** The chain's latest block number. */
 export const headBlock = async () => parseInt(await rpc<string>('eth_blockNumber', []), 16);
@@ -118,7 +174,7 @@ export async function poolDetail(asset: Asset, days = 1): Promise<PoolDetail> {
     { to: p.pool, data: '0x3850c7bd' },
     { to: p.token, data: '0x70a08231' + pad(p.pool) },
     { to: USDT, data: '0x70a08231' + pad(p.pool) },
-    { to: MULTICALL, data: '0x42cbb15c' },
+    MC_BLOCK,
   ]);
   const head = Number(BigInt(headHex));
   const sq = Number(BigInt(slot0.slice(0, 66))) / 2 ** 96;
@@ -147,7 +203,8 @@ const int256 = (v: number) => (v < 0 ? 2n ** 256n + BigInt(v) : BigInt(v)).toStr
  */
 export async function poolState(asset: Asset): Promise<PoolState> {
   const pool = POOLS[asset].pool;
-  const [slot0, liq, spacingHex] = await readAll(['0x3850c7bd', '0x1a686502', '0xd0c93a7c'].map((data) => ({ to: pool, data })));
+  // the block these were read at rides on the first request (Multicall3's own block number): no extra call
+  const [slot0, liq, spacingHex, blockHex] = await readAll([...['0x3850c7bd', '0x1a686502', '0xd0c93a7c'].map((data) => ({ to: pool, data })), MC_BLOCK]);
   const tick = Number(s256(slot0.slice(66, 130))), spacing = Number(s256(spacingHex.slice(2)));
   const word = Math.floor(tick / spacing) >> 8;
   const words = [word - 1, word, word + 1];
@@ -158,5 +215,6 @@ export async function poolState(asset: Asset): Promise<PoolState> {
   return {
     sqrtPrice: Number(BigInt(slot0.slice(0, 66))) / 2 ** 96, tick, liquidity: Number(BigInt(liq)),
     ticks: at.map((t, i) => ({ tick: t, net: Number(s256(nets[i].slice(66, 130))) })),
+    block: Number(BigInt(blockHex)),
   };
 }

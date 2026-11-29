@@ -1,6 +1,6 @@
 // The v2 cards, lists and detail view (src/Perf.tsx): the agent's own money as the hero with just holding under it,
-// three marks against holding, one page-level period, lists grouped by tier with holding as a row and no ranks,
-// and a detail view whose extra numbers stay closed under "More".
+// one page-level period, the market grouped by tier with no ranks, and a detail view whose extra numbers stay closed
+// under "More".
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { close, go, open, settled } from './helpers.mjs';
@@ -8,16 +8,18 @@ import { close, go, open, settled } from './helpers.mjs';
 after(close);
 
 describe('cards and lists', () => {
-  test('a market card leads with money and holding, carries three marks, and the period switch drives every card', async () => {
+  test('a market card leads with money and holding under it, and the period switch drives every card', async () => {
     const { page, errors, done } = await open('desktop');
     await go(page, 'agents');
-    await page.locator('.subnav button').nth(1).click();
-    const card = page.locator('.mc:not(.mp-skel)').first();
+    const card = page.locator('.mp-grid .mc:not(.mp-skel)').first();
     await card.waitFor({ timeout: 90_000 });
     await settled(page);   // the amount has finished counting up
     assert.match(await card.locator('.pf-hero > b').innerText(), /^\$[\d,]+/, 'the hero is money');
     assert.match(await card.locator('.pf-hold').innerText(), /^Just holding \$[\d,]+/);
-    assert.equal(await card.locator('.pf-mark').count(), 3);
+    // The three marks against holding are in the detail view now; a card carries the money, the curve and two actions.
+    assert.equal(await card.locator('.pf-mark').count(), 0);
+    assert.equal(await card.locator('.mc-chart svg').count(), 1, 'a small curve');
+    assert.equal(await card.locator('.mc-foot button').count(), 2, 'details and hire');
     const label = async () => card.locator('.pf-hero small').innerText();
     const before = await label();
     await page.locator('.pf-switch button').first().click();
@@ -28,15 +30,17 @@ describe('cards and lists', () => {
     await done();
   });
 
-  test('the at-a-glance tab groups agents by tier, ends each list with just holding, and shows no ranks', async () => {
+  test('the market groups agents by tier, says holding on every card, and shows no ranks', async () => {
     const { page, errors, done } = await open('desktop');
     await go(page, 'agents');
-    await page.locator('.subnav button').first().click();
-    await page.locator('.tp-list .ar-row').first().waitFor({ timeout: 90_000 });
-    const lists = page.locator('.mp-sec .tp-list');
-    const n = await lists.count();
-    assert.ok(n >= 1);
-    for (let i = 0; i < n; i++) assert.equal(await lists.nth(i).locator('.pf-holdrow').count(), 1, 'one holding row per list');
+    await page.locator('.mp-grid .mc:not(.mp-skel)').first().waitFor({ timeout: 90_000 });
+    const tiers = await page.locator('.mp-sec[data-tier]').evaluateAll((xs) => xs.map((x) => x.dataset.tier));
+    assert.ok(tiers.length >= 2, `tiers: ${tiers.join(', ')}`);
+    assert.deepEqual(tiers, ['ahead', 'calmer', 'classic', 'lab'].filter((x) => tiers.includes(x)), 'in Moa\'s order');
+    const cards = page.locator('.mc[data-agent]');
+    const n = await cards.count();
+    assert.ok(n >= 3);
+    for (let i = 0; i < n; i++) assert.equal(await cards.nth(i).locator('.pf-hold').count(), 1, 'just holding under each card\'s money');
     assert.equal(await page.locator('.tp-n, .lg-n, .rank-n').count(), 0, 'no rank numbers');
     assert.doesNotMatch(await page.locator('.mp-head h1').innerText(), /top/i, 'the title does not claim "top"');
     assert.deepEqual(errors, []);

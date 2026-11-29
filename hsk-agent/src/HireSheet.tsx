@@ -7,7 +7,7 @@
 // A lab agent asks for an explicit "hire it anyway" first (the logic team adds it as .hire-lab, .hire-lab-warn and
 // .hire-lab-ok; styled in styles.css).
 import { useEffect, useMemo, useState } from 'react';
-import { isWeightRule, needsLabConfirm, rescoreAt, type Agent } from './agents.ts';
+import { isWeightRule, needsLabConfirm, rescoreAt, ruleReads, sourceReads, type Agent } from './agents.ts';
 import { pct } from './AgentCard.tsx';
 import { describe, scheduleOf, type Plan } from './intent.ts';
 import { useT } from './i18n.ts';
@@ -24,17 +24,18 @@ import { book, type Amounts, type HireChoice, type HiredAgent, type Mode } from 
 import { hiredName, money } from './hiredText.ts';
 import { setLimits, setSession, setStopLoss, type SendResult } from './account.ts';
 import { WaitDots } from './motion.tsx';
+import { BUDGET_STEPS, mayDouble, PER_STEPS, walletSteps } from './hireSteps.ts';
 
 const AMOUNT = /^\d+(\.\d{1,6})?$/;
 
 export type HireTarget =
   | { kind: 'agent'; agent: Agent }
   | { kind: 'custom'; goal: string; plan: Plan }
-  | { kind: 'edit'; hired: HiredAgent };
+  /** `to`: amounts to open the sheet on (a change Moa's chat proposed that the owner's wallet has to confirm here). */
+  | { kind: 'edit'; hired: HiredAgent; to?: Amounts };
 
-// Steps for the − and + buttons. They are only a convenience: the field takes any amount.
-const PER = [1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 2000, 5000];
-const BUDGET = [10, 20, 30, 50, 100, 150, 200, 300, 500, 1000, 2000, 5000, 10000, 50000];
+// Steps for the − and + buttons (hireSteps.ts). They are only a convenience: the field takes any amount.
+const PER = PER_STEPS, BUDGET = BUDGET_STEPS;
 
 /** A dollar amount: type any number, or step through the usual ones. */
 function Stepper({ id, value, options, onChange, label }: { id: string; value: number; options: number[]; onChange: (v: number) => void; label: string }) {
@@ -59,7 +60,7 @@ function Stepper({ id, value, options, onChange, label }: { id: string; value: n
 /** Collect agents that may double a day's buy need room for twice the amount in the session's per-buy cap. */
 const doublesFor = (target: HireTarget) => {
   const rule = target.kind === 'agent' ? target.agent.rule : target.kind === 'edit' && target.hired.source.type === 'market' ? target.hired.source.rule : undefined;
-  return rule === 'smart' || rule === 'rsiDca';
+  return mayDouble(rule);
 };
 
 export default function HireSheet({ target, vault, onClose, onConfirm, onReloadVault }: {
@@ -78,8 +79,9 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
     }
     return { perBuyUsd: Math.min(10, maxTrade), budgetUsd: 100 };
   }, [target, maxTrade]);
-  const [per, setPer] = useState(start.perBuyUsd);
-  const [budget, setBudget] = useState(start.budgetUsd);
+  const open = target.kind === 'edit' && target.to ? target.to : start;
+  const [per, setPer] = useState(open.perBuyUsd);
+  const [budget, setBudget] = useState(open.budgetUsd);
 
   const setPerKeep = (v: number) => { setPer(v); if (budget < v) setBudget(BUDGET.find((b) => b >= v) ?? v); };
   const startMode: Mode = target.kind === 'edit' ? target.hired.mode : 'ask';
@@ -120,7 +122,6 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const feeLoading = feeVault && approved === null;
   // Per-agent budgets on the vault (version 3, when the owner turned them on): this agent may spend what is left of its budget.
   const spent = target.kind === 'edit' ? book(target.hired).spent : 0;
-  const saveBudget = real && (vault?.version ?? 0) >= 3 && !!vault?.budgetsOn && (target.kind !== 'edit' || budget !== start.budgetUsd);
   // Version 3: Moa's agent key trades only inside the owner's session (until when, which coins, most per buy). When
   // the session is missing, ending within a week, on another key, without this coin or below this buy, hiring renews
   // it for 90 days: one more confirmation in the wallet.
@@ -128,7 +129,8 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const ses = vault?.session;
   const sesPer = doublesFor(target) ? per * 2 : per;
   const sesMax = Math.max(sesPer, Number(ses?.maxTradeUsdt ?? 0), vault?.maxTradeUsdt !== undefined ? Number(vault.maxTradeUsdt) : 0);
-  const saveSession = real && (vault?.version ?? 0) >= 3 && !!vault?.net?.agent && (!ses || !ses.ours || ses.until * 1000 < Date.now() + 7 * 86_400_000 || !ses.assets.includes(coin) || (ses.maxTradeUsdt !== undefined && Number(ses.maxTradeUsdt) < sesPer));
+  const need = walletSteps(vault, { coin, per: sesPer, budgetUsd: budget, budgetWas: target.kind === 'edit' ? start.budgetUsd : undefined });
+  const saveSession = need.session, saveBudget = need.budget;
   const [sesUntil] = useState(() => Math.floor(Date.now() / 1000) + 90 * 86_400);
   const pfee = vault?.platformFeeBps ?? 0;
   const steps = Number(saveSession) + Number(saveLimits) + Number(saveStop) + Number(saveFee) + Number(saveBudget);
@@ -137,7 +139,6 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   // A lab agent (hourly/4-hour or too fast for the costs) is hired only after the user says so in words.
   const lab = target.kind === 'agent' && needsLabConfirm(target.agent);
   const [labOk, setLabOk] = useState(false);
-  const valid = per > 0 && budget >= per && (!auto || (real && dayOk && stopOk && !autoOff)) && !feeLoading && (!lab || labOk);
 
   const name = target.kind === 'agent' ? agentName(t, target.agent) : target.kind === 'custom'
     ? t.customName((target.plan.steps.find((s) => 'asset' in s) as { asset?: string } | undefined)?.asset ?? 'HSK') : hiredName(t, target.hired);
@@ -146,6 +147,8 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   // Moa AI is a weight agent too, sized by the share its AI sets; on auto only while the server's AI is on.
   const isAiRule = rule === 'aiPilot';
   const weighted = !!rule && (isWeightRule(rule) || isAiRule);
+  // A weight agent has no per-buy amount (it is saved as its budget), so only its budget is checked.
+  const valid = per > 0 && (weighted || budget >= per) && (!auto || (real && dayOk && stopOk && !autoOff)) && !feeLoading && (!lab || labOk);
   // The agent's past results rescored at the budget chosen (price impact grows with size on a thin pool).
   const [atSize, setAtSize] = useState<{ usd: number; edge: number } | null>(null);
   useEffect(() => {
@@ -156,7 +159,9 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
     return () => { alive = false; clearTimeout(id); };
   }, [budget, target]); // eslint-disable-line react-hooks/exhaustive-deps
   const base = target.kind === 'agent' ? target.agent.base : target.kind === 'edit' && target.hired.source.type === 'market' ? target.hired.source.base : undefined;
-  const doubles = rule === 'smart' || rule === 'rsiDca';
+  const doubles = mayDouble(rule);
+  // What it looks at to decide (agents.ts); where it trades is the same for every agent: HSKSwap, from the vault.
+  const reads = target.kind === 'agent' ? ruleReads(target.agent.rule) : target.kind === 'edit' ? sourceReads(target.hired.source) : sourceReads({ type: 'custom' });
   // How many buys the budget covers at this size: the plain version of "per buy" and "budget".
   const times = per > 0 ? Math.floor(budget / per + 1e-9) : 0;
   // The demo notice only once the vault has answered: while it loads nothing is known yet.
@@ -246,6 +251,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
             )}
           </section>
         )}
+        {reads && <p className="hire-reads"><Icon name="info" size={14} /><span>{t.hsReads[reads]} · {t.hsTradesOn}</span></p>}
         <div className={weighted ? 'hire-one' : 'hire-two'}>
           {!weighted && <label className="field" htmlFor="hire-per">
             <span>{t.hsPer}</span>

@@ -547,3 +547,42 @@ test('how long a pool fill model is kept: a measured one and a quiet pool six ho
   assert.equal(fillKeepMs(haircutModel(), true), 6 * H, 'the read worked and the pool had too few swaps: asking hourly changes nothing');
   assert.equal(fillKeepMs(undefined), H);
 });
+
+test('where an agent trades: every rule the app has gets an answer, and today that answer is HSKSwap', async () => {
+  const A = await import('./agents.ts');
+  // Every rule there is: TIER is a Record over RuleId, so a new rule cannot be added without a key here.
+  const rules = Object.keys(A.TIER) as (keyof typeof A.TIER)[];
+  assert.equal(rules.length, A.POSITION_RULES.length + A.COLLECT_RULES.length + 3, 'the listed rules, plus made, the spread hunter and Moa AI');
+  for (const r of rules) {
+    assert.ok(A.ruleInput(r), `"${r}" has no answer for what it is computed from`);
+    assert.equal(A.ruleVenue(r), 'dex', `"${r}" trades on HSKSwap from the vault`);
+    assert.equal(A.tradesOn({ rule: r }), 'dex');
+  }
+  // The lists the rules come from are all inside the set that was checked.
+  for (const r of [...A.POSITION_RULES, ...A.COLLECT_RULES]) assert.ok(rules.includes(r.id));
+  assert.equal(A.CEX_RULES.size, 0, 'no rule sends an order to the exchange');
+  // A rule nobody answered for has no venue, and asking for an agent of it fails loudly instead of guessing.
+  const unknown = 'someNewRule' as unknown as keyof typeof A.TIER;
+  assert.equal(A.ruleVenue(unknown), undefined);
+  assert.equal(A.ruleReads(unknown), undefined);
+  assert.throws(() => A.tradesOn({ rule: unknown }), /no answer/);
+  // Every agent is in exactly one group.
+  const cut = A.byVenue(rules.map((rule) => ({ rule })));
+  assert.equal(cut.dex.length + cut.cex.length, rules.length);
+  assert.equal(cut.cex.length, 0);
+});
+
+test('what an agent reads to decide: exchange candles for the rules, the pool for the spread hunter and a chat plan', async () => {
+  const A = await import('./agents.ts');
+  const { SIGNAL_KEYS } = await import('./aiPilot.ts');
+  for (const r of Object.keys(A.TIER) as (keyof typeof A.TIER)[]) assert.ok(A.ruleReads(r) === 'exchange' || A.ruleReads(r) === 'pool', `"${r}" reads something`);
+  for (const r of ['basket', 'tsmom', 'break', 'daily', 'smart', 'rsi2h', 'donch4h', 'volTarget', 'made'] as const) assert.equal(A.ruleReads(r), 'exchange', r);
+  assert.equal(A.ruleReads('spread'), 'pool', 'the spread hunter reads the pool against the exchange');
+  // Moa AI: most of what its snapshot carries is exchange candles.
+  const pool = SIGNAL_KEYS.filter(A.isPoolSignal).length, candles = SIGNAL_KEYS.filter((k) => !A.isPoolSignal(k) && k !== 'prevTarget').length;
+  assert.ok(candles > pool, `${candles} candle numbers against ${pool} pool numbers`);
+  assert.equal(A.ruleReads('aiPilot'), 'exchange');
+  assert.equal(A.sourceReads({ type: 'market', rule: 'spread' }), 'pool');
+  assert.equal(A.sourceReads({ type: 'market', rule: 'basket' }), 'exchange');
+  assert.equal(A.sourceReads({ type: 'custom' }), 'pool', 'a chat plan checks its stop and price cap against the pool price');
+});

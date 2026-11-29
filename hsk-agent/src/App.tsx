@@ -1,7 +1,9 @@
 // The shell. Three screens (trade, agent market, my agents), the "My agents" bar on top of all of them,
 // and one Moa conversation docked on the right of all of them. On small screens Moa slides up as a sheet.
 // The agent market shows, Moa picks and explains, hired agents work:
-//  - the hire sheet is the only place amounts change
+//  - a hired agent's amounts change in one function (applyEdit): from the hire sheet's Save, or from the Confirm under a
+//    change Moa proposed in the chat, which also calls the same pause, resume and delete the buttons call (applyChange)
+
 //  - the runner below decides each hired agent's next order from its rule, and every order waits for the
 //    user's OK in Moa's conversation before it goes to the vault (which enforces its limits again)
 //  - pausing works from the bar without Moa or the AI
@@ -10,7 +12,8 @@ import { loadQuotes, type Quote } from './market.ts';
 import { useExecutions, useHired } from './store.ts';
 import { LangContext, STRINGS, initialLang, saveLang, useT, type Lang } from './i18n.ts';
 import { Icon, type IconName } from './Icons.tsx';
-import Trade, { type ShowAgent } from './Trade.tsx';
+import Trade, { type FillFocus, type ShowAgent } from './Trade.tsx';
+import { lastMark } from './realFills.ts';
 import { VaultMini } from './VaultCard.tsx';
 import AccountButton from './Account.tsx';
 import { authHeaders, logOut, useSession } from './account.ts';
@@ -22,9 +25,12 @@ import MineDock from './MineDock.tsx';
 import type { LpPlan } from './lp.ts';
 import MoaFeed, { type MoaAsk, type MoaContext, type MoaInject } from './MoaFeed.tsx';
 import HireSheet, { type HireTarget } from './HireSheet.tsx';
+import { RemoveProvider } from './RemoveAgent.tsx';
 import { agentById, type Agent } from './agents.ts';
 import { allAgents } from './agentsClient.ts';
-import type { Asset } from './intent.ts';
+import type { Asset, Every } from './intent.ts';
+import type { Checked } from './chatAgents.ts';
+import { editSteps } from './hireSteps.ts';
 import { agentSignal, chainNote, decide, newId, type HireChoice, type HiredAgent, type Signal } from './runner.ts';
 import { hiredName } from './hiredText.ts';
 import { agentName } from './AgentCard.tsx';
@@ -37,6 +43,7 @@ import { linkedId } from './share.ts';
 import VaultView from './VaultView.tsx';
 import Trust from './Trust.tsx';
 import { flyTo, go as move } from './motion.tsx';
+import CexConnect from './CexConnect.tsx';
 
 type View = 'trade' | 'agents' | 'build' | 'mine' | 'vault' | 'trust';
 /** Pages opened by address: ?vault=0x… (any vault, read only; ?vault alone lists them) and ?trust (fees and risks). */
@@ -193,6 +200,16 @@ function Shell() {
   /** Open the builder: empty, on the coin on screen, with a sentence to read, or on a saved agent. */
   const openBuilder = (x: Omit<BuildDraft, 'n'> = {}) => { setBuild({ ...x, n: ++buildN.current }); go('build'); if (window.matchMedia(NARROW).matches) setMoaOpen(false); };
   const showN = useRef(0);
+  // "See its last trade on the chart" from My agents: the trade screen opens that coin's chart at that trade.
+  const [fillFocus, setFillFocus] = useState<FillFocus | null>(null);
+  const focusN = useRef(0);
+  const openFill = (id: string) => {
+    const h = hiredRef.current.find((x) => x.id === id), m = h && lastMark(h);
+    if (!h || !m) return;
+    setFillFocus({ asset: h.asset, at: m.at, id: m.id, n: ++focusN.current });
+    go('trade');
+    if (window.matchMedia(NARROW).matches) setMoaOpen(false);
+  };
   const [sheet, setSheet] = useState<HireTarget | null>(null);
   // A share link (/?agent=<id>) opens that shared agent's card over whatever screen is first.
   const [linked, setLinked] = useState<string | null>(() => linkedId(window.location.search));
@@ -361,20 +378,61 @@ function Shell() {
     return () => { alive = false; clearInterval(x); };
   }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** The hire sheet's button: the only place a hired agent is created or its amounts change. */
+  /**
+   * A hired agent's new amounts (and way of working), saved. The one path for it: the hire sheet's Save calls this,
+   * and so does the Confirm under a change Moa proposed in the chat.
+   */
+  const applyEdit = (hired: HiredAgent, choice: HireChoice) => {
+    const at = Date.now();
+    const v = { perBuyUsd: choice.perBuyUsd, budgetUsd: choice.budgetUsd };
+    const mode = choice.mode;
+    const from = { perBuyUsd: hired.perBuyUsd, budgetUsd: hired.budgetUsd };
+    const was = hired.mode;
+    update(hired.id, (x) => ({ ...x, ...v, mode, pending: mode === 'auto' ? undefined : x.pending, log: [...x.log, { at, k: 'changed', from, to: v }] }));
+    if (mode === 'auto') pushAuto({ ...hired, ...v, mode, pending: undefined });
+    // Back to asking: the server lets go of it, and what it did there comes home with it.
+    else if (was === 'auto') void autoRemove(hired.id).then((last) => { if (last) update(last.id, (x) => ({ ...last, ...v, mode: 'ask', paused: x.paused })); });
+    tell({ kind: 'hired', hiredId: hired.id, changed: { from, to: v } });
+  };
+  /** How often a plan made in the chat buys. Market agents have no such setting (chatAgents.ts refuses it for them). */
+  const setPace = (hired: HiredAgent, every: Every) => {
+    if (hired.source.type !== 'custom') return;
+    const steps = hired.source.plan.steps;
+    const acc = steps.find((s) => s.kind === 'accumulate' && s.asset === hired.asset);
+    if (!acc || acc.kind !== 'accumulate') return;
+    const source = { ...hired.source, plan: { ...hired.source.plan, steps: steps.map((s) => (s === acc ? { ...acc, every } : s)) } };
+    update(hired.id, (x) => ({ ...x, source, log: [...x.log, { at: Date.now(), k: 'paced', from: acc.every ?? 'day', to: every }] }));
+    if (hired.mode === 'auto') pushAuto({ ...hired, source });
+    tell({ kind: 'status', hiredId: hired.id });
+  };
+  /**
+   * The Confirm under a change Moa proposed (already checked against the agents as they are, chatAgents.ts). It calls
+   * what the buttons on "My agents" call: pause, resume, delete (removeHired), and the sheet's save. Amounts the vault
+   * also keeps on chain are not saved from here: the sheet opens on them, because only there the owner's wallet is
+   * asked. No trade is sent, and deleting sells nothing.
+   */
+  const applyChange = (c: Extract<Checked, { ok: true }>): 'done' | 'sheet' | 'gone' => {
+    if (c.change.action === 'pause' || c.change.action === 'resume') { c.diffs.forEach((d) => (c.change.action === 'pause' ? pause(d.id) : resume(d.id))); return 'done'; }
+    const h = hiredRef.current.find((x) => x.id === c.change.agent);
+    if (!h) return 'gone';
+    if (c.change.action === 'remove') { removeHired(h.id); return 'done'; }
+
+    if (c.change.action === 'pace') { setPace(h, c.change.every); return 'done'; }
+    if (!c.to) return 'gone';
+    const need = editSteps(vaultRef.current, h, c.to);
+    if (need.session || need.budget) { setSheet({ kind: 'edit', hired: h, to: c.to }); return 'sheet'; }
+    applyEdit(h, { ...c.to, mode: h.mode });
+    return 'done';
+  };
+
+  /** The hire sheet's button: the only place a hired agent is created; its amounts change through applyEdit. */
   const confirmSheet = (choice: HireChoice) => {
     if (!sheet) return;
     const at = Date.now();
     const v = { perBuyUsd: choice.perBuyUsd, budgetUsd: choice.budgetUsd };
     const mode = choice.mode;
     if (sheet.kind === 'edit') {
-      const from = { perBuyUsd: sheet.hired.perBuyUsd, budgetUsd: sheet.hired.budgetUsd };
-      const was = sheet.hired.mode;
-      update(sheet.hired.id, (x) => ({ ...x, ...v, mode, pending: mode === 'auto' ? undefined : x.pending, log: [...x.log, { at, k: 'changed', from, to: v }] }));
-      if (mode === 'auto') pushAuto({ ...sheet.hired, ...v, mode, pending: undefined });
-      // Back to asking: the server lets go of it, and what it did there comes home with it.
-      else if (was === 'auto') void autoRemove(sheet.hired.id).then((last) => { if (last) update(last.id, (x) => ({ ...last, ...v, mode: 'ask', paused: x.paused })); });
-      tell({ kind: 'hired', hiredId: sheet.hired.id, changed: { from, to: v } });
+      applyEdit(sheet.hired, choice);
     } else {
       let h: HiredAgent;
       if (sheet.kind === 'agent') {
@@ -405,6 +463,7 @@ function Shell() {
   const openBacktest = (a: Agent) => { setShow({ agent: a, n: ++showN.current }); go('trade'); if (window.matchMedia(NARROW).matches) setMoaOpen(false); };
 
   return (
+    <RemoveProvider hired={hired} onRemove={removeHired}>
     <div className={`app${moaOpen ? ' moa-open' : ''}${navMini ? ' nav-mini' : ''}`}>
       <Sidebar view={view} go={go} hired={hired} vault={vault} onOpenHired={(id) => tell({ kind: 'status', hiredId: id })} />
       <main className="main">
@@ -412,7 +471,7 @@ function Shell() {
         {/* On the trade screen the agents have their own tab under the chart, with the numbers; elsewhere, the bar. */}
         {view !== 'trade' && <MyAgentsBar hired={hired} quotes={quotes} now={now} sending={sending}
           onOpen={(id) => tell({ kind: 'status', hiredId: id })} onPause={pause} onResume={resume} />}
-        {view === 'trade' && <Trade quotes={quotes} show={show} lp={{ plan: lp, setPlan: openLp, vault, say: (text) => tell({ kind: 'note', text }) }}
+        {view === 'trade' && <Trade quotes={quotes} show={show} hired={hired} focus={fillFocus} lp={{ plan: lp, setPlan: openLp, vault, say: (text) => tell({ kind: 'note', text }) }}
           mine={{ count: hired.length, asks, node: <MineDock hired={hired} quotes={quotes} vault={vault} now={now} sending={sending} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onEdit={(id) => { const h = hired.find((x) => x.id === id); if (h) setSheet({ kind: 'edit', hired: h }); }} onPause={pause} onResume={resume} /> }} onContext={setTradeCtx} onAsk={askMoaAbout} onBuild={(coin) => openBuilder({ coin })} onHire={(a) => setSheet({ kind: 'agent', agent: a })} />}
         {view === 'agents' && <Agents agents={agents} at={agentsAt} failed={agentsFailed && !agents} onRetry={() => setAgentsTry((n) => n + 1)} onHire={(a) => setSheet({ kind: 'agent', agent: a })} onOpen={openBacktest} onRecommend={() => tell({ kind: 'recommend' })} onBuild={() => openBuilder({})} />}
         {view === 'build' && <Builder draft={build} onOpen={openBacktest} />}
@@ -422,7 +481,7 @@ function Shell() {
           <MyAgents hired={hired} quotes={quotes} vault={vault} execs={execs} now={now} agents={agents} agentsFailed={agentsFailed}
             onStart={(a) => setSheet({ kind: 'agent', agent: a })} onMarket={() => go('agents')} onBuild={() => openBuilder({})}
             onEdit={(id) => { const h = hired.find((x) => x.id === id); if (h) setSheet({ kind: 'edit', hired: h }); }}
-            onPause={pause} onResume={resume} onRemove={removeHired} onOpen={(id) => tell({ kind: 'status', hiredId: id })}
+            onPause={pause} onResume={resume} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onChart={openFill}
             onRecommend={() => tell({ kind: 'recommend' })} onReloadVault={reloadVault} />
         )}
       </main>
@@ -432,7 +491,7 @@ function Shell() {
           onHire={setSheet} onEdit={(id) => { const h = hiredRef.current.find((x) => x.id === id); if (h) setSheet({ kind: 'edit', hired: h }); }}
           onPause={pause} onResume={resume} onApprove={(id, o) => void approve(id, o)} onDecline={decline}
           onExecuted={(x) => { record(x); reloadVault(); }} onGoto={(v) => { go(v); if (window.matchMedia(NARROW).matches) setMoaOpen(false); }} onShow={openBacktest} onBuild={(text) => openBuilder({ text, coin: tradeCtx.asset })}
-          onAttention={attention} onClose={() => setMoaOpen(false)} onVaultChanged={reloadVault} />
+          onAttention={attention} onClose={() => setMoaOpen(false)} onVaultChanged={reloadVault} onChange={applyChange} />
       </div>
       {moaOpen && <div className="moa-scrim" onClick={() => setMoaOpen(false)} aria-hidden />}
       {!moaOpen && (
@@ -444,6 +503,7 @@ function Shell() {
       {linked && !sheet && <SharedLink id={linked} onClose={closeLink} onOpen={(a) => { closeLink(); openBacktest(a); }} onHire={(a) => { closeLink(); setSheet({ kind: 'agent', agent: a }); }} />}
       {sheet && <HireSheet target={sheet} vault={vault} onClose={() => setSheet(null)} onConfirm={confirmSheet} onReloadVault={reloadVault} />}
     </div>
+    </RemoveProvider>
   );
 }
 
@@ -455,7 +515,8 @@ export default function App() {
   return (
     <LangContext.Provider value={{ lang, t, setLang }}>
       <ToastProvider>
-        <Shell />
+        {/* ?cexcard: the exchange-key card alone, for its screen tests (tests/ui/cex.test.mjs) */}
+        {new URLSearchParams(window.location.search).has('cexcard') ? <main className="cex-solo"><CexConnect /></main> : <Shell />}
       </ToastProvider>
     </LangContext.Provider>
   );

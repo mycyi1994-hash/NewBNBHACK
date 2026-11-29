@@ -2,15 +2,19 @@
 // to the vault (/api/agent-trade).
 import type { Step } from './intent.ts';
 import { authHeaders } from './account.ts';
+import type { AgentChange, MineSummary } from './chatAgents.ts';
+import type { VaultChange } from './chatOrders.ts';
 
 export type StepKey = 'thinking' | 'market' | 'plan' | 'agents' | 'execute' | 'writing';
 export interface Exec { ok: boolean; reason?: string; txHash?: string; explorerUrl?: string; amountIn?: string; amountOut?: string; tokenIn?: string; tokenOut?: string; request: { asset: string; side: string; amount: number } }
 export interface ServerStep { kind: Step['kind']; asset?: 'HSK' | 'ETH' | 'BTC'; perBuyUsd?: number; every?: 'hour' | 'day' | 'week'; durationDays?: number; targetQty?: number; deadline?: string; maxPrice?: number; budgetUsd?: number; dropPct?: number; risePct?: number; sellFraction?: number; what?: 'idle USDT' | 'accumulated coins' }
 /** An order Moa proposed: it runs only when the user presses Confirm, which sends back the server's one-time ticket. */
 export interface Proposal { token: string; asset: 'HSK' | 'ETH' | 'BTC'; side: 'buy' | 'sell'; amount: number; note: string; expiresAt: number }
-export interface MoaResult { reply: string; plan?: { steps: ServerStep[]; missing: string[] }; executions: Exec[]; proposals?: Proposal[]; recommend?: { agentId: string; coin: string }; lp?: { usdt?: number; coin?: number; shape?: 'spot' | 'curve' | 'spotCurve' | 'bidask'; reachPct?: number; goal?: 'buy' | 'sell' | 'both'; step?: number; perSide?: number; perSideUp?: number } }
+/** `mine`, `changes`, `hire`, `vaultChange`: what Moa's tools about the user's own agents asked the app to show (src/chatAgents.ts). */
+export interface MoaResult { mine?: boolean; changes?: AgentChange[]; hire?: { agentId: string; from: string }; vaultChange?: VaultChange; reply: string; plan?: { steps: ServerStep[]; missing: string[] }; executions: Exec[]; proposals?: Proposal[]; recommend?: { agentId: string; coin: string }; lp?: { usdt?: number; coin?: number; shape?: 'spot' | 'curve' | 'spotCurve' | 'bidask'; reachPct?: number; goal?: 'buy' | 'sell' | 'both'; step?: number; perSide?: number; perSideUp?: number } }
 /** What the server needs to know about the user that is not in the words: their level and the coin on screen. */
-export interface MoaCtx { level?: 'new' | 'some' | 'pro' | null; asset?: string }
+/** `mine`: the user's hired agents as this screen shows them; the server's Moa can read them but change nothing. */
+export interface MoaCtx { level?: 'new' | 'some' | 'pro' | null; asset?: string; mine?: MineSummary }
 
 /** Words that send a message to the server's Moa rather than the on-device reader. Not a gate: nothing executes
  *  without the Confirm button under a proposed order (its server ticket, see confirmProposal). */

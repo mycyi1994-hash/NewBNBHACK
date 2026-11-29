@@ -39,9 +39,11 @@ interface Data {
   since?: number;
   /** When the range last reached the chain's head (ms): the moment the view is true for. */
   at?: number;
+  /** The head block that read reached. Absent in a file written before it was kept: the view then gives the time only. */
+  atBlock?: number;
 }
 /** Where the read stands, for the API and the log. */
-export interface ReadState { since: number | null; at: number | null; days: number; wanted: number; complete: boolean }
+export interface ReadState { since: number | null; at: number | null; days: number; wanted: number; complete: boolean; /** the chain's newest block at `at`, when known */ block: number | null }
 export interface OnchainStore {
   /** The flows as of the last read that reached the head; null until a day is read. */
   view(): OnchainView | null;
@@ -82,7 +84,7 @@ export function openOnchain(asset: Asset, file?: string): OnchainStore {
   const state = (): ReadState => {
     const since = data.since ?? null, at = data.at ?? null;
     const days = since !== null && at !== null ? Math.min(KEEP_DAYS, Math.max(0, (at - since) / DAY)) : 0;
-    return { since, at, days: Number(days.toFixed(2)), wanted: KEEP_DAYS, complete: days >= KEEP_DAYS - 0.01 };
+    return { since, at, days: Number(days.toFixed(2)), wanted: KEEP_DAYS, complete: days >= KEEP_DAYS - 0.01, block: at !== null ? data.atBlock ?? null : null };
   };
   return {
     range: () => ({ first: data.first, last: data.last }),
@@ -90,7 +92,8 @@ export function openOnchain(asset: Asset, file?: string): OnchainStore {
     view: () => {
       const { since, at } = data;
       if (data.last === undefined || since === undefined || at === undefined || at - since < SERVE_AFTER_MS) return null;
-      return viewOf(asset, data.swaps, Math.max(since, at - KEEP_DAYS * DAY), data.liq, at);
+      const v = viewOf(asset, data.swaps, Math.max(since, at - KEEP_DAYS * DAY), data.liq, at);
+      return data.atBlock !== undefined ? { ...v, block: data.atBlock } : v;
     },
     add: (swaps, { from, to, head }, now = Date.now()) => {
       const timeOf = (block: number) => now - (head - block) * BLOCK_MS;
@@ -101,7 +104,7 @@ export function openOnchain(asset: Asset, file?: string): OnchainStore {
       const seen = new Set(data.swaps.map((s) => `${s.tx}:${s.block}:${s.usdt}`));
       const fresh = swaps.filter((s) => !seen.has(`${s.tx}:${s.block}:${s.usdt}`));
       data.swaps = [...data.swaps, ...fresh].filter((s) => s.time >= now - KEEP_DAYS * DAY).sort((a, b) => a.block - b.block);
-      if (data.last >= head) data.at = now;
+      if (data.last >= head) { data.at = now; data.atBlock = head; }
       save();
     },
     liquidity: (p) => { data.liq = [...data.liq, p].filter((x) => x.t >= p.t - KEEP_DAYS * DAY); save(); },

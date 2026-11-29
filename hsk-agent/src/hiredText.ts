@@ -68,6 +68,7 @@ export function eventLine(t: Strings, h: HiredAgent, e: LogEvent): { label: stri
     case 'skipped': return { label: t.evSkipped, detail: skipText(t, e.why) };
     case 'paused': return { label: t.evPaused };
     case 'resumed': return { label: t.evResumed };
+    case 'paced': return { label: t.evChanged, detail: `${t.caPace[e.from]} → ${t.caPace[e.to]}` };
     case 'changed': return { label: t.evChanged, detail: `$${money(e.from.perBuyUsd)} / $${money(e.from.budgetUsd)} → $${money(e.to.perBuyUsd)} / $${money(e.to.budgetUsd)}` };
   }
 }

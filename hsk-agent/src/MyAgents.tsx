@@ -8,7 +8,7 @@ import { useT } from './i18n.ts';
 import type { Quote } from './market.ts';
 import type { VaultInfo } from './parts.tsx';
 import type { Execution } from './store.ts';
-import { Modal, useToast } from './ui.tsx';
+import { useRemoveAsk } from './RemoveAgent.tsx';
 import { Icon, Spark } from './Icons.tsx';
 import { book, statusOf, type HiredAgent } from './runner.ts';
 import { eventLine, hiredName, money, moneyLine, qtyText, statusText } from './hiredText.ts';
@@ -23,25 +23,28 @@ import type { CSSProperties } from 'react';
 import { MyShared } from './Shared.tsx';
 import RunnerPanel from './RunnerPanel.tsx';
 import { useSession } from './account.ts';
+import { lastMark } from './realFills.ts';
 
 const loc = () => (document.documentElement.lang === 'en' ? 'en-US' : 'ko-KR');
 const when = (t: number) => new Date(t).toLocaleString(loc(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const short = (a?: string) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '');
 
-export default function MyAgents({ hired, quotes, vault, execs, now, agents, agentsFailed, onEdit, onPause, onResume, onRemove, onOpen, onRecommend, onStart, onMarket, onBuild, onReloadVault }: {
+export default function MyAgents({ hired, quotes, vault, execs, now, agents, agentsFailed, onEdit, onPause, onResume, onOpen, onChart, onRecommend, onStart, onMarket, onBuild, onReloadVault }: {
   hired: HiredAgent[]; quotes: Quote[]; vault: VaultInfo | null; execs: Execution[]; now: number;
   agents: Agent[] | null; agentsFailed: boolean;
-  onEdit: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void; onRemove: (id: string) => void;
+  onEdit: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void;
   onOpen: (id: string) => void; onRecommend: () => void;
+  /** Opens the coin's chart at this agent's last trade (offered only on a row whose record holds one). */
+  onChart?: (id: string) => void;
   /** Opens the hire sheet for the agent that is ready: it asks how much to give it, then the agent starts. */
   onStart: (a: Agent) => void; onMarket: () => void; onBuild: () => void;
   /** After a step of the move to a new vault: read the vault again. */
   onReloadVault: () => void;
 }) {
   const { t } = useT();
-  const toast = useToast();
   const signedIn = !!useSession();
-  const [removing, setRemoving] = useState<HiredAgent | null>(null);
+  // Deleting asks first, in the one confirmation every screen shares (RemoveAgent.tsx).
+  const askRemove = useRemoveAsk();
   const [open, setOpen] = useState<string | null>(null);
   // Someone with no agent yet gets one ready to start: Moa's pick for bitcoin at the level they chose.
   const ready = useMemo(() => (hired.length || !agents ? null : recommend(agents, { coin: 'BTC', level: readLevel() })?.pick ?? null), [hired.length, agents]);
@@ -49,14 +52,6 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
   const rows = agentRows(hired, priceOf, now);
   return (
     <div className="page mine-page">
-      {removing && (
-        <Modal title={t.mineRemoveTitle} onClose={() => setRemoving(null)} actions={<>
-          <button className="btn-text" onClick={() => setRemoving(null)}>{t.cancel}</button>
-          <button className="btn danger" onClick={() => { onRemove(removing.id); setRemoving(null); toast(t.botDeleted); }}>{t.mineRemove}</button>
-        </>}>
-          <p><b>{hiredName(t, removing)}</b> · {t.mineRemoveBody}</p>
-        </Modal>
-      )}
       <header className="page-head">
         <h1>{t.mineTitle}</h1>
         <button className="btn" onClick={onRecommend}><Spark size={14} />{t.barRecommend}</button>
@@ -99,12 +94,13 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
                 </span>
                 <span className="tbl-actions">
                   <button className="icon-btn" onClick={() => onOpen(h.id)} aria-label={t.acAsk} data-tip={t.acAsk}><Icon name="chat" size={18} /></button>
+                  {onChart && lastMark(h) && <button className="icon-btn to-chart" onClick={() => onChart(h.id)} aria-label={t.fmOpen} data-tip={t.fmOpen}><Icon name="chart" size={18} /></button>}
                   <button className="icon-btn" onClick={() => onEdit(h.id)} aria-label={t.scEdit} data-tip={t.scEdit}><Icon name="edit" size={18} /></button>
                   {h.paused
                     ? <button className="icon-btn" onClick={() => onResume(h.id)} aria-label={t.stResume} data-tip={t.stResume}><Icon name="play" size={18} /></button>
                     : <button className="icon-btn" onClick={() => onPause(h.id)} disabled={st === 'done'} aria-label={t.stPause} data-tip={t.stPause}><Icon name="pause" size={18} /></button>}
                   <button className={`icon-btn${open === h.id ? ' on' : ''}`} onClick={() => setOpen(open === h.id ? null : h.id)} aria-expanded={open === h.id} aria-label={t.mineLog} data-tip={`${t.mineLog} (${h.log.length})`}><Icon name="list" size={18} /></button>
-                  <button className="icon-btn" onClick={() => setRemoving(h)} aria-label={t.mineRemove} data-tip={t.mineRemove}><Icon name="trash" size={18} /></button>
+                  <button className="icon-btn" onClick={() => askRemove(h.id)} aria-label={t.mineRemove} data-tip={t.mineRemove}><Icon name="trash" size={18} /></button>
                 </span>
               </div>
               {open === h.id && (

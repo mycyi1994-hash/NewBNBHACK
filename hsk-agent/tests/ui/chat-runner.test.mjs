@@ -20,6 +20,9 @@ describe('auto runner status', () => {
   test('this demo server says plainly that the runner is off (vault view)', async () => {
     const { page, errors, done } = await open('desktop', `?vault=${MAINNET_VAULT}`);
     await page.waitForSelector('.rnr', { timeout: 60_000 });
+    // The panel is on screen as soon as the vault is read (one request now), which can be before the runner's own
+    // state has arrived: wait for its pill to say something before reading it.
+    await page.waitForFunction(() => { const p = document.querySelector('.rnr .st-pill'); return !!p && p.textContent.trim() !== '…'; }, null, { timeout: 30_000 });
     assert.match(await page.locator('.rnr').innerText(), /Off on this server/);
     assert.deepEqual(errors, []);
     await done();

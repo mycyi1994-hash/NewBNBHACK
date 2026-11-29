@@ -1,4 +1,4 @@
-// Moa AI on screen: one card per coin in the market, and its decision log (the live track record).
+// Moa AI on screen: its card in the market (one coin at a time), and its decision log (the live track record).
 // It shows only what the server recorded: each decision's time, the share it set, what the model asked for and which
 // limit changed it, its reason, the inputs it named and its hash. The paper result is labelled as paper; there is no
 // backtest, so it never appears in a "beats holding" list or a ranking.
@@ -10,6 +10,9 @@ import type { Asset } from './intent.ts';
 import { markColor } from './Mark.tsx';
 import { Face, pct } from './AgentCard.tsx';
 import { CountTo, Gauge, Reveal, Tick, Words } from './motion.tsx';
+import { checkOnChain, type AnchorRef, type ChainCheck } from './aiAnchor.ts';
+import { EXPLORER, txInput } from './dex.ts';
+import { CardSkel } from './MarketCard.tsx';
 
 const P = (x: number) => `${Math.round(x * 100)}%`;
 const sign = (x: number) => (x > 0 ? 'pos' : x < 0 ? 'neg' : '');
@@ -90,7 +93,11 @@ export function DecisionBeats({ d }: { d: AiDecision }) {
   );
 }
 
-/** One coin's card in the market. */
+/**
+ * One coin's card in the market, in the market card's own shape (src/MarketCard.tsx): the mark and name, the share it
+ * holds now where an agent's money would be, the steps of its past shares where the curve would be, then the latest
+ * decision in beats, and the same two actions.
+ */
 export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agent) => void; onLog: () => void; open: boolean }) {
   const { t, lang } = useT();
   const a = aiAgent(f);
@@ -100,17 +107,17 @@ export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agen
   const off = f.state !== 'on';
   const missing = missingLine(t, f.decisions[f.decisions.length - 1]);
   return (
-    <Reveal as="article" k={`ai-card-${f.asset}`} className={`mp-card aip-card${off ? ' off' : ''}`} style={{ '--fam': markColor('aiPilot') } as CSSProperties}>
-      <header className="mp-top">
-        <div className="mp-title">
-          <Face rule="aiPilot" base={f.asset} size="xl" />
-          <span className="mp-name">
+    <Reveal as="article" k={`ai-card-${f.asset}`} className={`mc ai aip-card${off ? ' off' : ''}`} style={{ '--fam': markColor('aiPilot') } as CSSProperties}>
+      <header className="mc-top">
+        <div className="mc-title">
+          <Face rule="aiPilot" base={f.asset} size="lg" />
+          <span className="mc-name">
             <b>{t.agNick.aiPilot} · {f.asset}</b>
-            <span className="mp-sub"><AiBadge /><span className={`mp-live${!off && !f.trouble ? ' on' : ''}`}><i aria-hidden />{f.trouble ? t.aiTrouble : f.state === 'on' ? t.ivTag['4h'] : f.state === 'noKey' ? t.aiNoKey : t.aiOff}</span></span>
+            <span className={`mp-live${!off && !f.trouble ? ' on' : ''}`}><i aria-hidden />{f.trouble ? t.aiTrouble : f.state === 'on' ? t.ivTag['4h'] : f.state === 'noKey' ? t.aiNoKey : t.aiOff}</span>
           </span>
         </div>
       </header>
-      <div className="mp-result aip-result">
+      <div className="mc-body aip-result">
         {decided && last ? (
           <div className="aip-now">
             <small>{t.aiNow}</small>
@@ -126,9 +133,9 @@ export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agen
       {f.trouble && <p className="aip-note warn">{t.aiTroubleSub(troubleKind(t, f))}</p>}
       {missing && <p className="aip-note">{missing}</p>}
       <p className="aip-paper">
-        {p ? <><b className={sign(p.total)}>{pct(p.total)}</b> {t.aiPaper} · {t.aiVsHold(pct(p.hold))}</> : t.aiPaperNone}
+        {p ? <><b className={p.total > 0 ? 'pos' : ''}>{pct(p.total)}</b> {t.aiPaper} · {t.aiVsHold(pct(p.hold))}</> : t.aiPaperNone}
       </p>
-      <footer className="mp-foot">
+      <footer className="mc-foot">
         <button className={`mp-run ghost${open ? ' on' : ''}`} onClick={onLog} aria-expanded={open}>{t.aiLog}{f.count ? ` · ${f.count}` : ''}</button>
         <button className="mp-run" onClick={() => onHire(a)} disabled={off}>{off ? (f.state === 'noKey' ? t.aiNoKey : t.aiOff) : t.acHire}</button>
       </footer>
@@ -136,12 +143,27 @@ export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agen
   );
 }
 
+/**
+ * Where a decision's transaction can be looked up: the explorer the server names, when it is a web address; else the
+ * app's own. Nothing on a server whose chain is a local test chain: those transactions are on no public explorer.
+ */
+const txLink = (f: AiFeed, ref: AnchorRef) => (f.anchor?.local || !/^0x[0-9a-fA-F]{64}$/.test(ref.tx) ? null : `${f.anchor?.explorer && /^https:\/\/[^\s"'<>]+$/.test(f.anchor.explorer) ? f.anchor.explorer.replace(/\/+$/, '') : EXPLORER}/tx/${ref.tx}`);
+
 /** Every recorded decision of one coin, newest first, with the paper result over all of them. */
 export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
   const { t, lang } = useT();
-  const [checked, setChecked] = useState<Record<string, boolean>>({});
+  // "Check hash": the decision against its own hash; then, for one recorded on chain, against the transaction's input
+  // read from the chain now (`chain`; "reading" while the node is asked).
+  const [checked, setChecked] = useState<Record<string, { ok: boolean; chain?: ChainCheck | 'reading' }>>({});
   const ds = [...f.decisions].reverse();
   const p = f.paper;
+  const refs = f.anchors ?? {};
+  const onChain = ds.filter((d) => refs[d.hash]).length;
+  const check = (d: AiDecision) => {
+    const ok = verifyDecision(d), ref = refs[d.hash];
+    setChecked((c) => ({ ...c, [d.hash]: { ok, ...(ok && ref ? { chain: 'reading' as const } : {}) } }));
+    if (ok && ref) void checkOnChain(d, ref, txInput).then((chain) => setChecked((c) => ({ ...c, [d.hash]: { ok, chain } })));
+  };
   return (
     <section className="aip-log" aria-label={t.aiLogTitle(f.asset)}>
       <header className="aip-log-head">
@@ -152,6 +174,10 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
         <button type="button" className="btn-text" onClick={onClose}>{t.aiLogClose}</button>
       </header>
       <p className="aip-log-sub">{f.state !== 'on' ? `${stateLine(t, f)} ` : ''}{f.trouble ? `${t.aiTroubleSub(troubleKind(t, f))} ` : ''}{t.aiLogSub(f.count)}</p>
+      {/* One line on how many of the decisions shown are on chain. Nothing on a server that records none and has it off. */}
+      {(onChain > 0 || (f.anchor && f.anchor.state !== 'off')) && (
+        <p className="aip-chain"><b>{t.aiChainCount(onChain, ds.length)}</b>{f.anchor?.local ? ` ${t.aiChainLocal}` : ''}{f.anchor?.state === 'failing' ? ` ${t.aiChainFailing(f.anchor.reason ?? '')}` : ''}</p>
+      )}
       {p && (
         <div className="aip-log-paper">
           <span><small>{t.aiPaper}</small><b className={sign(p.total)}>{pct(p.total)}</b></span>
@@ -181,6 +207,8 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
           let beat = 0;
           const tag = () => ({ '--beat': beat++ } as CSSProperties);
           const gs = ([['next', f.gradesNext?.[d.hash]], ['day', f.grades?.[d.hash]]] as const).filter((x) => x[1]);
+          // A decision recorded on chain links to its transaction; one that is not says nothing about it.
+          const ref = refs[d.hash], link = ref ? txLink(f, ref) : null, ck = checked[d.hash];
           return (
             <li key={d.hash} className={d.held ? 'held' : ''} style={{ '--i': Math.min(i, 8) } as CSSProperties}>
               <div className="aip-row">
@@ -196,8 +224,10 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
               {d.signals.length > 0 && <p className="aip-sigs"><span>{t.aiSignals}</span>{d.signals.map((s) => <i key={s}>{t.aiSig[s] ?? s}</i>)}</p>}
               <div className="aip-hash">
                 <code title={d.hash}>{d.hash.slice(0, 10)}…{d.hash.slice(-6)}</code>
-                <button type="button" className="btn sm" onClick={() => setChecked((c) => ({ ...c, [d.hash]: verifyDecision(d) }))}>{t.aiCheck}</button>
-                {checked[d.hash] !== undefined && <span className={checked[d.hash] ? 'jr-ok' : 'jr-bad'}>{checked[d.hash] && <Tick />}{checked[d.hash] ? t.aiOk : t.aiBad}</span>}
+                <button type="button" className="btn sm" onClick={() => check(d)}>{t.aiCheck}</button>
+                {ref && (link ? <a className="aip-onchain" href={link} target="_blank" rel="noreferrer">{t.aiOnChain} ↗</a> : <span className="aip-onchain">{t.aiOnChain}</span>)}
+                {ck && <span className={ck.ok ? 'jr-ok' : 'jr-bad'}>{ck.ok && <Tick />}{ck.ok ? t.aiOk : t.aiBad}</span>}
+                {ck?.chain && <span className={`aip-chk ${ck.chain === 'same' ? 'jr-ok' : ck.chain === 'differs' || ck.chain === 'none' ? 'jr-bad' : 'wait'}`} role="status">{ck.chain === 'same' && <Tick />}{t.aiChain[ck.chain]}</span>}
               </div>
             </li>
           );
@@ -207,21 +237,22 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
   );
 }
 
-/** The market's Moa AI section: one card per coin (only `coin`'s when given), and the log of the one opened. */
-export function AiSection({ onHire, coin }: { onHire: (a: Agent) => void; coin?: string }) {
+/**
+ * The market's Moa AI spot for one coin: its heading, its card (the card's shape while the feed loads) and, opened
+ * from the card, its decision log. The three are siblings, laid out by the market's grid (src/Agents.tsx). Nothing
+ * when this server has no Moa AI for the coin. It sits apart from the tiers: it has no backtest.
+ */
+export function AiSection({ onHire, coin }: { onHire: (a: Agent) => void; coin: string }) {
   const { t } = useT();
   const feeds = useAiFeeds();
-  const [open, setOpen] = useState<Asset | null>(null);
-  const list = COINS.filter((c) => !coin || c === coin).map((c) => feeds?.[c]).filter((f): f is AiFeed => !!f);
-  if (feeds && !list.length) return null;   // this server does not serve Moa AI (or not for this coin): nothing to show
+  const [open, setOpen] = useState<string | null>(null);
+  const f = (COINS as string[]).includes(coin) ? feeds?.[coin as Asset] : undefined;
+  if (feeds && !f) return null;
   return (
-    <section className="mp-sec aip-sec" aria-label={t.aiSecTitle}>
-      <h2 className="mp-h2">{t.aiSecTitle} <AiBadge sm /> <small>{t.aiSecSub}</small></h2>
-      <div className={`mp-grid aip-grid${list.length === 1 || (!feeds && coin) ? ' one' : ''}`}>
-        {!feeds && (coin ? [0] : [0, 1, 2]).map((i) => <div key={i} className="mp-card mp-skel skel-block" />)}
-        {list.map((f) => <AiCard key={f.asset} f={f} open={open === f.asset} onHire={onHire} onLog={() => setOpen((o) => (o === f.asset ? null : f.asset))} />)}
-      </div>
-      {open && (!coin || open === coin) && feeds?.[open] && <AiLog f={feeds[open]!} onClose={() => setOpen(null)} />}
-    </section>
+    <>
+      <div className="mp-sec-head aip-head"><h2 className="mp-h2">{t.aiSecTitle} <AiBadge sm /></h2><p className="mp-sub">{t.aiSecSub}</p></div>
+      {f ? <AiCard key={f.asset} f={f} open={open === coin} onHire={onHire} onLog={() => setOpen((o) => (o === coin ? null : coin))} /> : <CardSkel feat />}
+      {open === coin && f && <AiLog f={f} onClose={() => setOpen(null)} />}
+    </>
   );
 }

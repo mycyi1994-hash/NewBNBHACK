@@ -1,10 +1,10 @@
 // Any Moa vault, read straight from HSK Chain and its public explorer, with no login: what it holds, the limits and
 // stop-loss its owner set, and everything it has done (trades with the agent's note, stop-outs, deposits,
 // withdrawals, setting changes). Nothing here is the app's own record: every value is a contract read or an event.
-import { createPublicClient, decodeEventLog, formatUnits, getAddress, http, isAddress, parseAbi, type Address, type Hex } from 'viem';
+import { decodeEventLog, decodeFunctionResult, encodeFunctionData, formatUnits, getAddress, isAddress, parseAbi, type Address, type Hex } from 'viem';
 import type { Asset } from './intent.ts';
+import { MC_BLOCK, readSome } from './dex.ts';
 
-export const RPC = 'https://mainnet.hsk.xyz';
 export const EXPLORER = 'https://hsk.blockscout.com';
 const API = `${EXPLORER}/api/v2`;
 export const USDT: Address = '0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029';
@@ -45,7 +45,6 @@ const VAULT_ABI = parseAbi([
   'event VaultCreated(address indexed owner, address vault)',
 ]);
 
-const client = createPublicClient({ transport: http(RPC) });
 /** A limit this large is "no limit" (the contract has no separate off switch). */
 const NO_LIMIT = 2n ** 200n;
 const usd6 = (v: bigint) => Number(formatUnits(v, 6));
@@ -59,35 +58,51 @@ export interface VaultSnapshot {
   /** undefined: the owner set no limit */
   maxTradeUsdt?: number; maxDailyUsdt?: number; remainingToday?: number; slippageBps?: number;
   /** 0: off; undefined: this version has no stop-loss */
-  stopLossBps?: number; paused: boolean; at: number;
+  stopLossBps?: number; paused: boolean;
+  /** When this was read (ms), and the block every value above was read at: one request, so one block. */
+  at: number; block?: number;
 }
 
-const tryRead = async <T>(p: Promise<T>): Promise<T | undefined> => { try { return await p; } catch { return undefined; } };
-
-/** The vault now. Throws when the address is not a Moa vault (no owner to read). */
+/**
+ * The vault now. One Multicall3 request through the app's own line to the node (src/dex.ts), so every value is from
+ * the same block, and that block's number comes back with them. A value this version of the vault does not have is
+ * left undefined. Throws when the address is not a Moa vault (no owner to read).
+ */
 export async function readVault(address: Address): Promise<VaultSnapshot> {
-  const read = <T>(functionName: string, args: unknown[] = []) => client.readContract({ address, abi: VAULT_ABI, functionName: functionName as 'owner', args: args as [] }) as unknown as Promise<T>;
-  const owner = await read<Address>('owner');
-  const [agent, maxTrade, maxDaily, slip, left, paused, stop, ver, usdt] = await Promise.all([
-    tryRead(read<Address>('agent')), tryRead(read<bigint>('maxTradeUsdt')), tryRead(read<bigint>('maxDailyUsdt')), tryRead(read<number>('maxSlippageBps')),
-    tryRead(read<bigint>('remainingToday')), tryRead(read<boolean>('paused')), tryRead(read<number>('stopLossBps')), tryRead(read<number>('VERSION')),
-    client.readContract({ address: USDT, abi: VAULT_ABI, functionName: 'balanceOf', args: [address] }) as Promise<bigint>,
+  const call = (functionName: string, args: unknown[] = [], to: Address = address) => ({ to, data: encodeFunctionData({ abi: VAULT_ABI, functionName: functionName as 'owner', args: args as [] }) });
+  const VIEWS = ['owner', 'agent', 'maxTradeUsdt', 'maxDailyUsdt', 'maxSlippageBps', 'remainingToday', 'paused', 'stopLossBps', 'VERSION'] as const;
+  const out = await readSome([
+    ...VIEWS.map((f) => call(f)),
+    call('balanceOf', [address], USDT),
+    // version 2 and later report each holding with its cost and its value at the pool price; version 1 only holds tokens
+    ...TOKENS.flatMap((tk) => [call('position', [tk.address]), call('balanceOf', [address], tk.address)]),
+    MC_BLOCK,
   ]);
-  // Version 2 and later report each holding with its cost and its value at the pool price; version 1 only holds tokens.
-  const holdings = (await Promise.all(TOKENS.map(async (tk): Promise<Holding | null> => {
-    const pos = stop !== undefined ? await tryRead(client.readContract({ address, abi: VAULT_ABI, functionName: 'position', args: [tk.address] }) as Promise<readonly [bigint, bigint, bigint, bigint]>) : undefined;
-    if (pos) {
+  let i = 0;
+  const next = <T>(functionName: string): T | undefined => {
+    const data = out[i++];
+    if (!data || data === '0x') return undefined;
+    try { return decodeFunctionResult({ abi: VAULT_ABI, functionName: functionName as 'owner', data }) as unknown as T; } catch { return undefined; }
+  };
+  const owner = next<Address>('owner'), agent = next<Address>('agent'), maxTrade = next<bigint>('maxTradeUsdt'), maxDaily = next<bigint>('maxDailyUsdt'), slip = next<number>('maxSlippageBps');
+  const left = next<bigint>('remainingToday'), paused = next<boolean>('paused'), stop = next<number>('stopLossBps'), ver = next<number>('VERSION'), usdt = next<bigint>('balanceOf');
+  if (!owner || usdt === undefined) throw new Error('no Moa vault at this address');
+  const holdings = TOKENS.map((tk): Holding | null => {
+    const pos = next<readonly [bigint, bigint, bigint, bigint]>('position'), bal = next<bigint>('balanceOf');
+    if (stop !== undefined && pos) {
       const [qty, cost, value, stopAt] = pos;
       return qty > 0n ? { asset: tk.asset, symbol: tk.symbol, qty: Number(formatUnits(qty, tk.decimals)), costUsdt: usd6(cost), valueUsdt: usd6(value), stopUsdt: stopAt > 0n ? usd6(stopAt) : undefined } : null;
     }
-    const bal = (await client.readContract({ address: tk.address, abi: VAULT_ABI, functionName: 'balanceOf', args: [address] })) as bigint;
+    if (bal === undefined) throw new Error(`the ${tk.symbol} balance could not be read`);
     return bal > 0n ? { asset: tk.asset, symbol: tk.symbol, qty: Number(formatUnits(bal, tk.decimals)) } : null;
-  }))).filter((x): x is Holding => !!x);
+  }).filter((x): x is Holding => !!x);
+  const blockHex = out[i];
   const lim = (v?: bigint) => (v === undefined || v >= NO_LIMIT ? undefined : usd6(v));
   return {
     address, owner, agent, version: ver ?? (stop !== undefined ? 2 : 1), usdt: usd6(usdt), holdings,
     maxTradeUsdt: lim(maxTrade), maxDailyUsdt: lim(maxDaily), remainingToday: maxDaily !== undefined && maxDaily < NO_LIMIT && left !== undefined ? usd6(left) : undefined,
     slippageBps: slip, stopLossBps: stop, paused: !!paused, at: Date.now(),
+    ...(blockHex && blockHex !== '0x' ? { block: Number(BigInt(blockHex)) } : {}),
   };
 }
 

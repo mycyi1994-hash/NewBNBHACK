@@ -1,12 +1,19 @@
 // Moa AI's decisions (src/aiPilot.ts), kept in one JSON file in MOA_DATA_DIR and written like the other stores
 // (a temporary file, then renamed). Bounded: the last KEEP decisions per coin, about a year and a half at one every
 // four hours. Nothing in it is secret; the API serves it read-only.
+// The same file keeps, under `anchors`, each round's record on HSK Chain (server/aiAnchor.ts): one attempt per candle
+// with its transaction and block. They sit beside the decisions, never inside one: a decision's hash covers every
+// field it has, so nothing may be added to it afterwards.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { Hex } from 'viem';
 import type { Asset } from '../src/intent.ts';
 import { AI_EVERY_MS, COINS, NEXT, gradeAll, paperTrack, type AiDecision, type AiFeed, type AiState } from '../src/aiPilot.ts';
+import { anchorRefs, type AnchorAttempt } from './aiAnchor.ts';
 
 export const KEEP = 3000;
+/** Anchor attempts kept: one per candle, so the same year and a half. */
+export const KEEP_ANCHORS = 3000;
 export const aiFile = (env: Record<string, string | undefined>) => join(env.MOA_DATA_DIR || './data', 'ai-decisions.json');
 
 export interface AiStore {
@@ -16,10 +23,14 @@ export interface AiStore {
   feed(asset: Asset, state: AiState, model: string | null, n?: number): AiFeed;
   /** Set when the last call to the model for this coin failed (no answer, or a late one): what was held, the kind, when. */
   trouble(asset: Asset): AiFeed['trouble'];
+  /** Every attempt to record a round on chain, oldest candle first (a copy). */
+  anchors(): AnchorAttempt[];
+  /** Adds an attempt, or replaces the one for the same candle; saved before it returns. */
+  putAnchor(a: AnchorAttempt): void;
 }
 
 export function openAiStore(file?: string): AiStore {
-  let data: Partial<Record<Asset, AiDecision[]>> = {};
+  let data: Partial<Record<Asset, AiDecision[]>> & { anchors?: AnchorAttempt[] } = {};
   if (file && existsSync(file)) {
     try { const v = JSON.parse(readFileSync(file, 'utf8')) as typeof data; if (v && typeof v === 'object') data = v; } catch { console.error(`[moa] could not read ${file}; Moa AI starts a new record`); }
   }
@@ -35,19 +46,24 @@ export function openAiStore(file?: string): AiStore {
     const called = [...list(asset)].reverse().find((d) => d.model !== null);
     return called && (called.held === 'callFailed' || called.held === 'timeout') ? { held: called.held, ...(called.fail ? { kind: called.fail } : {}), at: called.at } : undefined;
   };
+  const anchors = () => (Array.isArray(data.anchors) ? data.anchors.filter((a) => a && typeof a.candle === 'number') : []);
   return {
     list,
     add: (d) => { data[d.asset] = [...list(d.asset), d].slice(-KEEP); save(); },
     trouble,
+    anchors,
+    putAnchor: (a) => { data.anchors = [...anchors().filter((x) => x.candle !== a.candle), a].sort((x, y) => x.candle - y.candle).slice(-KEEP_ANCHORS); save(); },
     feed: (asset, state, model, n = 30) => {
       const all = list(asset);
       // An AI that is off is off, not failing: the feed names trouble only while it is deciding.
       const t = state === 'on' ? trouble(asset) : undefined;
       const { grades, score } = gradeAll(all);
       const decisions = all.slice(-Math.max(1, Math.min(200, n)));
-      const pick = (m: typeof grades) => Object.fromEntries(decisions.filter((d) => m.has(d.hash)).map((d) => [d.hash, m.get(d.hash)!]));
+      const pick = <T>(m: Map<Hex, T>) => Object.fromEntries(decisions.filter((d) => m.has(d.hash)).map((d) => [d.hash, m.get(d.hash)!])) as Record<Hex, T>;
       const next = gradeAll(all, NEXT);
-      return { asset, state, every: AI_EVERY_MS, model, ...(t ? { trouble: t } : {}), decisions, paper: paperTrack(all), ...(score ? { score, grades: pick(grades) } : {}), ...(next.score ? { scoreNext: next.score, gradesNext: pick(next.grades) } : {}), count: all.length };
+      // Where the decisions sent here are recorded on chain; left out when none of them is.
+      const onChain = pick(anchorRefs(anchors()));
+      return { asset, state, every: AI_EVERY_MS, model, ...(t ? { trouble: t } : {}), decisions, paper: paperTrack(all), ...(score ? { score, grades: pick(grades) } : {}), ...(next.score ? { scoreNext: next.score, gradesNext: pick(next.grades) } : {}), count: all.length, ...(Object.keys(onChain).length ? { anchors: onChain } : {}) };
     },
   };
 }

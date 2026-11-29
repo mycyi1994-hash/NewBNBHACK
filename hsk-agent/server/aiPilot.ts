@@ -196,8 +196,12 @@ export function claudeAsk(apiKey: string): AiDeps['ask'] {
   };
 }
 
-/** A look every few minutes (MOA_AI_TICK_MS, one minute at least); each coin decides when its candle is due. */
-export function startAiPilot(store: AiStore, deps: AiDeps, every = 5 * 60_000): () => void {
+/**
+ * A look every few minutes (MOA_AI_TICK_MS, one minute at least); each coin decides when its candle is due.
+ * `afterRound` runs once after every look, when all the coins have had their turn (server/aiAnchor.ts records the
+ * round on chain there); it is awaited inside the same look, so two never overlap.
+ */
+export function startAiPilot(store: AiStore, deps: AiDeps, every = 5 * 60_000, afterRound?: () => Promise<unknown>): () => void {
   let busy = false;
   const pass = async () => {
     if (busy) return;
@@ -207,6 +211,7 @@ export function startAiPilot(store: AiStore, deps: AiDeps, every = 5 * 60_000): 
         const d = await decideOnce(asset, store, deps).catch((e) => { console.error(`[moa ai] ${asset}: ${e instanceof Error ? e.message : String(e)}`); return null; });
         if (d) console.log(`[moa ai] ${asset}: ${d.held ? `held at ${Math.round(d.target * 100)}% (${d.held})` : `target ${Math.round(d.target * 100)}% (asked ${Math.round((d.proposed ?? 0) * 100)}%)`} ${d.hash.slice(0, 10)}`);
       }
+      if (afterRound) await afterRound().catch((e) => console.error(`[moa ai] after the round: ${e instanceof Error ? e.message : String(e)}`));
     } finally { busy = false; }
   };
   // Not at once: a starting server is busy scoring agents and reading the chain, and the pool read fails more then.

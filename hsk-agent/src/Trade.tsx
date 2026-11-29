@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createChart, ColorType, LineType, type SeriesType, type IChartApi, type ISeriesApi, type SeriesMarker, type Time, type UTCTimestamp } from 'lightweight-charts';
 import * as cex from './cex.ts';
 import * as I from './indicators.ts';
@@ -6,7 +6,7 @@ import { gateCandles, GATE_SECONDS, type GateInterval } from './gate.ts';
 import { EXPLORER, POOLS, poolDetail, type PoolDetail } from './dex.ts';
 import { ASSETS, type Asset } from './intent.ts';
 import { fmtPrice, type Quote } from './market.ts';
-import { HeatSwitch, NanoChart, PoolRange, useNanoChart } from './ChartExtras.tsx';
+import { FillSwitch, HeatSwitch, NanoChart, PoolRange, useNanoChart } from './ChartExtras.tsx';
 import LpStudio from './LpStudio.tsx';
 import { defaultPlan, type LpPlan } from './lp.ts';
 import { strategyPlan } from './lpStrategies.ts';
@@ -22,6 +22,11 @@ import { pct } from './AgentCard.tsx';
 import { Icon } from './Icons.tsx';
 import type { MoaContext } from './MoaFeed.tsx';
 import { CoinMark } from './CoinMark.tsx';
+import { centreOf, groupNear } from './chartMarks.ts';
+import { marksFor, pinMarks, type FillMark } from './realFills.ts';
+import { agentColors, OTHER_COLOR } from './portfolio.ts';
+import { hiredName, money, qtyText } from './hiredText.ts';
+import type { HiredAgent } from './runner.ts';
 
 type Venue = 'cex' | 'dex';
 const usd = (v: number, d = 2) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -97,7 +102,18 @@ export interface LadderStep { from: number; to: number; size: number; tone: 'buy
 /** A line on the chart the user drags up or down: it reports the price under the pointer while dragged. */
 export interface DragLine { price: number; tone: 'buy' | 'sell'; label: string; /** a first-time hint under the label */ hint?: string; onMove: (price: number) => void; onDone: () => void }
 
-export function CandleChart({ candles, inds, onOlder, priceLine, markers, markerTips, resetKey, range, study, until, zones, ladder, handles, fit, room }: {
+/**
+ * One trade of a hired agent from the user's own record (src/realFills.ts), on the candle it fell in: under the bar
+ * for a buy, over it for a sell, in the agent's colour. `demo`: nothing was sent, so it is drawn hollow and has no link.
+ */
+export interface ChartFill { id: string; time: number; side: 'buy' | 'sell'; color: string; demo: boolean; tip: string; detail?: string; link?: string }
+/** Bring one moment into view (a fill opened from My agents). `key` says when to apply it again; `id` is the mark to open. */
+export interface ChartFocus { time: number; key: string; id?: string }
+
+export function CandleChart({ candles, inds, onOlder, priceLine, markers, markerTips, resetKey, range, study, until, zones, ladder, handles, fit, room, fills, focus }: {
+  /** A hired agent's real trades, drawn over the candles (not while a backtest is on them). */
+  fills?: ChartFill[];
+  focus?: ChartFocus;
   /** Words shown under the pointer on a bar that carries markers, by the bar's time (seconds). */
   markerTips?: Map<number, string>;
   zones?: Zone[];
@@ -488,12 +504,7 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
         if (x === null || y === null || x < 0 || x > w || y < 0 || y > h || (u !== undefined && b.time > u)) continue;
         seen.push({ b, x, y });
       }
-      seen.sort((p, q) => p.x - q.x);
-      const groups: { b: Badge; x: number; y: number }[][] = [];
-      for (const s of seen) {
-        const g = groups[groups.length - 1];
-        if (g && s.b.side !== 'note' && g[0].b.side !== 'note' && s.x - g[0].x < CLUSTER_PX) g.push(s); else groups.push([s]);
-      }
+      const groups = groupNear(seen, CLUSTER_PX, (s) => s.b.side === 'note');
       // Words go to the notes first, then to the most recent single trade, up to LABELS.
       let left = LABELS - groups.filter((g) => g[0].b.side === 'note').length;
       const lastTrade = [...groups].reverse().find((g) => g.length === 1 && g[0].b.side !== 'note');
@@ -505,8 +516,8 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
         if (g.length > 1) {
           const buys = g.filter((x) => x.b.side === 'buy').length, sells = g.length - buys;
           n = node('cb cb-cluster', String(g.length), undefined, t.mkCluster(buys, sells));
-          n.style.left = `${g.reduce((a, x) => a + x.x, 0) / g.length}px`;
-          n.style.top = `${g.reduce((a, x) => a + x.y, 0) / g.length}px`;
+          const mid = centreOf(g);
+          n.style.left = `${mid.x}px`; n.style.top = `${mid.y}px`;
         } else {
           const { b, x, y } = g[0];
           const words = b.side === 'note' || (g === lastTrade && left-- > 0);
@@ -527,9 +538,147 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
     return () => cancelAnimationFrame(raf);
   }, [study, candles, t]);
 
+  // A hired agent's real trades: a small ▲ under the bar (bought) or ▼ over it (sold) in the agent's colour, hollow for
+  // a demo order. They crowd into one dot with a count exactly as the backtest's marks do (groupNear), drop onto their
+  // candles the first time they are shown (not under reduced motion), and open a small card on a press: what was
+  // traded, when, and the transaction on the explorer when the record holds one.
+  const fillLayer = useRef<HTMLDivElement>(null);
+  const popEl = useRef<HTMLDivElement>(null);
+  const [pop, setPop] = useState<{ x: number; y: number; items: ChartFill[] } | null>(null);
+  const popNow = useRef(pop); popNow.current = pop;
+  const focusNow = useRef(focus); focusNow.current = focus;
+  const opened = useRef<string | null>(null);
+  const swapMarks = !!markers?.length;
+  // When each mark's drop started, kept for as long as the chart shows the same market and interval: the candles are
+  // read again every few seconds, and a mark that has already landed must not drop again each time.
+  const fillBorn = useRef<{ key: string; at: Map<string, number> }>({ key: '', at: new Map() });
+  useEffect(() => {
+    const el = fillLayer.current, c = chart.current, m = main.current;
+    if (!el) return;
+    el.replaceChildren();
+    // An open card stays while its trades are still drawn (new candles arriving do not close it).
+    setPop((p) => (p && p.items.every((it) => fills?.some((f) => f.id === it.id)) ? p : null));
+    if (!c || !m || !fills?.length || !candles.length) return;
+    const byTime = new Map(candles.map((x) => [x.time, x]));
+    const CLUSTER_PX = 24, DROP_MS = 320, still = reduced();
+    if (fillBorn.current.key !== resetKey) fillBorn.current = { key: resetKey, at: new Map() };
+    const born = fillBorn.current.at;
+    let raf = 0, sig = '';
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const ts = c.timeScale();
+      const r = ts.getVisibleLogicalRange();
+      const w = el.clientWidth - m.priceScale().width(), h = el.clientHeight - ts.height();
+      const key = `${r?.from.toFixed(2)}|${r?.to.toFixed(2)}|${w}|${h}|${m.priceToCoordinate(candles[candles.length - 1].close)?.toFixed(1)}`;
+      if (key === sig) return;
+      sig = key;
+      const seen: { f: ChartFill; x: number; y: number }[] = [];
+      for (const f of fills) {
+        const cd = byTime.get(f.time), x = ts.timeToCoordinate(f.time as UTCTimestamp);
+        // Under the bar's low for a buy, over its high for a sell. The fill's own price is in its card: the candles may
+        // come from another venue than the trade, and a mark hung on its price could leave the bar it belongs to.
+        const y = cd ? m.priceToCoordinate(f.side === 'buy' ? cd.low : cd.high) : null;
+        if (x === null || y === null || x < 0 || x > w || y < 0 || y > h) continue;
+        seen.push({ f, x, y });
+      }
+      const out: HTMLElement[] = [];
+      const at = performance.now(), opening = born.size === 0;
+      let fresh = 0;
+      let want = null as (() => void) | null;
+      const groups = groupNear(seen, CLUSTER_PX);
+      // An open card follows its mark as the chart moves or zooms, and closes when the mark leaves the screen.
+      const card = popNow.current;
+      if (card) {
+        const g = groups.find((x) => x.some((y) => y.f.id === card.items[0]?.id));
+        const mid = g && centreOf(g);
+        if (!g || !mid) setPop(null);
+        else if (Math.abs(mid.x - card.x) > 0.5 || Math.abs(mid.y - card.y) > 0.5 || g.length !== card.items.length) setPop({ x: mid.x, y: mid.y, items: g.map((x) => x.f) });
+      }
+      for (const g of groups) {
+        const n = document.createElement('button');
+        n.type = 'button';
+        const one = g.length === 1 ? g[0].f : null, mid = centreOf(g);
+        const tip = one ? one.tip : t.fmCluster(g.length, g.filter((x) => x.f.side === 'buy').length, g.filter((x) => x.f.side === 'sell').length);
+        if (one) { n.className = `cf cf-${one.side}${one.demo ? ' demo' : ''}${swapMarks ? ' far' : ''}`; n.textContent = one.side === 'buy' ? '▲' : '▼'; n.dataset.fill = one.id; }
+        else { n.className = 'cf cf-many'; n.textContent = String(g.length); }
+        // One agent's colour, or grey when the dot stands for several agents.
+        n.style.setProperty('--agent', g.every((x) => x.f.color === g[0].f.color) ? g[0].f.color : OTHER_COLOR);
+        n.style.left = `${mid.x}px`; n.style.top = `${mid.y}px`;
+        n.dataset.tip = tip; n.setAttribute('aria-label', tip);
+        const open = () => setPop({ x: mid.x, y: mid.y, items: g.map((x) => x.f) });
+        n.addEventListener('click', (e) => { e.stopPropagation(); open(); });
+        if (!still) {
+          const isNew = g.some((x) => !born.has(x.f.id));
+          const t0 = isNew ? at + (opening ? 150 : 0) + Math.min(fresh++ * 25, 300) : Math.max(...g.map((x) => born.get(x.f.id)!));
+          for (const x of g) if (!born.has(x.f.id)) born.set(x.f.id, t0);
+          if (at < t0 + DROP_MS) { n.classList.add('drop'); n.style.animationDelay = `${Math.round(t0 - at)}ms`; }
+        }
+        // The fill someone asked to see (My agents): its card opens once, when its mark is first on screen.
+        const fx = focusNow.current;
+        if (fx?.id && opened.current !== fx.key && g.some((x) => x.f.id === fx.id)) { n.classList.add('hit'); want = () => { opened.current = fx.key; open(); }; }
+        out.push(n);
+      }
+      el.replaceChildren(...out);
+      want?.();
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [fills, candles, t, swapMarks, resetKey]);
+
+  // Bring the candle of a fill into view, with room on both sides. Set again over the next frames, as a backtest's
+  // window is: a chart that was just created puts itself on its default view at its first paint.
+  const focusKey = useRef<string | null>(null);
+  useEffect(() => {
+    const c = chart.current;
+    if (!c || !focus || focusKey.current === focus.key || !candles.length) return;
+    const at = candles.findIndex((x) => x.time === focus.time);
+    if (at < 0) return;   // not among the candles loaded: the panel changes the interval, and this runs again
+    // Once per request: changing the interval afterwards is the user's own move and is left alone.
+    focusKey.current = focus.key;
+    const ts = c.timeScale(), want = { from: at - 70, to: at + 40 };
+    const apply = (tries: number) => {
+      if (chart.current !== c || focusKey.current !== focus.key) return;
+      if (ts.width() > 0) ts.setVisibleLogicalRange(want);
+      if (tries > 0) requestAnimationFrame(() => apply(tries - 1));
+    };
+    apply(4);
+  }, [focus?.key, focus?.time, candles]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The card stays inside the chart: centred on its mark, over it when there is room, else under it.
+  useLayoutEffect(() => {
+    const el = popEl.current, host = el?.parentElement;
+    if (!el || !host || !pop) return;
+    const w = el.offsetWidth, hgt = el.offsetHeight;
+    el.style.left = `${Math.max(6, Math.min(pop.x - w / 2, host.clientWidth - w - 6))}px`;
+    el.style.top = `${pop.y - hgt - 22 >= 4 ? pop.y - hgt - 22 : Math.min(pop.y + 22, Math.max(4, host.clientHeight - hgt - 4))}px`;
+    el.style.visibility = 'visible';
+  }, [pop]);
+  useEffect(() => {
+    if (!pop) return;
+    const out = (e: MouseEvent) => { const x = e.target as Node; if (!popEl.current?.contains(x) && !fillLayer.current?.contains(x)) setPop(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setPop(null); };
+    document.addEventListener('mousedown', out); document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', out); document.removeEventListener('keydown', esc); };
+  }, [pop]);
+
   return (
     <div className="chart-wrap">
-      <div className="chart-main"><div ref={box} className="chart" /><div ref={zoneLayer} className="chart-zones" aria-hidden /><div ref={stepLayer} className="chart-steps" aria-hidden /><div ref={dragLayer} className="chart-drags" /><div ref={layer} className="chart-badges" aria-hidden /><div ref={tipEl} className="chart-tip" hidden /></div>
+      <div className="chart-main"><div ref={box} className="chart" /><div ref={zoneLayer} className="chart-zones" aria-hidden /><div ref={stepLayer} className="chart-steps" aria-hidden /><div ref={dragLayer} className="chart-drags" /><div ref={layer} className="chart-badges" aria-hidden /><div ref={fillLayer} className="chart-fills" /><div ref={tipEl} className="chart-tip" hidden />
+        {pop && (
+          <div ref={popEl} className="cf-pop" role="dialog" aria-label={t.fmToggle} style={{ visibility: 'hidden' }}>
+            <ul>
+              {pop.items.map((f) => (
+                <li key={f.id}>
+                  <i className={`cf-dot${f.demo ? ' demo' : ''}`} style={{ '--agent': f.color } as React.CSSProperties} aria-hidden />
+                  <span><b>{f.tip}</b>{f.detail && <small>{f.detail}</small>}</span>
+                  {f.link ? <a href={f.link} target="_blank" rel="noreferrer">{t.viewTx} ↗</a> : f.demo ? <em>{t.fmDemoNote}</em> : null}
+                </li>
+              ))}
+            </ul>
+            <button type="button" className="icon-btn sm" onClick={() => setPop(null)} aria-label={t.close}><Icon name="close" size={14} /></button>
+          </div>
+        )}
+      </div>
       {paneKind && <div className="chart-sub"><span className="chart-sub-tag">{paneSpec?.kind === 'mom' && study ? (study.made ? t.term('ret', paneSpec.days) : t.ovLabel[study.rule]) : `RSI(${paneSpec?.kind === 'rsi' ? paneSpec.period : 14})`}</span><div ref={subBox} className="chart" /></div>}
     </div>
   );
@@ -617,6 +766,45 @@ function useCandles(key: string, latest: (limit: number) => Promise<cex.Candle[]
 
 function Stat({ label, value, cls }: { label: string; value: string; cls?: string }) {
   return <div className="stat"><span className="muted">{label}</span><RollNum className={cls} text={value} /></div>;
+}
+
+/* ---------- a hired agent's real trades on the chart ---------- */
+
+/** A request (from My agents) to open the chart at one of an agent's trades. `n` counts requests, so each is applied once. */
+export interface FillFocus { asset: Asset; at: number; id: string; n: number }
+/** What the panels need to draw the user's own trades: the hired agents, the switch, and a trade to bring into view. */
+export interface FillLink { hired: HiredAgent[]; on: boolean; toggle: () => void; focus?: FillFocus | null }
+
+const fillWhen = (at: number, lang: string) => new Date(at).toLocaleString(lang === 'ko' ? 'ko-KR' : 'en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/**
+ * One coin's trades from the user's own record, as the chart draws them: on the candles now loaded, in each agent's
+ * colour (the same one it has on My agents), with their words: "BTC … · $12 삼 · 11월 29일 14:05".
+ * `count` is how many the record holds for this coin (the switch shows it), whether or not they are drawn.
+ */
+function useChartFills(link: FillLink | undefined, coin: string, candles: cex.Candle[]): { fills: ChartFill[]; count: number } {
+  const { t, lang } = useT();
+  const hired = link?.hired, on = !!link?.on;
+  const marks = useMemo(() => marksFor(hired ?? [], coin), [hired, coin]);
+  const fills = useMemo(() => {
+    if (!on || !marks.length || !hired) return [];
+    const colors = agentColors(hired), byId = new Map(hired.map((h) => [h.id, h]));
+    const words = (m: FillMark) => (m.demo ? (m.side === 'buy' && m.usd !== undefined ? t.fmDemoBuy(money(m.usd)) : m.side === 'buy' ? t.fmDemoBuy('') : t.fmDemoSell)
+      : m.usd === undefined ? (m.side === 'buy' ? t.buy : t.sell) : m.side === 'buy' ? t.fmBuy(money(m.usd)) : t.fmSell(money(m.usd)));
+    return pinMarks(marks, candles).map((m): ChartFill => {
+      const h = byId.get(m.hiredId);
+      return {
+        id: m.id, time: m.time, side: m.side, color: colors.get(m.hiredId) ?? OTHER_COLOR, demo: m.demo, link: m.link,
+        tip: `${h ? hiredName(t, h) : m.asset} · ${words(m)} · ${fillWhen(m.at, lang)}`,
+        detail: !m.demo && m.qty !== undefined && m.price !== undefined ? t.fmAt(qtyText(m.qty), m.asset, fmtPrice(m.price)) : undefined,
+      };
+    });
+  }, [on, marks, hired, candles, t, lang]);
+  return { fills, count: marks.length };
+}
+/** The chart's focus for a requested trade, once that trade is on the candles loaded. */
+function focusOf(fx: FillFocus | null | undefined, coin: string, fills: ChartFill[]): ChartFocus | undefined {
+  const m = fx && fx.asset === coin ? fills.find((f) => f.id === fx.id) : undefined;
+  return m && fx ? { time: m.time, key: String(fx.n), id: m.id } : undefined;
 }
 
 /* ---------- CEX: HashKey Global BTC/USDT perpetual ---------- */
@@ -791,11 +979,11 @@ function stored<T extends string>(key: string, list: readonly T[], dflt: T): T {
 const save = (key: string, v: string) => { try { localStorage.setItem(key, v); } catch { /* storage unavailable */ } };
 
 export interface MineTab { node: React.ReactNode; count: number; asks: number }
-interface PanelProps { venueTabs: React.ReactNode; selId: string | null; setSel: (a: Agent | null) => void; onHire: (a: Agent) => void; onAsk: (a: Agent) => void; onBuild: (coin: string) => void; mine?: MineTab; lp?: LpLink }
+interface PanelProps { venueTabs: React.ReactNode; selId: string | null; setSel: (a: Agent | null) => void; onHire: (a: Agent) => void; onAsk: (a: Agent) => void; onBuild: (coin: string) => void; mine?: MineTab; lp?: LpLink; trades?: FillLink }
 /** The liquidity studio's plan, held by the app so Moa can change it too. */
 export interface LpLink { plan: LpPlan | null; setPlan: (p: LpPlan | null) => void; vault: VaultInfo | null; say?: (text: string) => void }
 
-function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel, onHire, onAsk, onBuild, mine }: PanelProps & { market: cex.Market; setMarket: (m: cex.Market) => void; asset: Asset; dexPrice?: number }) {
+function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel, onHire, onAsk, onBuild, mine, trades, lp }: PanelProps & { market: cex.Market; setMarket: (m: cex.Market) => void; asset: Asset; dexPrice?: number }) {
   const { t: s } = useT();
   const [interval, setIv] = useState<cex.Interval>(() => stored('moa.iv', CEX_IV, '4h'));
   const pickIv = (v: cex.Interval) => { setIv(v); save('moa.iv', v); };
@@ -822,6 +1010,8 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
   // The heatmap is nanotradingclub's own chart; it starts off every time and nothing of it loads until switched on.
   const [heatOn, setHeatOn] = useState(false);
   const nano = useNanoChart(heatOn, market.base);
+  // The user's own agents' trades on this coin, drawn on the candles unless a backtest is on them.
+  const own = useChartFills(trades, market.base, candles);
 
   return (
     <>
@@ -851,12 +1041,13 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
           <IntervalBar list={CEX_IV} value={interval} set={pickIv} label={(v) => s.ivLabel[v]} />
           <IndMenu on={inds} toggle={toggleInd} />
           <HeatSwitch on={heatOn} state={nano} toggle={() => setHeatOn((v) => !v)} />
+          {trades && own.count > 0 && !sel && !heatOn && <FillSwitch on={trades.on} count={own.count} toggle={trades.toggle} />}
           {sel ? <BacktestChip a={sel} replay={replay} onClose={() => setSel(null)} /> : <span className="live"><span className="live-dot" /> {s.live} · HashKey Global</span>}
         </div>
-        {heatOn ? <NanoChart base={market.base} interval={interval} state={nano} /> : candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} study={study} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
+        {heatOn ? <NanoChart base={market.base} interval={interval} state={nano} /> : candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} study={study} fills={sel ? undefined : own.fills} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
       </section>
 
-      <Dock venue="cex" coin={market.base} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} onBuild={() => onBuild(market.base)} list={list} at={listAt} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} />
+      <Dock venue="cex" coin={market.base} onLp={lp && market.base === asset ? (x) => lp.setPlan({ ...defaultPlan(asset), ...strategyPlan(x) }) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} onBuild={() => onBuild(market.base)} list={list} at={listAt} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} />
     </>
   );
 }
@@ -866,7 +1057,7 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
 /** Swaps smaller than this (USDT) are not marked on the chart. */
 const MIN_SWAP_USD = 5;
 
-function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, setSel, onHire, onAsk, mine, lp }: PanelProps & { asset: Asset; setAsset: (a: Asset) => void; market: cex.Market; detail: PoolDetail | null; quotes: Quote[] }) {
+function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, setSel, onHire, onAsk, mine, lp, trades }: PanelProps & { asset: Asset; setAsset: (a: Asset) => void; market: cex.Market; detail: PoolDetail | null; quotes: Quote[] }) {
   const { t: s } = useT();
   const [iv, setIv] = useState<GateInterval>(() => stored('moa.dexiv', DEX_IV, '1h'));
   const pickIv = (v: GateInterval) => { setIv(v); save('moa.dexiv', v); };
@@ -931,6 +1122,16 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
     return { markers: out, tips };
   }, [detail, candles, shownIv, s]);
   const markers = swapMarks.markers;
+  // The user's own agents' trades on this coin (they are HSKSwap trades, so this is the chart they belong to).
+  const own = useChartFills(trades, asset, candles);
+  const fx = trades?.focus && trades.focus.asset === asset ? trades.focus : null;
+  const chartFocus = focusOf(fx, asset, own.fills);
+  // A trade asked for from My agents that is older than the candles loaded: daily candles reach years back.
+  useEffect(() => {
+    if (!fx || studio || !candles.length || chartFocus) return;
+    if (Math.floor(fx.at / 1000) < candles[0].time && iv !== '1d') setIv('1d');
+  }, [fx?.n, candles, chartFocus?.key, studio]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (fx) document.querySelector('.chart-card')?.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); }, [fx?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const priceLine = useMemo(() => (detail ? { price: detail.price, title: 'HSKSwap' } : undefined), [detail?.price]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -967,11 +1168,12 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
         <div className="chart-toolbar">
           <IntervalBar list={DEX_IV} value={iv} set={pickIv} label={(v) => s.ivLabel[v === '7d' ? '1w' : v]} />
           <IndMenu on={inds} toggle={toggleInd} />
+          {trades && own.count > 0 && !sel && <FillSwitch on={trades.on} count={own.count} toggle={trades.toggle} />}
           {sel ? <BacktestChip a={sel} replay={replay} onClose={() => setSel(null)} />
             : <span className="live chart-legend"><i className="lg-candle" />{s.dexCandles}<i className="lg-pool" />{s.dexPoolLine}<i className="lg-swap" />{s.dexSwapMarks}</span>}
         </div>
         <PoolRange asset={asset} symbol={p.symbol} price={detail?.price} onLp={lp ? () => lp.setPlan(defaultPlan(asset)) : undefined} />
-        {candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} priceLine={priceLine} markers={study ? undefined : markers} markerTips={study ? undefined : swapMarks.tips} study={study} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
+        {candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} priceLine={priceLine} markers={study ? undefined : markers} markerTips={study ? undefined : swapMarks.tips} study={study} fills={sel ? undefined : own.fills} focus={sel ? undefined : chartFocus} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
       </section>
       <Dock venue="dex" coin={asset} onLp={lp ? (x) => lp.setPlan({ ...defaultPlan(asset), ...strategyPlan(x) }) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} list={list} at={listAt} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} swaps={(
         <div className="swaps">
@@ -997,18 +1199,27 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
 /** A request from elsewhere (Moa's card, the agent market) to open one agent's backtest here. */
 export interface ShowAgent { agent: Agent; n: number }
 let shown = 0;   // the last request applied, so coming back to this screen does not replay an old one
+let focused = 0; // the same for a request to open the chart at a trade
+/** The "My trades" switch is remembered; on unless it was switched off. */
+const FILLS_KEY = 'moa.fills';
 
-export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild, mine, lp }: {
+export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild, mine, lp, hired, focus }: {
   mine?: MineTab; lp?: LpLink;
+  /** The user's hired agents, whose real trades are drawn on the coin's chart; and one of them to open the chart at. */
+  hired?: HiredAgent[]; focus?: FillFocus | null;
   quotes: Quote[]; show?: ShowAgent | null; onContext: (c: MoaContext) => void; onAsk: (a: Agent) => void; onHire: (a: Agent) => void; onBuild: (coin: string) => void;
 }) {
   const { t } = useT();
   const fresh = show && show.n > shown ? show.agent : null;
-  const [venue, setVenue] = useState<Venue>(fresh?.kind === 'collect' ? 'dex' : 'cex');
-  const [asset, setAsset] = useState<Asset>(fresh && (ASSETS as readonly string[]).includes(fresh.base) ? fresh.base as Asset : 'BTC');
+  // A trade to open the chart at wins over an older request to show a backtest.
+  const at = focus && focus.n > focused ? focus : null;
+  const [venue, setVenue] = useState<Venue>(at || fresh?.kind === 'collect' ? 'dex' : 'cex');
+  const [asset, setAsset] = useState<Asset>(at ? at.asset : fresh && (ASSETS as readonly string[]).includes(fresh.base) ? fresh.base as Asset : 'BTC');
+  const [fillsOn, setFillsOn] = useState(() => { try { return localStorage.getItem(FILLS_KEY) !== 'off'; } catch { return true; } });
+  const toggleFills = () => setFillsOn((v) => { save(FILLS_KEY, v ? 'off' : 'on'); return !v; });
   const [market, setMarketState] = useState<cex.Market>(() => { try { return fresh?.market ?? cex.marketBySymbol(localStorage.getItem('moa.market') ?? ''); } catch { return cex.DEFAULT_MARKET; } });
   const setMarket = (m: cex.Market) => { setMarketState(m); save('moa.market', m.symbol); };
-  const [selId, setSelId] = useState<string | null>(fresh?.id ?? null);
+  const [selId, setSelId] = useState<string | null>(at ? null : fresh?.id ?? null);
   const [detail, setDetail] = useState<PoolDetail | null>(null);
   const ctx: MoaContext = venue === 'cex' ? { venue, label: t.ctxCex(market.base, market.kind === 'perp'), asset: market.base, perp: market.kind === 'perp' } : { venue, label: t.ctxDex(POOLS[asset].symbol), asset, perp: false };
   // Moa sits outside this page; tell it what the user is looking at.
@@ -1026,6 +1237,16 @@ export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild,
     setSelId(a.id);
   }, [show?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Open the chart at a trade someone asked to see: the HSKSwap side (where it was made), that coin, no backtest on
+  // the candles, and the trades switched on for now (the saved choice is not changed).
+  useEffect(() => {
+    if (!focus || focus.n <= focused) return;
+    focused = focus.n;
+    if (show) shown = Math.max(shown, show.n);
+    setVenue('dex'); setAsset(focus.asset); setSelId(null); setFillsOn(true);
+    if (lp?.plan) lp.setPlan(null);
+  }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     let alive = true;
     setDetail(null);
@@ -1042,7 +1263,8 @@ export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild,
       <button role="tab" aria-selected={venue === 'dex'} className={venue === 'dex' ? 'on' : ''} onClick={() => setVenue('dex')}>{t.dex} <span>{t.dexSub}</span></button>
     </div>
   );
-  const panel = { venueTabs, selId, setSel: (a: Agent | null) => setSelId(a?.id ?? null), onHire, onAsk, onBuild, mine, lp };
+  const trades: FillLink | undefined = hired ? { hired, on: fillsOn, toggle: toggleFills, focus } : undefined;
+  const panel = { venueTabs, selId, setSel: (a: Agent | null) => setSelId(a?.id ?? null), onHire, onAsk, onBuild, mine, lp, trades };
   // The studio lives on the HSKSwap side: opening it (from here or from Moa) brings that side and its coin up.
   const lpAsset = lp?.plan?.asset;
   useEffect(() => { if (lpAsset) { setVenue('dex'); setAsset(lpAsset); } }, [lpAsset]);

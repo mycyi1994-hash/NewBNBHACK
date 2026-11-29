@@ -3,6 +3,8 @@
 //  - open the conversation (level question, coin weather) and keep it moving with next-step choices
 //  - recommend an agent by a fixed rule (recommend.ts) and hand it to the hire sheet
 //  - show a hired agent's status, ask before each of its trades, and report what happened
+//  - show all my agents and their money as one card, and propose a change to one (its budget, a pause, starting it
+//    again, deleting it, a plan's pace) as a card that changes nothing until its Confirm (chatAgents.ts, MineCards.tsx)
 // Requests that are clearly about agents (pick one, stop, how is it doing) are answered here without the AI;
 // everything else goes to the server brain, which may also call the recommend tool.
 // Numbers come from live data or from the hired agent record; Moa keeps no copy of either.
@@ -12,11 +14,13 @@ import { AiBadge } from './AiPanel.tsx';
 import { AiAlso } from './AiRow.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { Quote } from './market.ts';
-import { useT } from './i18n.ts';
+import { STRINGS, useT } from './i18n.ts';
 import { SlidePill, Tick } from './motion.tsx';
 import { Icon as SIcon, Spark } from './Icons.tsx';
 import { limitsText, type VaultInfo } from './parts.tsx';
-import { parseOrder, parseVaultChange, type ChatOrder, type VaultChange } from './chatOrders.ts';
+import { cleanVaultChange, parseOrder, parseVaultChange, type ChatOrder, type VaultChange } from './chatOrders.ts';
+import { checkChange, checkCoin, mineSummary, readAgentAsk, type AgentAsk, type AgentChange, type Checked, type MineAgent, type MineSummary } from './chatAgents.ts';
+import { AgentChangeCard, MineCard } from './MineCards.tsx';
 import { setLimits, setPaused, setStopLoss, type SendResult } from './account.ts';
 import { fmtPrice } from './market.ts';
 import { CopyButton, RichText } from './ui.tsx';
@@ -33,11 +37,11 @@ import { parseLp, reachOf, widthFor } from './lpTalk.ts';
 import { POOLS } from './dex.ts';
 import { spreadRead, spreadBrief } from './spread.ts';
 import { ASSETS } from './intent.ts';
-import { beatsHold, holdNumbers, holdTest, isRunnable, tierOf, type Agent } from './agents.ts';
+import { agentById, beatsHold, holdNumbers, holdTest, isRunnable, tierOf, type Agent } from './agents.ts';
 import { othersFor, rankedFor, recommend, type Level } from './recommend.ts';
 import { AgentCard, agentName, drop, explainAgent, Face, pct } from './AgentCard.tsx';
 import type { HireTarget } from './HireSheet.tsx';
-import { book, lastEvent, statusOf, type Amounts, type HiredAgent } from './runner.ts';
+import { book, lastEvent, type Amounts, type HiredAgent } from './runner.ts';
 import { hiredName, money, qtyText, signedMoney, skipText, whyText } from './hiredText.ts';
 import { HireCard, StatusCard } from './AgentLive.tsx';
 import { agentColors, agentRows, OTHER_COLOR, totalPnl } from './portfolio.ts';
@@ -61,6 +65,10 @@ interface Note {
   id: number; at: number; role: 'moa' | 'you'; text: string; plan?: Plan; goal?: string; execs?: Exec[]; proposals?: Proposal[]; offline?: boolean; demoOrder?: ChatOrder; change?: VaultChange;
   follow: string[]; choices?: Choice[]; chosen?: string; sky?: { level: Level; list: Weather[] };
   agent?: { a: Agent; rec?: { pool: number } }; list?: { agents: Agent[]; coin?: string }; status?: string; hired?: string; order?: { hiredId: string; orderId: string };
+  /** The card of the user's own agents ('agents': without the vault line, when the vault was just said in words). */
+  mine?: 'full' | 'agents';
+  /** Changes to hired agents Moa proposed: each a card that changes nothing until its Confirm. */
+  agx?: AgentChange[];
 }
 type Line = Omit<Note, 'id' | 'at' | 'role'>;
 type Topic = 'why' | 'how' | 'when' | 'split' | 'alert' | 'other' | 'strats' | 'chart' | 'rule' | 'doit' | 'self';
@@ -95,7 +103,9 @@ function coinIn(q: string): string | undefined {
   return undefined;
 }
 
-export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agents, agentsFailed, hired, sending, now, onHire, onEdit, onPause, onResume, onApprove, onDecline, onExecuted, onGoto, onShow, onBuild, onAttention, onClose, onVaultChanged }: {
+export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agents, agentsFailed, hired, sending, now, onHire, onEdit, onPause, onResume, onApprove, onDecline, onExecuted, onGoto, onShow, onBuild, onAttention, onClose, onVaultChanged, onChange }: {
+  /** The Confirm under a change to a hired agent: the app applies it with the functions its own buttons call. */
+  onChange?: (c: Extract<Checked, { ok: true }>) => 'done' | 'sheet' | 'gone';
   /** The liquidity studio's plan while it is open; Moa fills it from the conversation. */
   lp?: LpPlan | null; onLp?: (p: LpPlan | null) => void;
   quotes: Quote[]; vault: VaultInfo | null; inject?: MoaInject | null; context: MoaContext;
@@ -142,6 +152,9 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   const hiredRef = useRef(hired); hiredRef.current = hired;
   const ctxRef = useRef(context); ctxRef.current = context;
   const pendingRec = useRef<{ coin?: string } | null>(null);
+  const vaultRef = useRef(vault); vaultRef.current = vault;
+  /** The hired agent the conversation was last about, so "start it again" or "delete it" means that one. */
+  const about = useRef<string | null>(null);
   /** The coin the last briefing was about; choices under it act on this coin, whatever is on screen later. */
   const focus = useRef<string | null>(null);
   const [skyReady, setSkyReady] = useState(false);
@@ -204,7 +217,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   };
   const agentNote = (a: Agent, text: string, rec?: { pool: number }) => say({ text, agent: { a, rec }, follow: [], choices: agentChoices(a, rec) }, 500);
   /** The rule picks; Moa says why in one line. Waits for the scores if they are still loading. */
-  const recommendNote = (coin: string | undefined) => {
+  const recommendNote = (coin: string | undefined, level: Level | null = levelRef.current) => {
     const list = agentsRef.current;
     if (!list) {
       if (agentsFailed) { say({ text: t.agentsFailed, follow: [] }); return; }
@@ -213,7 +226,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       return;
     }
     const hiredIds = hiredRef.current.flatMap((h) => (h.source.type === 'market' ? [h.source.agentId] : []));
-    const r = recommend(list, { coin, level: levelRef.current, exclude: hiredIds });
+    const r = recommend(list, { coin, level, exclude: hiredIds });
     if (!r) { say({ text: t.agentsFailed, follow: [] }); return; }
     // One definition everywhere (beatsHold), and the sentence names its period and the numbers its card shows.
     const beat = beatsHold(r.pick), h = holdNumbers(r.pick);
@@ -246,7 +259,76 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   const statusNote = (id: string, text = '') => {
     const h = hiredRef.current.find((x) => x.id === id);
     if (!h) return;
+    about.current = id;
     say({ text, status: id, follow: [] }, 400);
+  };
+
+  /* ---------- my own agents: seeing them, and changes proposed as a card (chatAgents.ts) ---------- */
+
+  /** The hired agents as "My agents" shows them, read now. Without a connected vault it is the demo. */
+  const mineOf = (list: HiredAgent[], qs: Quote[], v: VaultInfo | null, at: number): MineSummary =>
+    mineSummary(list, (a) => qs.find((x) => x.asset === a)?.pool, at, (h) => ({ name: hiredName(t, h), aka: [hiredName(STRINGS.en, h), hiredName(STRINGS.ko, h)] }), !v?.configured);
+  const mineNow = () => mineOf(hiredRef.current, quotesRef.current, vaultRef.current, Date.now());
+  const mineNote = (text: string, kind: 'full' | 'agents' = 'full', delay = 300) => say({ text, mine: kind, follow: [] }, delay);
+  const howText = (a: MineAgent) => (a.kind === 'collect' ? t.caHow.collect : a.kind === 'plan' ? t.caHow.noBuy : a.rule === 'aiPilot' ? t.caHow.ai : t.caHow.candle(t.caPace[a.checks]));
+  /** A change the check refused: the reason in plain words, and for a pace that cannot change, what can be done instead. */
+  const refuse = (r: Extract<Checked, { ok: false }>) => {
+    const a = r.agent;
+    const text = t.caNo[r.why](a?.name ?? '', r.why === 'fixedPace' && a ? howText(a) : r.limit !== undefined ? money(r.limit) : '');
+    if (r.why === 'fixedPace' && a) {
+      about.current = a.id;
+      say({ text: `${text} ${t.caPaceInstead}`, follow: [], choices: [
+        ...(a.state !== 'paused' && a.state !== 'done' ? [{ label: t.caCare.pause, act: () => { proposeChange({ action: 'pause', agent: a.id }); } }] : []),
+        { label: t.caCare.small, act: () => say({ text: t.caHowMuch(a.name, money(a.budgetUsd)), follow: [] }, 300) },
+      ] }, 300);
+    } else if (r.why === 'none') say({ text, follow: [], choices: [{ label: t.chPickOne, act: () => recommendNote(ctxRef.current.asset) }] }, 300);
+    else say({ text, follow: [] }, 300);
+  };
+  /** Checks a change against the agents as they are and shows it as a card; nothing changes until its Confirm. */
+  const proposeChange = (change: AgentChange, mine = mineNow()): boolean => {
+    const r = checkChange(change, mine.agents);
+    if (!r.ok) { refuse(r); return false; }
+    if (r.diffs.length === 1) about.current = r.diffs[0].id;
+    say({ text: mine.demo ? t.caSayDemo : t.caSay, agx: [r.change], follow: [] }, 300);
+    return true;
+  };
+  /** The same agent on another coin is a new hire: its card with the Hire button, and the old one stays as it is. */
+  const showHire = (a: Agent, from: MineAgent, text: string) => {
+    about.current = from.id;
+    say({ text, agent: { a }, follow: [], choices: from.state !== 'paused' && from.state !== 'done' ? [{ label: t.caPauseOld(from.name), act: () => { proposeChange({ action: 'pause', agent: from.id }); } }] : undefined }, 400);
+  };
+  const hireOn = (fromId: string, coin: string) => {
+    const r = checkCoin(fromId, coin, mineNow().agents);
+    if (!r.ok) { say({ text: r.why === 'unknown' ? t.caNo.unknown('', '') : r.why === 'notTradable' ? t.caCoinNo.notTradable(coin) : t.caCoinNo[r.why](r.agent?.name ?? ''), follow: [] }, 300); return; }
+    const text = t.caHireOn(r.coin, r.from.name);
+    const none = () => say({ text: t.caCoinNo.noSuch(r.from.name, r.coin), follow: [], choices: [{ label: t.chPickOne, act: () => recommendNote(r.coin) }] }, 300);
+    const listed = agentsRef.current?.find((x) => x.rule === r.rule && x.base === r.coin && x.runnable);
+    if (listed) showHire(listed, r.from, text);
+    // Moa AI's agents are not in the market list; each coin's is read on its own.
+    else if (r.rule === 'aiPilot') void agentById(`aiPilot-${r.coin}`).then((a) => (a ? showHire(a, r.from, text) : none()), none);
+    else if (!agentsRef.current) say({ text: t.agentsLoading, follow: [] }, 300);
+    else none();
+  };
+  /** "More careful" has four real meanings here; Moa names them and the user picks. The vault's own settings stay the wallet's. */
+  const careful = (id: string | undefined, mine: MineSummary) => {
+    const a = mine.agents.find((x) => x.id === id);
+    const v = vaultRef.current;
+    const howMuch = (x: MineAgent) => { about.current = x.id; say({ text: t.caHowMuch(x.name, money(x.budgetUsd)), follow: [] }, 300); };
+    say({ text: t.caCareful, follow: [], choices: [
+      { label: t.caCare.pause, act: () => { proposeChange({ action: 'pause', agent: a?.id ?? 'all' }); } },
+      { label: t.caCare.small, act: () => (a ? howMuch(a) : say({ text: t.caWhich, follow: [], choices: mine.agents.map((x) => ({ label: x.name, act: () => howMuch(x) })) }, 300)) },
+      { label: t.caCare.calm, act: () => { say({ text: t.caCalm, follow: [] }, 200); recommendNote(a?.coin ?? ctxRef.current.asset, 'new'); } },
+      { label: t.caCare.vault, act: () => say({ text: v?.configured ? t.caVaultStop(v.stopLossBps ? `${v.stopLossBps / 100}%` : t.caVaultOff) : t.caVaultDemo, follow: [] }, 300) },
+    ] }, 300);
+  };
+  const agentAsk = (aa: Exclude<AgentAsk, { k: 'show' }>, mine: MineSummary) => {
+    if (aa.k === 'change') {
+      const shown = proposeChange(aa.change, mine);
+      // Pausing every agent is the moment to offer the vault's own lock too (the owner's wallet signs that one).
+      if (shown && aa.change.action === 'pause' && aa.change.agent === 'all' && vault?.configured && !vault.paused) say({ text: t.vcxAlsoLock, change: { kind: 'lock', on: true }, follow: [] }, 900);
+    } else if (aa.k === 'which') say({ text: t.caWhich, follow: [], choices: aa.among.map((a) => ({ label: a.name, act: () => { proposeChange({ ...aa.change, agent: a.id }); } })) }, 300);
+    else if (aa.k === 'coin') hireOn(aa.agent, aa.coin);
+    else careful(aa.agent, mine);
   };
 
   /* ---------- conversation topics: every answer ends with the next things worth asking ---------- */
@@ -435,14 +517,14 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   const local = (q: string): boolean => {
     const list = hiredRef.current;
 
-    if (STOP_WORDS.test(q) && !/(loss|손절)/i.test(q)) {
-      const running = list.filter((h) => !h.paused && statusOf(h, Date.now()) !== 'done');
-      if (!running.length) { say({ text: t.nothingToStop, follow: [] }, 400); return true; }
-      running.forEach((h) => onPause(h.id));
-      say({ text: t.pausedSay(running.map((h) => hiredName(t, h)).join(', ')), follow: [] }, 400);
-      if (vault?.configured && !vault.paused) say({ text: t.vcxAlsoLock, change: { kind: 'lock', on: true }, follow: [] }, 900);
-      return true;
-    }
+    // A sentence about my own agents (change the budget, pause, start again, delete, the pace, another coin, more
+    // careful): read by a fixed reader and shown as a card. Nothing changes here; only the card's Confirm does.
+    // The vault's own settings (limits, stop-loss, lock) are read below and signed by the owner's wallet.
+    const mine = mineNow();
+    const aa = parseVaultChange(q) ? undefined : readAgentAsk(q, mine.agents, about.current ?? undefined);
+    if (aa && aa.k !== 'show' && !(aa.k === 'careful' && RECOMMEND_WORDS.test(q))) { agentAsk(aa, mine); return true; }
+    const show = aa?.k === 'show';
+    if (STOP_WORDS.test(q) && !/(loss|손절)/i.test(q) && !list.length) { say({ text: t.nothingToStop, follow: [] }, 400); return true; }
     // Limits, stop-loss, lock: Moa reads the words and shows the change; only the owner's wallet can sign it.
     const change = parseVaultChange(q);
     if (change) {
@@ -459,7 +541,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       });
       const rules = `${limitsText(t, vault)}${vault.remainingTodayUsdt !== undefined ? ` (${t.vcSide(usd(vault.remainingTodayUsdt))})` : ''}${vault.stopLossBps ? ` · ${t.lmStopShort(String(vault.stopLossBps / 100))}` : ''}`;
       say({ text: [t.vaCash(usd(vault.usdtBalance)), ...(held.length ? held : [t.vaNoCoins]), t.vaRules(rules), vault.paused ? t.lmLocked : ''].filter(Boolean).join('\n'), follow: [] }, 400);
-      if (STATUS_WORDS.test(q)) list.slice(0, 3).forEach((h, i) => setTimeout(() => statusNote(h.id), 400 + i * 250));
+      if ((STATUS_WORDS.test(q) || show) && list.length) mineNote('', 'agents', 900);
       return true;
     }
     const gapOnly = () => {
@@ -479,11 +561,8 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       });
       return true;
     }
-    if (STATUS_WORDS.test(q) && list.length) {
-      say({ text: pnlLine(), follow: [] }, 300);
-      list.slice(0, 3).forEach((h, i) => setTimeout(() => statusNote(h.id), 500 + i * 250));
-      return true;
-    }
+    // "How are mine doing", "what do I hold": one line, then every agent, the total and the vault in one card.
+    if ((STATUS_WORDS.test(q) || show) && list.length) { mineNote(pnlLine()); return true; }
     if (BUILD_WORDS.test(q)) {
       // The rule is read by a fixed reader (spec.ts), not by the model; the builder shows what was understood.
       const got = parse(q).buy.length > 0;
@@ -492,7 +571,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       return true;
     }
     if (RECOMMEND_WORDS.test(q)) { recommendNote(coinIn(q) ?? ctxRef.current.asset); return true; }
-    if (STATUS_WORDS.test(q) && !list.length) { say({ text: t.noHired, follow: [], choices: [{ label: t.chPickOne, act: () => recommendNote(ctxRef.current.asset) }] }, 400); return true; }
+    if ((STATUS_WORDS.test(q) || /(내\s?에이전트|my agents?)/i.test(q)) && !list.length) { say({ text: t.noHired, follow: [], choices: [{ label: t.chPickOne, act: () => recommendNote(ctxRef.current.asset) }] }, 400); return true; }
     return false;
   };
 
@@ -518,12 +597,33 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
     abort.current = ctrl;
     setBusy(['thinking']);
     try {
-      const res = await askMoa(history, (s) => setBusy((b) => (b && b[b.length - 1] !== s ? [...b, s] : b)), ctrl.signal, { level: levelRef.current, asset: ctxRef.current.asset });
+      // The user's own agents go along as this screen shows them: they live in this browser, so only it can say.
+      const { agents: mineAgents, ...mineRest } = mineNow();
+      const res = await askMoa(history, (s) => setBusy((b) => (b && b[b.length - 1] !== s ? [...b, s] : b)), ctrl.signal, { level: levelRef.current, asset: ctxRef.current.asset, mine: { ...mineRest, agents: mineAgents.map(({ aka: _, ...a }) => a) } });
+
       const plan = res.plan?.steps.length ? { steps: res.plan.steps.map(toStep), missing: res.plan.missing } : undefined;
       if (res.lp && lpRef.current) lpSet(lpFill({ ...(res.lp.usdt !== undefined ? { usdt: res.lp.usdt } : {}), ...(res.lp.coin !== undefined ? { coin: res.lp.coin } : {}), ...(res.lp.shape ? { shape: res.lp.shape } : {}), ...(res.lp.reachPct ? { ...widthFor(res.lp.reachPct), reachPct: res.lp.reachPct } : {}) }));
       if (res.executions?.length) onExecuted(res.executions.map((x) => ({ at: Date.now(), ok: x.ok, asset: x.request.asset, side: x.request.side, amount: x.request.amount, reason: x.reason, txHash: x.txHash, explorerUrl: x.explorerUrl, amountIn: x.amountIn, amountOut: x.amountOut, tokenIn: x.tokenIn, tokenOut: x.tokenOut })));
       setAskFailed(false); setServerSays(false);
-      push({ role: 'moa', text: res.reply, plan, goal: q, execs: res.executions?.length ? res.executions : undefined, proposals: res.proposals?.length ? res.proposals : undefined, follow: [] });
+      // What Moa asked to show about my agents is checked again here, against the agents as they are now: a change
+      // that passes becomes a card with Confirm, one that does not becomes its reason in words.
+      const live = mineNow();
+      const checked = (res.changes ?? []).slice(0, 3).map((c) => checkChange(c, live.agents));
+      const good = checked.flatMap((r) => (r.ok ? [r] : []));
+      if (good.length === 1 && good[0].diffs.length === 1) about.current = good[0].diffs[0].id;
+      push({
+        role: 'moa', text: res.reply, plan, goal: q, execs: res.executions?.length ? res.executions : undefined, proposals: res.proposals?.length ? res.proposals : undefined, follow: [],
+        mine: res.mine && live.agents.length ? 'full' : undefined, agx: good.length ? good.map((r) => r.change) : undefined,
+        change: res.vaultChange && vaultRef.current?.configured ? cleanVaultChange(res.vaultChange) : undefined,
+      });
+      checked.forEach((r) => { if (!r.ok) refuse(r); });
+      if (res.hire) {
+        // The same agent on another coin: shown from this screen's own list after the same check, with its Hire button.
+        const { agentId, from } = res.hire;
+        const show = (a: Agent | null | undefined) => { const r = a ? checkCoin(from, a.base, mineNow().agents) : null; if (a && r?.ok && r.rule === a.rule && a.runnable) showHire(a, r.from, ''); };
+        const listed = agentsRef.current?.find((x) => x.id === agentId);
+        if (listed) show(listed); else void agentById(agentId).then(show, () => undefined);
+      }
       if (res.recommend) {
         // The server ran the same rule; show its pick from this screen's data, or pick again if it is missing here.
         const a = agentsRef.current?.find((x) => x.id === res.recommend!.agentId);
@@ -616,6 +716,9 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   const colors = agentColors(hired);
   const colorOf = (id: string) => colors.get(id) ?? OTHER_COLOR;
   const priceOf = (h: HiredAgent) => quotes.find((q) => q.asset === h.asset)?.pool;
+  // My agents as they are on this draw: the card and the change cards in the feed follow the agents live.
+  const mineLive = mineOf(hired, quotes, vault, now);
+
 
   return (
     <aside className="dock feed-dock" aria-label="Moa">
@@ -685,6 +788,8 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
             )}
             {n.execs?.map((x, k) => <Receipt key={k} x={x} />)}
             {n.demoOrder && <DemoOrderCard o={n.demoOrder} />}
+            {n.mine && mineLive.agents.length > 0 && <MineCard mine={mineLive} hired={hired} colorOf={colorOf} vault={vault} now={now} showVault={n.mine === 'full'} onOpen={() => onGoto('mine')} />}
+            {n.agx?.map((c, i) => <AgentChangeCard key={i} change={c} mine={mineLive} hired={hired} vault={vault} onApply={(x) => onChange?.(x) ?? 'gone'} />)}
             {n.change && vault && <VaultChangeCard change={n.change} vault={vault} onDone={() => onVaultChanged?.()} />}
             {n.proposals?.map((p) => <ProposalCard key={p.token} p={p} vault={vault} onDone={(x) => onExecuted([{ at: Date.now(), ok: x.ok, asset: x.request.asset, side: x.request.side, amount: x.request.amount, reason: x.reason, txHash: x.txHash, explorerUrl: x.explorerUrl, amountIn: x.amountIn, amountOut: x.amountOut, tokenIn: x.tokenIn, tokenOut: x.tokenOut }])} />)}
             {n.plan && n.plan.steps.length > 0 && (

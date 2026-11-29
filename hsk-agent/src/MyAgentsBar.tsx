@@ -1,5 +1,5 @@
 // "My agents" bar: one line at the top of every screen. Each hired agent is a chip with its state, its
-// money line and one control. Pause works on its own, without Moa or the AI. Tapping a chip opens that
+// money line, one control and delete (which asks first: RemoveAgent.tsx). Pause works on its own, without Moa or the AI. Tapping a chip opens that
 // agent's status card in Moa's conversation; a chip that needs an answer jumps to Moa's question.
 import { useT } from './i18n.ts';
 import type { Quote } from './market.ts';
@@ -8,12 +8,15 @@ import { hiredName, moneyLine, statusText } from './hiredText.ts';
 import type { CSSProperties } from 'react';
 import { isRunning, Mark } from './AgentLive.tsx';
 import { agentColors, OTHER_COLOR } from './portfolio.ts';
+import { useRemoveAsk } from './RemoveAgent.tsx';
+import { Icon } from './Icons.tsx';
 
 export default function MyAgentsBar({ hired, quotes, now, sending, onOpen, onPause, onResume }: {
   hired: HiredAgent[]; quotes: Quote[]; now: number; sending: Set<string>;
   onOpen: (id: string) => void; onPause: (id: string) => void; onResume: (id: string) => void;
 }) {
   const { t } = useT();
+  const askRemove = useRemoveAsk();
   // Nothing hired: no bar. The market header and Moa carry "Get a pick from Moa".
   if (!hired.length) return null;
   const colors = agentColors(hired);
@@ -38,6 +41,7 @@ export default function MyAgentsBar({ hired, quotes, now, sending, onOpen, onPau
               : st === 'paused'
                 ? <button className="chip-ctl" onClick={() => onResume(h.id)} aria-label={t.stResume} data-tip={t.stResume}>▶</button>
                 : st !== 'done' && <button className="chip-ctl" onClick={() => onPause(h.id)} aria-label={t.stPause} data-tip={t.stPause}>Ⅱ</button>}
+            <button className="chip-ctl chip-del" onClick={() => askRemove(h.id)} aria-label={t.mineRemove} data-tip={t.mineRemove}><Icon name="trash" size={13} /></button>
           </span>
         );
       })}

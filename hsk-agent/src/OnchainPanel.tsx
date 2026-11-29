@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useT } from './i18n.ts';
 import { EXPLORER } from './dex.ts';
 import { onchainView, weekRead, type OnchainView } from './onchain.ts';
+import ReadStamp from './ReadStamp.tsx';
 
 const usd = (v: number) => `$${Math.round(Math.abs(v)).toLocaleString('en-US')}`;
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${usd(v)}`;
@@ -37,6 +38,8 @@ export default function OnchainPanel() {
         <div className="ow-bar" role="img" aria-label={t.owBuySell(usd(v.day.buy), usd(v.day.sell))}><i style={{ width: `${share * 100}%` }} /></div>
         <span className="ow-legend"><span><i className="b" />{t.owBuys} {usd(v.day.buy)}</span><span><i className="s" />{t.owSells} {usd(v.day.sell)}</span></span>
         <p className="ow-meta">{t.owSwaps(v.day.count)}{v.day.largest && <> · <a href={`${EXPLORER}/tx/${v.day.largest.tx}`} target="_blank" rel="noreferrer">{t.owLargest(usd(v.day.largest.usdt), v.day.largest.side === 'buy')} ↗</a></>}</p>
+        {/* the server's last read that reached the chain's newest block: that block (where the record has it) and how long ago */}
+        <ReadStamp block={v.block} at={v.at} />
       </section>
       <section className="ow-days">
         <header><b>{t.owDaily}</b><small>{t.owRead(readDays)}</small></header>

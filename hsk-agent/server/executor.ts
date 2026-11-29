@@ -1,7 +1,7 @@
 // Sends a trade to a user's MoaVault with the agent key. Every limit is enforced again by the contract.
 // Each signed-in wallet has its own vault, made by the MoaVaultFactory; the server looks it up per request.
 // Configuration comes from the server environment; with no factory or no agent key, execution is refused.
-import { BaseError, ContractFunctionRevertedError, keccak256, toFunctionSelector, stringToHex, zeroHash, createPublicClient, createWalletClient, decodeEventLog, http, parseUnits, formatUnits, zeroAddress, type Address, type Hex } from 'viem';
+import { BaseError, ContractFunctionRevertedError, TransactionReceiptNotFoundError, keccak256, toFunctionSelector, stringToHex, zeroHash, createPublicClient, createWalletClient, decodeEventLog, http, parseUnits, formatUnits, zeroAddress, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import vaultArtifact from '../contracts/out/MoaVault.json' with { type: 'json' };
 import factoryArtifact from '../contracts/out/MoaVaultFactory.json' with { type: 'json' };
@@ -356,7 +356,7 @@ const NO_LIMIT = 2n ** 200n;
 const limit = (v: unknown) => ((v as bigint) >= NO_LIMIT ? undefined : formatUnits(v as bigint, 6));
 
 export async function vaultStatus(cfg: ExecConfig) {
-  const base = { service: serviceOn(cfg), owner: cfg.owner, localFork: /127\.0\.0\.1|localhost/.test(cfg.rpcUrl), net: network(cfg) };
+  const base = { service: serviceOn(cfg), owner: cfg.owner, localFork: localChain(cfg), net: network(cfg) };
   if (!cfg.vault) return { configured: false as const, ...base };
   const pub = clientOf(cfg);
   const read = (functionName: string, args: unknown[] = []) => pub.readContract({ address: cfg.vault!, abi, functionName, args }) as Promise<unknown>;
@@ -454,6 +454,78 @@ export const MAX_FEE_BPS = 100;
 
 export function executeTrade(cfg: ExecConfig, req: TradeRequest): Promise<TradeResult> {
   return inLine(() => sendTrade(cfg, req));
+}
+
+/* ---------- recording Moa AI's decisions on chain (server/aiAnchor.ts decides when; this only sends) ---------- */
+
+/** The server's node is a local test chain: nothing sent there is on the public explorer. */
+export const localChain = (cfg: ExecConfig) => /127\.0\.0\.1|localhost/.test(cfg.rpcUrl);
+/** Can this server sign at all? (The anchor needs the agent key and nothing else; it never reads the key itself.) */
+export const hasAgentKey = (cfg: ExecConfig) => !!cfg.agentKey;
+
+export type AnchorSent =
+  | { ok: true; tx: Hex; block: number; gasUsed: string; feeWei: string }
+  /** `refused`: nothing was sent (the checks before sending said no). `tx`: it was sent, but no receipt came in time. */
+  | { ok: false; reason: string; refused?: true; tx?: Hex };
+/** What one anchor may cost, and what the agent wallet must still hold after paying for it. */
+export interface AnchorLimits { floorWei: bigint; maxFeeWei: bigint; waitMs?: number }
+const hsk = (wei: bigint) => `${Number(formatUnits(wei, 18)).toFixed(4)} HSK`;
+/** A failure in words that are safe to show: no address of a node, no request. */
+const plainReason = (e: unknown) => explain(e).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+
+/**
+ * One transaction from the agent wallet to itself, value 0, whose input is `data` (no contract is called). It waits
+ * in the same line as every trade and vault creation (inLine), so it never takes a nonce one of them is using.
+ * Nothing is sent when the wallet would be left under `floorWei` (the gas for real trades comes first) or when the
+ * fee at the gas price now is over `maxFeeWei`. Sent once: a failure is returned, never tried again here.
+ */
+export function sendAnchor(cfg: ExecConfig, data: Hex, lim: AnchorLimits): Promise<AnchorSent> {
+  return inLine(async () => {
+    if (!cfg.agentKey) return { ok: false, refused: true, reason: 'no agent key on this server' };
+    const account = privateKeyToAccount(cfg.agentKey);
+    const pub = clientOf(cfg);
+    let gas: bigint;
+    try {
+      const [balance, estimate, gasPrice] = await Promise.all([pub.getBalance({ address: account.address }), pub.estimateGas({ account: account.address, to: account.address, value: 0n, data }), pub.getGasPrice()]);
+      gas = estimate;
+      const fee = gas * gasPrice;
+      if (fee > lim.maxFeeWei) return { ok: false, refused: true, reason: `the fee now (${hsk(fee)}) is over the most one record may cost (${hsk(lim.maxFeeWei)})` };
+      if (balance < lim.floorWei + fee) return { ok: false, refused: true, reason: `the agent wallet holds ${hsk(balance)}; records stop under ${hsk(lim.floorWei)} so trades keep their gas` };
+    } catch (e) {
+      return { ok: false, refused: true, reason: `the chain could not be read before sending: ${plainReason(e)}` };
+    }
+    let tx: Hex;
+    try {
+      const wallet = createWalletClient({ account, chain: chainOf(cfg), transport: http(cfg.rpcUrl) });
+      tx = await wallet.sendTransaction({ to: account.address, value: 0n, data, gas });
+    } catch (e) {
+      return { ok: false, reason: `the transaction was not accepted: ${plainReason(e)}` };
+    }
+    try {
+      const r = await pub.waitForTransactionReceipt({ hash: tx, timeout: lim.waitMs ?? 90_000 });
+      if (r.status !== 'success') return { ok: false, tx, reason: 'the transaction reverted' };
+      return { ok: true, tx, block: Number(r.blockNumber), gasUsed: r.gasUsed.toString(), feeWei: feeOf(r).toString() };
+    } catch {
+      return { ok: false, tx, reason: 'sent, but its receipt did not come in time' };
+    }
+  });
+}
+/** What a transaction cost: gas used at the price paid, plus the data fee HSK Chain adds for posting it (when the node reports one). */
+function feeOf(r: { gasUsed: bigint; effectiveGasPrice?: bigint }): bigint {
+  const l1 = (r as { l1Fee?: unknown }).l1Fee;
+  let extra = 0n;
+  try { if (typeof l1 === 'bigint') extra = l1; else if (typeof l1 === 'string' && l1) extra = BigInt(l1); } catch { /* not a number: left out */ }
+  return r.gasUsed * (r.effectiveGasPrice ?? 0n) + extra;
+}
+/** The receipt of an anchor sent earlier: null while the chain has none. Throws when the chain could not be asked. */
+export async function anchorReceipt(cfg: ExecConfig, tx: Hex): Promise<{ ok: boolean; block: number; gasUsed: string; feeWei: string } | null> {
+  try {
+    const r = await clientOf(cfg).getTransactionReceipt({ hash: tx });
+    return { ok: r.status === 'success', block: Number(r.blockNumber), gasUsed: r.gasUsed.toString(), feeWei: feeOf(r).toString() };
+  } catch (e) {
+    if (e instanceof TransactionReceiptNotFoundError) return null;
+    throw e;
+  }
 }
 
 /** The key this server holds for the vault's current agent, if any (the main key or one of the extra keys). */

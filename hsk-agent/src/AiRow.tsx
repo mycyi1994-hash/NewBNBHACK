@@ -5,7 +5,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { AiBadge, AiLog, useAiFeeds } from './AiPanel.tsx';
 import { aiAgent, aiFeed, COINS } from './aiPilot.ts';
 import { Face } from './AgentCard.tsx';
-import type { Agent } from './agents.ts';
+import { tradesOn, type Agent } from './agents.ts';
 import type { Asset } from './intent.ts';
 import { markColor } from './Mark.tsx';
 import { useT } from './i18n.ts';
@@ -23,7 +23,8 @@ export function AiRow({ coin, onHire }: { coin: string; onHire: (a: Agent) => vo
   const now = f && !off && f.decisions.some((d) => !d.held) ? f.decisions[f.decisions.length - 1].target : undefined;
   return (
     <div className="tk-ai" style={{ '--fam': markColor('aiPilot') } as CSSProperties}>
-      <div className="ar-row ai">
+      <header className="tk-head"><b>{t.aiSecTitle}</b><small>{t.aiSecSub}</small></header>
+      <div className="ar-row ai" data-agent={`aiPilot-${coin}`} data-venue={tradesOn({ rule: 'aiPilot' })}>
         <button className="ar-open" onClick={() => setOpen((v) => !v)} aria-expanded={open} disabled={!f}>
           <Face rule="aiPilot" base={coin} size="md" />
           <span className="ar-main">

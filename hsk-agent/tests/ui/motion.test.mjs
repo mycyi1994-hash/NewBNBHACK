@@ -88,7 +88,7 @@ describe('amounts count up, and end on the exact figure', () => {
       // A period change: the amount on screen travels from the old figure to the new one, and ends on it exactly.
       const n = seen.length;
       const before = (await rows(page))[0].amount;
-      await page.locator('.tdock-head .pf-switch button').first().click();
+      await page.locator('.tdock .pf-switch button').first().click();
       await page.waitForTimeout(60);
       await settled(page);
       const after = (await rows(page))[0].amount;
@@ -105,21 +105,27 @@ describe('amounts count up, and end on the exact figure', () => {
     await page.addInitScript(WATCH);
     await page.reload();
     await go(page, 'agents');
-    await page.locator('.subnav button').nth(1).click();
-    await page.locator('.mc:not(.mp-skel)').first().waitFor({ timeout: 90_000 });
+    await page.locator('.mp-grid .mc:not(.mp-skel)').first().waitFor({ timeout: 90_000 });
+    // The market is one page now: a tier shows its first rows, the classics are folded. Open both for a long page.
+    await page.locator('.mp-all').first().click();
+    await page.locator('.mp-fold[data-tier="classic"] > summary').click();
+    await page.locator('.mp-fold[data-tier="classic"] .mc').first().waitFor({ timeout: 10_000 });
+    await page.evaluate(() => scrollTo(0, 0));
     // Cards below the fold wait in their final state; they are not animating out of sight.
-    const phases = await page.evaluate(() => [...document.querySelectorAll('.mc[data-m]')].map((el) => ({ m: el.dataset.m, on: el.getBoundingClientRect().top < innerHeight })));
+    const phases = await page.evaluate(() => [...document.querySelectorAll('.mc[data-m]')].map((el) => { const top = el.getBoundingClientRect().top; return { m: el.dataset.m, on: top < innerHeight - 60, below: top >= innerHeight }; }));
     assert.ok(phases.length >= 12, 'there are many cards');
-    assert.ok(phases.filter((p) => p.m === 'run' || p.m === 'done').length <= 9, 'only a screenful runs');
-    assert.ok(phases.filter((p) => !p.on).length >= 6, 'most are below the fold');
+    assert.ok(phases.filter((p) => p.below).length >= 6, 'most are below the fold');
+    assert.ok(phases.filter((p) => p.below && p.m === 'off').length >= 6, 'cards that were never on screen have not played');
+    assert.ok(phases.filter((p) => p.on).every((p) => p.m === 'run' || p.m === 'done'), 'the cards on screen play');
     await settled(page);
     const first = await counts(page);
     for (const c of first) assert.equal(c.last, c.real);
-    // Scrolling one into view plays it once.
-    const below = page.locator('.mc[data-m="off"]').first();
+    // Scrolling one into view plays it once (one whose money is not exactly what was put in: that one has nothing to count).
+    const below = page.locator('.mc[data-m="off"]').filter({ has: page.locator('.pf-hero .ct-v') }).filter({ hasNot: page.locator('.pf-hero .ct-v', { hasText: /^\$1,000$/ }) }).first();
     if (await below.count()) {
-      await below.scrollIntoViewIfNeeded();
-      await page.waitForFunction(() => window.__counts.length > 0, null, { timeout: 10_000 });
+      const id = await below.getAttribute('data-agent');
+      await page.locator(`.mc[data-agent="${id}"]`).scrollIntoViewIfNeeded();
+      await page.waitForFunction((n) => window.__counts.length > n, first.length, { timeout: 10_000 });
       await settled(page);
       const all = await counts(page);
       assert.ok(all.length > first.length, 'the card that came into view counted');
@@ -150,7 +156,7 @@ describe('reduced motion', () => {
     assert.ok(Math.abs(await fillOf(page.locator('.tk-ai .sg')) - 0.5) < 0.02, 'the gauge is at the share');
     assert.equal(await page.locator('.tk-ai .ar-num .ct-v').innerText(), '50%');
     // A period change swaps the figures: still nothing counts.
-    await page.locator('.tdock-head .pf-switch button').first().click();
+    await page.locator('.tdock .pf-switch button').first().click();
     assert.equal(await page.locator('.ct[data-counting]').count(), 0);
     // Opening a row shows the detail view with its bars at full length.
     await page.locator('.tk-tier .ar-open:not([disabled])').first().click();

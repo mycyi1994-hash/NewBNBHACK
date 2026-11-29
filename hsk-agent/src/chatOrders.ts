@@ -52,3 +52,23 @@ export function parseVaultChange(q: string): VaultChange | undefined {
   if (/(잠가|잠궈|잠금|lock|(?:금고|볼트).{0,6}(멈춰|정지)|거래.{0,4}(멈춰|정지|막아))/i.test(q)) return { kind: 'lock', on: true };
   return undefined;
 }
+
+/**
+ * A vault change that did not come from the words above (the AI asked for it): kept only if it is one the reader
+ * could have produced. A limit is a positive amount or null (no limit); a stop-loss is 0 (off) or 1 to 90 percent.
+ */
+export function cleanVaultChange(x: unknown): VaultChange | undefined {
+  const c = (x ?? {}) as { kind?: unknown; perDay?: unknown; perTrade?: unknown; pct?: unknown; on?: unknown };
+  const limit = (v: unknown): number | null | undefined => (v === null ? null : typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1e9 ? v : undefined);
+  if (c.kind === 'limits') {
+    const perDay = limit(c.perDay), perTrade = limit(c.perTrade);
+    // One limit at a time, as the words give it; a value that is there but not a limit refuses the whole change.
+    if ((c.perDay !== undefined && perDay === undefined) || (c.perTrade !== undefined && perTrade === undefined)) return undefined;
+    if (perDay !== undefined && c.perTrade === undefined) return { kind: 'limits', perDay };
+    if (perTrade !== undefined && c.perDay === undefined) return { kind: 'limits', perTrade };
+    return undefined;
+  }
+  if (c.kind === 'stop') return typeof c.pct === 'number' && (c.pct === 0 || (c.pct >= 1 && c.pct <= 90)) ? { kind: 'stop', pct: c.pct } : undefined;
+  if (c.kind === 'lock') return typeof c.on === 'boolean' ? { kind: 'lock', on: c.on } : undefined;
+  return undefined;
+}

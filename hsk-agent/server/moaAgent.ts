@@ -1,4 +1,5 @@
-// Moa's brain: Claude Sonnet 5.5 with its tools (market data, spreads, plan proposal, agent recommendation, liquidity plan, trade execution).
+// Moa's brain: Claude Sonnet 5.5 with its tools (market data, spreads, plan proposal, agent recommendation, liquidity plan, trade execution,
+// and the user's own hired agents: seeing them and proposing a change to one, server/moaTools.ts).
 // The recommendation is the app's fixed rule (src/recommend.ts); the model only says which coin the user means.
 // The model never executes a trade. It can only propose one (propose_trade): the app shows a card with a Confirm
 // button carrying a single-use ticket the server signed for that wallet and that exact order (server/guard.ts), and
@@ -19,6 +20,9 @@ import { LP_STRATEGIES, strategyPlan } from '../src/lpStrategies.ts';
 import { spreadRead, gapHistory, gapStats, POOL_FEE, TAKER_FEE } from '../src/spread.ts';
 import { onchainForModel, onchainView } from '../src/onchain.ts';
 import { aiFeed, AI_EVERY_MS, BAND, CUT, STEP } from '../src/aiPilot.ts';
+import type { AgentChange, MineSummary } from '../src/chatAgents.ts';
+import type { VaultChange } from '../src/chatOrders.ts';
+import { changeTool, coinTool, mineTool, vaultBrief, vaultTool } from './moaTools.ts';
 
 export const MODEL = 'claude-sonnet-5-5';
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -44,8 +48,17 @@ export interface MoaResult {
   recommend?: { agentId: string; coin: string };
   /** Set when set_lp_plan ran: the app applies it to the liquidity studio on screen. */
   lp?: { usdt?: number; coin?: number; shape?: 'spot' | 'curve' | 'spotCurve' | 'bidask'; reachPct?: number; goal?: 'buy' | 'sell' | 'both'; step?: number; perSide?: number; perSideUp?: number };
+  /** Set when get_my_agents ran: the app shows its own card of the user's agents under the reply. */
+  mine?: true;
+  /** Changes to hired agents that passed the check: each is a card, applied only from its Confirm button. */
+  changes?: AgentChange[];
+  /** Set when propose_agent_on_coin ran: the agent to show with a Hire button, and the hired agent it came from. */
+  hire?: { agentId: string; from: string };
+  /** Set when propose_vault_change ran: the card the owner's wallet signs. */
+  vaultChange?: VaultChange;
 }
-export interface MoaContext { level?: Level | null; asset?: string }
+/** `mine`: the user's hired agents as their browser shows them (cleaned by cleanMine); `hasVault`: a logged-in wallet with a vault. */
+export interface MoaContext { level?: Level | null; asset?: string; mine?: MineSummary | null; hasVault?: boolean }
 
 const SYSTEM = `You are Moa, an AI money assistant on HSK Chain. Your personality: short, direct, a little cheeky, never reckless.
 Users tell you a goal in plain language (English or Korean; always answer in the user's language). You turn it into a plan of steps:
@@ -56,7 +69,9 @@ Rules:
 - When the user describes a goal, call propose_plan with structured steps. If something essential is missing (asset, amount, pace or deadline), ask one short question and put it in "missing".
 - Trading venue is HSKSwap on HSK Chain (WHSK, WETH, WBTC against USDT). HashKey Global prices are reference only.
 - You cannot execute trades. When the user clearly asks for a trade now (for example "buy $5 of ETH now"), call propose_trade once with exactly that order; the app shows it as a card with a Confirm button, and only the user's press sends it to their vault. Never propose on your own initiative, and never when the user says not to. Say in one sentence that it waits for their Confirm; never say it was executed.
-- The app has an agent market: agents that each follow one fixed rule on one coin. When the user asks what to hire, which agent to use, or to have buying done for them, call recommend_agent with the coin they mean ("any" if none). The app picks by its own rule and shows the agent card with a Hire button under your reply. Describe the pick in one or two sentences using only the numbers the tool returns. You never hire agents, change amounts or pause agents yourself: hiring and amounts go through a sheet the user confirms, and every agent has a pause button in the bar at the top.
+- The app has an agent market: agents that each follow one fixed rule on one coin. When the user asks what to hire, which agent to use, or to have buying done for them, call recommend_agent with the coin they mean ("any" if none). The app picks by its own rule and shows the agent card with a Hire button under your reply. Describe the pick in one or two sentences using only the numbers the tool returns. You never hire agents yourself: hiring goes through a sheet the user confirms.
+- The user's own hired agents. To see them (how are mine doing, what do I hold, what did I make), call get_my_agents: the app shows a card of them under your reply, so say only the one or two numbers that matter, and never a number the tool did not return. To change one, call propose_agent_change: the app checks it and shows before → after with a Confirm button; nothing changes until the user presses it, and you never say it was changed. If the tool refuses, give its reason in plain words and offer what it names. Deleting an agent (remove) is only for when they ask to delete it; say that it sells nothing. What the user may mean: position size = the budget and the amount per buy;
+ how often it trades = pace, which only a plan made in the chat has; another coin = propose_agent_on_coin (a new hire, the old one keeps running); less risk = name the real choices in a few words and propose the one they pick: pause, a smaller budget, a calmer agent (recommend_agent), or the vault's stop-loss and limits (propose_vault_change: their wallet signs it, you cannot).
 - When the conversation says the liquidity studio is open, the user is planning HSKSwap liquidity in steps: USDT in steps under the price (it buys the coin as the price comes down into them) and optionally the coin in steps over it (sold as the price goes up). Help them choose the USDT amount, the shape (spot = even; curve = most near the price, most fees while the price moves around it; spotCurve = half even, half curve; bidask = most at the far ends, buys most on a big fall) and how far under the price it reaches (reachPct, e.g. 3, 6, 12, 24). There are ready-made strategies (set_lp_plan's strategy): slowBuy (buy a little on every dip, 8% under the price), dipLadder (buy more the deeper it falls, 15%), crashCatcher (wide under the price for a big fall, 30%), takeProfit (sell a little on every rise, 15% over), rangeFees (both ways, packed near the price, 4%, most fees while the price moves sideways), wideGrid (both ways, even, 20%, set and leave). Do not quote past or expected returns. Call set_lp_plan with what they decided; it changes the plan on their screen. You never supply anything: they press Supply and sign in their wallet. Fees are 0.3% and only earned while the price trades inside a step; say so if they ask about returns, and do not promise any.
 - The market has one AI agent per coin, Moa AI (BTC, ETH, HSK): every 4 hours an AI model sets the share of its budget to hold, inside limits in the app's code. When the user asks what Moa AI decided or why, call get_ai_decision and explain its latest decision in plain words from what the tool returns. It has no backtest and its record starts with its first decision; say so if asked how good it is. You cannot change its decisions or make it trade.
 - Keep replies under 90 words. No markdown headers.`;
@@ -134,6 +149,38 @@ const tools: Anthropic.Beta.BetaTool[] = [
     description: 'The latest decisions of Moa AI for one coin: whether the AI is on, each decision\'s time, the share of the budget it set (and what the model asked for before the limits), its reason, the inputs it named, and the paper result since its first decision. Read-only.',
     input_schema: { type: 'object', properties: { coin: { type: 'string', enum: ['BTC', 'ETH', 'HSK'] } }, required: ['coin'], additionalProperties: false },
     strict: true,
+  },
+  {
+    name: 'get_my_agents',
+    description: 'The user\'s hired agents as the My agents screen shows them: each one\'s id, name, coin, state, budget, spent, coins held and their value now, profit or loss (may be unknown), pace, and the total; plus the vault when there is one. The app shows them as a card. Read-only.',
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    strict: true,
+  },
+  {
+    name: 'propose_agent_change',
+    description: 'Propose one change to a hired agent. Nothing changes: code checks it and the app shows a card with Confirm. agent: an id from get_my_agents ("all" only for pause and resume). amounts: budgetUsd and/or perBuyUsd. pace: every (only a plan made in the chat). remove: delete the agent; it sells nothing (coins it bought stay in the vault) and an agent on auto stops.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        agent: { type: 'string' },
+        action: { type: 'string', enum: ['amounts', 'pause', 'resume', 'pace', 'remove'] },
+        budgetUsd: { type: 'number' }, perBuyUsd: { type: 'number' },
+        every: { type: 'string', enum: ['hour', 'day', 'week'] },
+      },
+      required: ['agent', 'action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'propose_agent_on_coin',
+    description: 'The same agent on another coin: a new hire, shown as a card with a Hire button. The hired one is not changed. agent: an id from get_my_agents.',
+    input_schema: { type: 'object', properties: { agent: { type: 'string' }, coin: { type: 'string', enum: ['HSK', 'ETH', 'BTC'] } }, required: ['agent', 'coin'], additionalProperties: false },
+    strict: true,
+  },
+  {
+    name: 'propose_vault_change',
+    description: 'Open the card for a change to the vault\'s own settings, which only the owner\'s wallet can sign: dailyLimit or tradeLimit (value in USD, 0 removes it), stopLoss (value in percent, 0 turns it off), lock, unlock. Only when the user asks for that change.',
+    input_schema: { type: 'object', properties: { setting: { type: 'string', enum: ['dailyLimit', 'tradeLimit', 'stopLoss', 'lock', 'unlock'] }, value: { type: 'number' } }, required: ['setting'], additionalProperties: false },
   },
   {
     name: 'propose_trade',
@@ -314,6 +361,32 @@ export async function runMoa(apiKey: string, cfg: ExecConfig, history: ChatTurn[
           const ok = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
           result.lp = { ...(ok(x.usdt) ? { usdt: x.usdt } : {}), ...(ok(x.coin) ? { coin: x.coin } : {}), ...(x.shape ? { shape: x.shape } : {}), ...(ok(x.reachPct) && x.reachPct! > 0 ? { reachPct: Math.min(60, x.reachPct!) } : {}), ...(preset ? strategyPlan(preset) : {}) };
           content = 'The plan on the screen now shows this. The user supplies it themselves with the Supply button.';
+        } else if (u.name === 'get_my_agents') {
+          onEvent({ type: 'step', step: 'agents' });
+          if (ctx.mine?.agents.length) result.mine = true;
+          content = JSON.stringify(mineTool(ctx.mine ?? null, ctx.hasVault ? vaultBrief(await vaultStatus(cfg).catch(() => null)) : null));
+        } else if (u.name === 'propose_agent_change') {
+          onEvent({ type: 'step', step: 'agents' });
+          const r = (result.changes?.length ?? 0) >= 3 ? { ok: false as const, content: 'At most three changes per message.' } : changeTool(u.input, ctx.mine ?? null);
+          if (r.ok) result.changes = [...(result.changes ?? []), r.change];
+          else isError = true;
+          content = r.content;
+        } else if (u.name === 'propose_agent_on_coin') {
+          onEvent({ type: 'step', step: 'agents' });
+          // The market list is read only when the request itself is sound; Moa AI's agents are not in that list.
+          const x = u.input as { agent?: string; coin?: string };
+          const rule = ctx.mine?.agents.find((a) => a.id === x.agent)?.rule;
+          const market = rule === 'aiPilot' ? (['HSK', 'ETH', 'BTC'] as const).map((c) => ({ id: `aiPilot-${c}`, rule: 'aiPilot', base: c, runnable: true })) : rule && rule !== 'plan' && rule !== 'made' ? await loadAgents() : [];
+          const r = result.hire ? { ok: false as const, content: 'Only one of these per message.' } : coinTool(u.input, ctx.mine ?? null, market);
+          if (r.ok) result.hire = r.hire;
+          else isError = true;
+          content = r.content;
+        } else if (u.name === 'propose_vault_change') {
+          onEvent({ type: 'step', step: 'plan' });
+          const r = result.vaultChange ? { ok: false as const, content: 'Only one vault change per message.' } : vaultTool(u.input, !!ctx.hasVault);
+          if (r.ok) result.vaultChange = r.change;
+          else isError = true;
+          content = r.content;
         } else if (u.name === 'propose_trade') {
           const order = cleanOrder(u.input);
           const ticket = order && result.proposals.length === 0 ? propose(order) : null;

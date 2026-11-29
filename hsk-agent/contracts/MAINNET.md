@@ -148,8 +148,7 @@ What version 3 changes, against what the panel of judges found:
 | Creator fee | (none) | approved per hired agent, not per creator: `setCreatorFee(agentId, creator, bps)`, at most 1%. `tradeFor` cannot name a creator at all; the vault pays the creator the owner approved for that agent. The agent key can only choose which agent a trade is for, so with budgets on, a creator can be credited with no more than that agent's own budget |
 | Reentrancy | swaps and stop-outs updated the books after the swap | books before the swap, and `trade`, `tradeFor`, `stopOut` and `withdraw` refuse to be entered twice |
 
-Static analysis: Slither 0.11.6 (`audit/slither.txt`, run 27 Nov 2026, before `acceptPlatformFee` was added and not
-re-run since), 31 findings: none rated high; 12 rated medium, from three
+Static analysis: Slither 0.11.6 (`audit/slither.txt`, re-run 29 Nov 2026 on the deployed source), 31 findings: none rated high; 12 rated medium, from three
 detectors, each reviewed and kept: `divide-before-multiply` (3: `_quoteAt` keeps its intermediate under 2^256, losing
 under one unit of the output token at the pools' prices; `_sqrtAtTick` is Uniswap's own code), `incorrect-equality` (3:
 `== 0` checks on amounts and holdings) and `unused-return` (6: the unused fields of `slot0` and `observe`). The low and

@@ -1,30 +1,33 @@
+'forge clean' running (wd: /tmp/claude-0/-home-user/1892624d-6beb-58c6-97db-c78626a32655/scratchpad/slither-run)
+'forge config --json' running
+'forge build --build-info --deny never --skip ./test/** ./script/** --force' running (wd: /tmp/claude-0/-home-user/1892624d-6beb-58c6-97db-c78626a32655/scratchpad/slither-run)
 INFO:Detectors:
 Detector: divide-before-multiply
-MoaVault._sqrtAtTick(int24) (src/MoaVault.sol#525-552) performs a multiplication on the result of a division:
-	- ratio = (ratio * 0x48a170391f7dc42444e8fa2) >> 128 (src/MoaVault.sol#548)
-	- ratio = type()(uint256).max / ratio (src/MoaVault.sol#549)
-MoaVault._quoteAt(MoaVault.Market,bool,uint256,uint160) (src/MoaVault.sol#555-561) performs a multiplication on the result of a division:
-	- ((amountIn * q96) / sqrtP) * q96 / sqrtP (src/MoaVault.sol#560)
-MoaVault._quoteAt(MoaVault.Market,bool,uint256,uint160) (src/MoaVault.sol#555-561) performs a multiplication on the result of a division:
-	- ((amountIn * sqrtP) / q96) * sqrtP / q96 (src/MoaVault.sol#559)
+MoaVault._sqrtAtTick(int24) (src/MoaVault.sol#539-566) performs a multiplication on the result of a division:
+	- ratio = (ratio * 0x48a170391f7dc42444e8fa2) >> 128 (src/MoaVault.sol#562)
+	- ratio = type()(uint256).max / ratio (src/MoaVault.sol#563)
+MoaVault._quoteAt(MoaVault.Market,bool,uint256,uint160) (src/MoaVault.sol#569-575) performs a multiplication on the result of a division:
+	- ((amountIn * q96) / sqrtP) * q96 / sqrtP (src/MoaVault.sol#574)
+MoaVault._quoteAt(MoaVault.Market,bool,uint256,uint160) (src/MoaVault.sol#569-575) performs a multiplication on the result of a division:
+	- ((amountIn * sqrtP) / q96) * sqrtP / q96 (src/MoaVault.sol#573)
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#divide-before-multiply
 INFO:Detectors:
 Detector: incorrect-equality
-MoaVault._payCreator(address,bytes32,uint16,bool,uint256) (src/MoaVault.sol#384-388) uses a dangerous strict equality:
-	- fee == 0 (src/MoaVault.sol#385)
-MoaVault._payPlatform(address,uint16,bool,uint256) (src/MoaVault.sol#390-394) uses a dangerous strict equality:
-	- fee == 0 (src/MoaVault.sol#391)
-MoaVault.stopOut(address) (src/MoaVault.sol#308-329) uses a dangerous strict equality:
-	- held == 0 || cost == 0 (src/MoaVault.sol#314)
+MoaVault._payCreator(address,bytes32,uint16,bool,uint256) (src/MoaVault.sol#397-401) uses a dangerous strict equality:
+	- fee == 0 (src/MoaVault.sol#398)
+MoaVault._payPlatform(address,uint16,bool,uint256) (src/MoaVault.sol#403-407) uses a dangerous strict equality:
+	- fee == 0 (src/MoaVault.sol#404)
+MoaVault.stopOut(address) (src/MoaVault.sol#321-342) uses a dangerous strict equality:
+	- held == 0 || cost == 0 (src/MoaVault.sol#327)
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#dangerous-strict-equalities
 INFO:Detectors:
 Detector: unused-return
-MoaVault.stopOut(address) (src/MoaVault.sol#308-329) ignores return value by (sqrtP,tickNow,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#316)
-MoaVault.quote(address,bool,uint256) (src/MoaVault.sol#334-338) ignores return value by (sqrtP,None,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#336)
-MoaVault.position(address) (src/MoaVault.sol#363-372) ignores return value by (sqrtP,None,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#368)
-MoaVault._checkFloor(MoaVault.Market,bool,uint256,uint256) (src/MoaVault.sol#408-414) ignores return value by (sqrtP,tickNow,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#412)
-MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#416-471) ignores return value by (sqrtP,None,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#459)
-MoaVault._averageTick(address) (src/MoaVault.sol#513-522) ignores return value by (cumulative,None) = IUniswapV3Pool(pool).observe(ago) (src/MoaVault.sol#517)
+MoaVault.stopOut(address) (src/MoaVault.sol#321-342) ignores return value by (sqrtP,tickNow,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#329)
+MoaVault.quote(address,bool,uint256) (src/MoaVault.sol#347-351) ignores return value by (sqrtP,None,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#349)
+MoaVault.position(address) (src/MoaVault.sol#376-385) ignores return value by (sqrtP,None,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#381)
+MoaVault._checkFloor(MoaVault.Market,bool,uint256,uint256) (src/MoaVault.sol#421-427) ignores return value by (sqrtP,tickNow,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#425)
+MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#429-485) ignores return value by (sqrtP,None,None,None,None,None,None) = IUniswapV3Pool(m.pool).slot0() (src/MoaVault.sol#473)
+MoaVault._averageTick(address) (src/MoaVault.sol#527-536) ignores return value by (cumulative,None) = IUniswapV3Pool(pool).observe(ago) (src/MoaVault.sol#531)
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#unused-return
 INFO:Detectors:
 Detector: missing-zero-check
@@ -33,123 +36,123 @@ MoaVaultFactory.constructor(address,address,address,uint256,uint256,uint16,uint1
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#missing-zero-address-validation
 INFO:Detectors:
 Detector: calls-loop
-MoaVault._setMarket(address,address,bool) (src/MoaVault.sol#487-495) has external calls inside a loop: t0 = p.token0() (src/MoaVault.sol#489)
+MoaVault._setMarket(address,address,bool) (src/MoaVault.sol#501-509) has external calls inside a loop: t0 = p.token0() (src/MoaVault.sol#503)
 	Calls stack containing the loop:
 		MoaVault.constructor(address,address,address,address,uint256,uint256,uint16,uint16,address[],address[])
-MoaVault._setMarket(address,address,bool) (src/MoaVault.sol#487-495) has external calls inside a loop: t1 = p.token1() (src/MoaVault.sol#490)
+MoaVault._setMarket(address,address,bool) (src/MoaVault.sol#501-509) has external calls inside a loop: t1 = p.token1() (src/MoaVault.sol#504)
 	Calls stack containing the loop:
 		MoaVault.constructor(address,address,address,address,uint256,uint256,uint16,uint16,address[],address[])
-MoaVault._setMarket(address,address,bool) (src/MoaVault.sol#487-495) has external calls inside a loop: fee = p.fee() (src/MoaVault.sol#492)
+MoaVault._setMarket(address,address,bool) (src/MoaVault.sol#501-509) has external calls inside a loop: fee = p.fee() (src/MoaVault.sol#506)
 	Calls stack containing the loop:
 		MoaVault.constructor(address,address,address,address,uint256,uint256,uint16,uint16,address[],address[])
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation/#calls-inside-a-loop
 INFO:Detectors:
 Detector: reentrancy-events
-Reentrancy in MoaVault._payCreator(address,bytes32,uint16,bool,uint256) (src/MoaVault.sol#384-388):
+Reentrancy in MoaVault._payCreator(address,bytes32,uint16,bool,uint256) (src/MoaVault.sol#397-401):
 	External calls:
-	- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#386)
+	- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#399)
 	Event emitted after the call(s):
-	- CreatorPaid(creator,agentId,isBuy,fee,bps) (src/MoaVault.sol#387)
-Reentrancy in MoaVault._payPlatform(address,uint16,bool,uint256) (src/MoaVault.sol#390-394):
+	- CreatorPaid(creator,agentId,isBuy,fee,bps) (src/MoaVault.sol#400)
+Reentrancy in MoaVault._payPlatform(address,uint16,bool,uint256) (src/MoaVault.sol#403-407):
 	External calls:
-	- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#392)
+	- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#405)
 	Event emitted after the call(s):
-	- PlatformPaid(treasury,isBuy,fee,bps) (src/MoaVault.sol#393)
-Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#416-471):
+	- PlatformPaid(treasury,isBuy,fee,bps) (src/MoaVault.sol#406)
+Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#429-485):
 	External calls:
-	- amountOut = _swap(usdt,token,m.fee,swapIn,minOut) (src/MoaVault.sol#454)
-		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#498)
-		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#499-509)
-	- _payCreator(creator,agentId,bps,true,fee) (src/MoaVault.sol#455)
-		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#386)
+	- amountOut = _swap(usdt,token,m.fee,swapIn,minOut) (src/MoaVault.sol#468)
+		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#512)
+		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#513-523)
+	- _payCreator(creator,agentId,bps,true,fee) (src/MoaVault.sol#469)
+		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#399)
 	Event emitted after the call(s):
-	- CreatorPaid(creator,agentId,isBuy,fee,bps) (src/MoaVault.sol#387)
-		- _payCreator(creator,agentId,bps,true,fee) (src/MoaVault.sol#455)
-Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#416-471):
+	- CreatorPaid(creator,agentId,isBuy,fee,bps) (src/MoaVault.sol#400)
+		- _payCreator(creator,agentId,bps,true,fee) (src/MoaVault.sol#469)
+Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#429-485):
 	External calls:
-	- amountOut = _swap(usdt,token,m.fee,swapIn,minOut) (src/MoaVault.sol#454)
-		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#498)
-		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#499-509)
-	- _payCreator(creator,agentId,bps,true,fee) (src/MoaVault.sol#455)
-		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#386)
-	- _payPlatform(treasury,pBps,true,pFee) (src/MoaVault.sol#456)
-		- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#392)
+	- amountOut = _swap(usdt,token,m.fee,swapIn,minOut) (src/MoaVault.sol#468)
+		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#512)
+		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#513-523)
+	- _payCreator(creator,agentId,bps,true,fee) (src/MoaVault.sol#469)
+		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#399)
+	- _payPlatform(treasury,pBps,true,pFee) (src/MoaVault.sol#470)
+		- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#405)
 	Event emitted after the call(s):
-	- PlatformPaid(treasury,isBuy,fee,bps) (src/MoaVault.sol#393)
-		- _payPlatform(treasury,pBps,true,pFee) (src/MoaVault.sol#456)
-Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#416-471):
+	- PlatformPaid(treasury,isBuy,fee,bps) (src/MoaVault.sol#406)
+		- _payPlatform(treasury,pBps,true,pFee) (src/MoaVault.sol#470)
+Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#429-485):
 	External calls:
-	- gross = _swap(token,usdt,m.fee,amountIn,minOut) (src/MoaVault.sol#463)
-		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#498)
-		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#499-509)
-	- _payCreator(creator,agentId,bps,false,fee_scope_0) (src/MoaVault.sol#467)
-		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#386)
+	- gross = _swap(token,usdt,m.fee,amountIn,minOut) (src/MoaVault.sol#477)
+		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#512)
+		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#513-523)
+	- _payCreator(creator,agentId,bps,false,fee_scope_0) (src/MoaVault.sol#481)
+		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#399)
 	Event emitted after the call(s):
-	- CreatorPaid(creator,agentId,isBuy,fee,bps) (src/MoaVault.sol#387)
-		- _payCreator(creator,agentId,bps,false,fee_scope_0) (src/MoaVault.sol#467)
-Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#416-471):
+	- CreatorPaid(creator,agentId,isBuy,fee,bps) (src/MoaVault.sol#400)
+		- _payCreator(creator,agentId,bps,false,fee_scope_0) (src/MoaVault.sol#481)
+Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#429-485):
 	External calls:
-	- gross = _swap(token,usdt,m.fee,amountIn,minOut) (src/MoaVault.sol#463)
-		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#498)
-		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#499-509)
-	- _payCreator(creator,agentId,bps,false,fee_scope_0) (src/MoaVault.sol#467)
-		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#386)
-	- _payPlatform(treasury,pBps,false,pFee_scope_1) (src/MoaVault.sol#468)
-		- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#392)
+	- gross = _swap(token,usdt,m.fee,amountIn,minOut) (src/MoaVault.sol#477)
+		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#512)
+		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#513-523)
+	- _payCreator(creator,agentId,bps,false,fee_scope_0) (src/MoaVault.sol#481)
+		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#399)
+	- _payPlatform(treasury,pBps,false,pFee_scope_1) (src/MoaVault.sol#482)
+		- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#405)
 	Event emitted after the call(s):
-	- PlatformPaid(treasury,isBuy,fee,bps) (src/MoaVault.sol#393)
-		- _payPlatform(treasury,pBps,false,pFee_scope_1) (src/MoaVault.sol#468)
-Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#416-471):
+	- PlatformPaid(treasury,isBuy,fee,bps) (src/MoaVault.sol#406)
+		- _payPlatform(treasury,pBps,false,pFee_scope_1) (src/MoaVault.sol#482)
+Reentrancy in MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#429-485):
 	External calls:
-	- amountOut = _swap(usdt,token,m.fee,swapIn,minOut) (src/MoaVault.sol#454)
-		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#498)
-		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#499-509)
-	- _payCreator(creator,agentId,bps,true,fee) (src/MoaVault.sol#455)
-		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#386)
-	- _payPlatform(treasury,pBps,true,pFee) (src/MoaVault.sol#456)
-		- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#392)
-	- gross = _swap(token,usdt,m.fee,amountIn,minOut) (src/MoaVault.sol#463)
-		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#498)
-		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#499-509)
-	- _payCreator(creator,agentId,bps,false,fee_scope_0) (src/MoaVault.sol#467)
-		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#386)
-	- _payPlatform(treasury,pBps,false,pFee_scope_1) (src/MoaVault.sol#468)
-		- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#392)
+	- amountOut = _swap(usdt,token,m.fee,swapIn,minOut) (src/MoaVault.sol#468)
+		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#512)
+		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#513-523)
+	- _payCreator(creator,agentId,bps,true,fee) (src/MoaVault.sol#469)
+		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#399)
+	- _payPlatform(treasury,pBps,true,pFee) (src/MoaVault.sol#470)
+		- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#405)
+	- gross = _swap(token,usdt,m.fee,amountIn,minOut) (src/MoaVault.sol#477)
+		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#512)
+		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#513-523)
+	- _payCreator(creator,agentId,bps,false,fee_scope_0) (src/MoaVault.sol#481)
+		- require(bool,string)(IERC20(usdt).transfer(creator,fee),fee transfer failed) (src/MoaVault.sol#399)
+	- _payPlatform(treasury,pBps,false,pFee_scope_1) (src/MoaVault.sol#482)
+		- require(bool,string)(IERC20(usdt).transfer(treasury,fee),fee transfer failed) (src/MoaVault.sol#405)
 	Event emitted after the call(s):
-	- Traded(token,isBuy,amountIn,amountOut,notional,note) (src/MoaVault.sol#470)
-Reentrancy in MoaVault.stopOut(address) (src/MoaVault.sol#308-329):
+	- Traded(token,isBuy,amountIn,amountOut,notional,note) (src/MoaVault.sol#484)
+Reentrancy in MoaVault.stopOut(address) (src/MoaVault.sol#321-342):
 	External calls:
-	- amountOut = _swap(token,usdt,m.fee,held,(value * (10_000 - maxSlippageBps)) / 10_000) (src/MoaVault.sol#327)
-		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#498)
-		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#499-509)
+	- amountOut = _swap(token,usdt,m.fee,held,(value * (10_000 - maxSlippageBps)) / 10_000) (src/MoaVault.sol#340)
+		- require(bool,string)(IERC20(tokenIn).approve(address(router),amountIn),approve failed) (src/MoaVault.sol#512)
+		- router.exactInputSingle(ISwapRouter02.ExactInputSingleParams({tokenIn:tokenIn,tokenOut:tokenOut,fee:fee,recipient:address(this),amountIn:amountIn,amountOutMinimum:minOut,sqrtPriceLimitX96:0})) (src/MoaVault.sol#513-523)
 	Event emitted after the call(s):
-	- StoppedOut(token,msg.sender,held,amountOut,cost) (src/MoaVault.sol#328)
-Reentrancy in MoaVault.withdraw(address,uint256) (src/MoaVault.sol#268-273):
+	- StoppedOut(token,msg.sender,held,amountOut,cost) (src/MoaVault.sol#341)
+Reentrancy in MoaVault.withdraw(address,uint256) (src/MoaVault.sol#281-286):
 	External calls:
-	- require(bool,string)(IERC20(token).transfer(owner,amount),transfer failed) (src/MoaVault.sol#271)
+	- require(bool,string)(IERC20(token).transfer(owner,amount),transfer failed) (src/MoaVault.sol#284)
 	Event emitted after the call(s):
-	- Withdrawn(token,amount) (src/MoaVault.sol#272)
+	- Withdrawn(token,amount) (src/MoaVault.sol#285)
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#reentrancy-vulnerabilities-4
 INFO:Detectors:
 Detector: timestamp
-MoaVault.setSession(address,uint64,uint256,address[]) (src/MoaVault.sol#211-215) uses timestamp for comparisons
+MoaVault.setSession(address,uint64,uint256,address[]) (src/MoaVault.sol#216-220) uses timestamp for comparisons
 	Dangerous comparisons:
-	- agent_ == address(0) || agent_ == owner || until <= block.timestamp || until > block.timestamp + MAX_SESSION || maxTradeUsdt_ == 0 (src/MoaVault.sol#212)
-MoaVault.sessionAllows(address) (src/MoaVault.sol#352-354) uses timestamp for comparisons
+	- agent_ == address(0) || agent_ == owner || until <= block.timestamp || until > block.timestamp + MAX_SESSION || maxTradeUsdt_ == 0 (src/MoaVault.sol#217)
+MoaVault.sessionAllows(address) (src/MoaVault.sol#365-367) uses timestamp for comparisons
 	Dangerous comparisons:
-	- block.timestamp <= agentUntil && _sessionToken[sessionEpoch][token] (src/MoaVault.sol#353)
-MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#416-471) uses timestamp for comparisons
+	- block.timestamp <= agentUntil && _sessionToken[sessionEpoch][token] (src/MoaVault.sol#366)
+MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#429-485) uses timestamp for comparisons
 	Dangerous comparisons:
-	- block.timestamp > agentUntil (src/MoaVault.sol#421)
+	- block.timestamp > agentUntil (src/MoaVault.sol#434)
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#block-timestamp
 INFO:Detectors:
 Detector: cyclomatic-complexity
-MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#416-471) has a high cyclomatic complexity (15).
-MoaVault._sqrtAtTick(int24) (src/MoaVault.sol#525-552) has a high cyclomatic complexity (23).
+MoaVault._trade(address,bool,uint256,uint256,string,bytes32,uint16) (src/MoaVault.sol#429-485) has a high cyclomatic complexity (16).
+MoaVault._sqrtAtTick(int24) (src/MoaVault.sol#539-566) has a high cyclomatic complexity (23).
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#cyclomatic-complexity
 INFO:Detectors:
 Detector: too-many-digits
-MoaVault._sqrtAtTick(int24) (src/MoaVault.sol#525-552) uses literals with too many digits:
-	- ratio = 0x100000000000000000000000000000000 (src/MoaVault.sol#529)
+MoaVault._sqrtAtTick(int24) (src/MoaVault.sol#539-566) uses literals with too many digits:
+	- ratio = 0x100000000000000000000000000000000 (src/MoaVault.sol#543)
 Reference: https://github.com/crytic/slither/wiki/Detector-Documentation#too-many-digits
-INFO:Slither:src/MoaVaultFactory.sol analyzed (6 contracts with 102 detectors), 31 result(s) found
+INFO:Slither:. analyzed (6 contracts with 102 detectors), 31 result(s) found

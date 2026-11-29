@@ -22,7 +22,7 @@ import type { Decision } from './journal.ts';
 import { poolDetail, poolState } from './dex.ts';
 import { MADE_PREFIX, madeById, madeList } from './madeStore.ts';
 import { spreadAgent } from './spread.ts';
-import { aiAgentOf, type AiDecision, type AiState, type Paper } from './aiPilot.ts';
+import { aiAgentOf, SIGNAL_KEYS, type AiDecision, type AiState, type Paper } from './aiPilot.ts';
 import type { SharedTag } from './share.ts';
 
 export type PositionRule =
@@ -1044,6 +1044,81 @@ export function tierOf(a: Agent): ListTier {
 }
 /** A lab agent can be hired only after the user says so in the hire sheet ("실험용이에요, 그래도 맡길게요"). */
 export const needsLabConfirm = (a: Agent) => !a.ai && tierOf(a) === 'lab';   // Moa AI has its own notice in the hire sheet
+
+/* ---------- where an agent trades (DEX or CEX), and what it reads to decide ---------- */
+
+/**
+ * Where an agent's orders go. 'dex': HSKSwap, from the user's own vault, which is every agent Moa has today.
+ * 'cex': the HashKey Global exchange, with the user's own exchange account. Nothing trades there yet.
+ */
+export type Venue = 'dex' | 'cex';
+export const VENUES: readonly Venue[] = ['dex', 'cex'];
+/**
+ * What a rule's decision is computed from, read off where the rule is implemented:
+ *  - candles: `positions()`/`targets()` (POSITION_RULES), `collectMult` (COLLECT_RULES) and a made agent's conditions
+ *    (spec.ts) all run on exchange candles (HashKey Global, with Gate where its history is shorter);
+ *  - gaps: the spread hunter walks the recorded gap between the pool's price and the exchange's (spread.ts);
+ *  - snapshot: Moa AI is shown a snapshot of numbers (aiPilot.ts SIGNAL_KEYS).
+ * A rule that is in none of those places is one this file does not know (undefined): agents.test.ts fails until
+ * it is given an answer here.
+ */
+export type RuleInput = 'candles' | 'gaps' | 'snapshot';
+export function ruleInput(rule: RuleId): RuleInput | undefined {
+  if (rule === 'spread') return 'gaps';
+  if (rule === 'aiPilot') return 'snapshot';
+  if (rule === 'made' || COLLECT_IDS.has(rule) || POSITION_RULES.some((r) => r.id === rule)) return 'candles';
+  return undefined;
+}
+/** Rules whose orders go to the exchange with the user's own exchange account. None today: no code sends an order there. */
+export const CEX_RULES: ReadonlySet<RuleId> = new Set<RuleId>();
+/**
+ * Where a rule trades, or undefined for a rule nobody has answered for. Every rule the app can run is run by the
+ * runner through the vault's `trade` on HSKSwap (runner.ts, server/executor.ts), so a known rule is 'dex' unless it
+ * is listed in CEX_RULES.
+ */
+export function ruleVenue(rule: RuleId): Venue | undefined {
+  if (CEX_RULES.has(rule)) return 'cex';
+  return ruleInput(rule) ? 'dex' : undefined;
+}
+/** Where an agent trades. Derived from its rule, never typed per card. */
+export function tradesOn(a: Pick<Agent, 'rule'>): Venue {
+  const v = ruleVenue(a.rule);
+  if (!v) throw new Error(`no answer for where the rule "${a.rule}" trades: add it to ruleInput (agents.ts)`);
+  return v;
+}
+/** A list cut in two by where its agents trade; every agent lands in exactly one part. */
+export function byVenue<T extends Pick<Agent, 'rule'>>(list: T[]): Record<Venue, T[]> {
+  const out: Record<Venue, T[]> = { dex: [], cex: [] };
+  for (const a of list) out[tradesOn(a)].push(a);
+  return out;
+}
+
+/**
+ * What an agent LOOKS AT to decide, said in one line on the hire sheet: the exchange's price history ('exchange'),
+ * or the HSKSwap pool itself ('pool'). It is not where it trades: that is `tradesOn`.
+ */
+export type Reads = 'exchange' | 'pool';
+/** A snapshot number that comes from the chain (the pool's price, gap and depth, and the pool's swaps) rather than from exchange candles. */
+export const isPoolSignal = (key: string) => key.startsWith('pool') || key.startsWith('flow');
+/** Where an input comes from. The snapshot goes by what most of its numbers are: exchange candles, unless pool numbers ever outnumber them. */
+function inputReads(input: RuleInput): Reads {
+  if (input === 'candles') return 'exchange';
+  if (input === 'gaps') return 'pool';
+  const pool = SIGNAL_KEYS.filter(isPoolSignal).length, candles = SIGNAL_KEYS.filter((k) => !isPoolSignal(k) && k !== 'prevTarget').length;
+  return pool > candles ? 'pool' : 'exchange';
+}
+/** What a rule reads, or undefined for a rule nobody has answered for. */
+export function ruleReads(rule: RuleId): Reads | undefined {
+  const input = ruleInput(rule);
+  return input && inputReads(input);
+}
+/**
+ * What a hired agent or a plan reads: its rule's answer, or for a plan made in the chat the pool, since its stop,
+ * take-profit and price cap are all checked against the pool's price (runner.ts `decide`, signal kind 'custom').
+ * Undefined for a rule this build does not know (an old hire): the line is then left out instead of guessed.
+ */
+export const sourceReads = (source: { type: 'market'; rule: RuleId } | { type: 'custom' }): Reads | undefined =>
+  (source.type === 'custom' ? 'pool' : ruleReads(source.rule));
 
 /** The number rankings sort by and every list shows beside "beats holding": return against holding over the ranking year. */
 export const oosEdge = (a: Pick<Agent, 'total' | 'hold' | 'split'>) => (a.split ? a.split.pick.total - a.split.pick.hold : a.total - a.hold);

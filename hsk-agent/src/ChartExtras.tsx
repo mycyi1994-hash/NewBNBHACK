@@ -2,7 +2,8 @@
 //  - on the exchange chart, a "Heatmap" switch that shows nanotradingclub's own fire chart in place of Moa's chart:
 //    its order-book heatmap, liquidation map and liquidations, drawn by its own code. Nothing of it loads until the
 //    switch is on, and only where nanotradingclub lets this Moa show it (server/nanoFrame.ts reads its headers);
-//  - on the HSKSwap chart, the pool's liquidity read from the chain, as columns of blocks above the chart.
+//  - on the HSKSwap chart, the pool's liquidity read from the chain, as columns of blocks above the chart;
+//  - on both, the "My trades" switch for the user's own agents' real trades on the candles.
 import { useEffect, useState } from 'react';
 import { useT } from './i18n.ts';
 import type { Asset } from './intent.ts';
@@ -57,6 +58,19 @@ export function HeatSwitch({ on, state, toggle }: { on: boolean; state: NanoStat
     <button className={`ind-btn heat-switch${on ? ' lit' : ''}`} aria-pressed={on} onClick={toggle} data-tip={t.nanoTip}>
       <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden><rect x="2" y="2" width="5" height="5" rx="1" fill="currentColor" opacity=".35" /><rect x="9" y="2" width="5" height="5" rx="1" fill="currentColor" opacity=".7" /><rect x="2" y="9" width="5" height="5" rx="1" fill="currentColor" /><rect x="9" y="9" width="5" height="5" rx="1" fill="currentColor" opacity=".5" /></svg>
       {t.heatBtn}{state === 'checking' && <span className="spin" aria-hidden />}
+    </button>
+  );
+}
+
+/**
+ * The "My trades" switch next to Indicators: the user's own agents' real trades on the candles (Trade.tsx draws them
+ * from the hired agents' record). On unless switched off; shown only when the record holds a trade of this coin.
+ */
+export function FillSwitch({ on, count, toggle }: { on: boolean; count: number; toggle: () => void }) {
+  const { t } = useT();
+  return (
+    <button className={`ind-btn fill-switch${on ? ' on' : ''}`} aria-pressed={on} onClick={toggle} data-tip={t.fmTip}>
+      <span className="fs-marks" aria-hidden><i>▲</i><i>▼</i></span>{t.fmToggle}<span className="ind-count">{count}</span>
     </button>
   );
 }

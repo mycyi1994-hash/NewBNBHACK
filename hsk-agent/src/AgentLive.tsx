@@ -1,6 +1,7 @@
 // A hired agent as it shows up in Moa's conversation: the moment it is given money (HireCard) and its state
 // when asked about it later (StatusCard). Both read the agent's own record and the live price, wear the agent's
 // colour (the same one as on "My agents" and in the top bar), and move only while the agent is running.
+import { useRemoveAsk } from './RemoveAgent.tsx';
 import type { CSSProperties } from 'react';
 import { useT, type Strings } from './i18n.ts';
 import { Face, pct, ruleLines } from './AgentCard.tsx';
@@ -40,6 +41,7 @@ export function HireCard({ h, color, now, onView, onPause, onResume }: {
   const run = isRunning(st);
   const name = hiredName(t, h);
   const line = ruleLine(t, h);
+  const askRemove = useRemoveAsk();
   return (
     <div className={`hire-card${run ? ' run' : ''}`} style={{ '--agent': color } as CSSProperties}>
       <div className="hc-top">
@@ -60,6 +62,7 @@ export function HireCard({ h, color, now, onView, onPause, onResume }: {
       <div className="hc-actions">
         <button className="btn btn-primary" onClick={onView}>{t.hcView}</button>
         {h.paused ? <button className="btn-text" onClick={onResume}>{t.stResume}</button> : st !== 'done' && <button className="btn-text" onClick={onPause}>{t.stPause}</button>}
+        <button className="btn-text sc2-del" onClick={() => askRemove(h.id)}>{t.mineRemove}</button>
       </div>
     </div>
   );
@@ -76,6 +79,8 @@ export function StatusCard({ h, color, price, now, onEdit, onPause, onResume, on
   const p = pnl(h, price);
   const frac = h.budgetUsd > 0 ? Math.min(1, b.spent / h.budgetUsd) : 0;
   const tone = p === undefined ? '' : p > 0.004 ? 'pos' : p < -0.004 ? 'neg' : '';
+  // Delete asks first, in the one confirmation every screen shares.
+  const askRemove = useRemoveAsk();
   return (
     <div className={`status-card sc2 st-${st}${run ? ' run' : ''}`} style={{ '--agent': color } as CSSProperties}>
       <div className="sc2-top">
@@ -94,6 +99,7 @@ export function StatusCard({ h, color, price, now, onEdit, onPause, onResume, on
         <button className="btn-ghost sm" onClick={onEdit}>{t.scEdit}</button>
         {h.paused ? <button className="btn-ghost sm" onClick={onResume}>{t.stResume}</button> : st !== 'done' && <button className="btn-ghost sm" onClick={onPause}>{t.stPause}</button>}
         <button className="btn-ghost sm" onClick={onLog}>{t.scLog}</button>
+        <button className="btn-ghost sm sc2-del" onClick={() => askRemove(h.id)}>{t.mineRemove}</button>
       </div>
     </div>
   );
