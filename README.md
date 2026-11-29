@@ -30,7 +30,7 @@ Log in with a wallet on HSK Chain. Without one, the whole app works as a demo th
 | An agent trading on its own on mainnet | done 29 Nov: the default basket, hired on auto, bought $3.33 of WBTC from a version-3 vault ([tx](https://hsk.blockscout.com/tx/0xcc31638692e0acfdebdf72b2c595f08fd9b000974745fb62b0ece53da7d161cc)) |
 | A vault's guards, tested by anyone | on the public vault page: six simulated calls as the agent key, five refused by the contract, one normal trade passes (results below) |
 | Moa AI's decision hashes on HSK Chain | built and tested on a fork; **not switched on yet on mainnet** (`MOA_AI_ANCHOR=on`) |
-| Trading on the HashKey exchange ("CEX 전략") | **not done**: a user can connect a read-only API key and see the exchange balance; no order is ever sent there |
+| Trading on the HashKey exchange ("CEX 전략") | built and **switched off**: bounded orders with the user's own API key exist behind a server switch and a per-wallet switch with limits; **never run against the real exchange** (tested against a stand-in only). With the switches off, which is how the live app runs, a key shows the exchange balance and no order is sent |
 | A stop-loss on mainnet | **not done yet** (fork only) |
 | A liquidity supply on mainnet | **not done yet** (fork only) |
 | A version-3 vault holding money | done 29 Nov: [`0xCe9Efcf1D4b698DEa245221654bac35cbD64EcB6`](https://grabitmoa.onrender.com/?vault=0xCe9Efcf1D4b698DEa245221654bac35cbD64EcB6), 29 USDT deposited, limits $5 per trade and $5 a day, stop-loss 10% (set by its owner) |
@@ -150,13 +150,17 @@ moves to a new one from the app (three steps, two wallet confirmations). [`docs/
 ## What a user sees
 
 - **Trade.** A coin's chart, from the exchange (HashKey Global) or from HSKSwap.
-  - Under the chart: the agents doing well right now for that coin.
+  - Under the chart, the agents for that coin in four columns: long term, mid term, short term, and a recommended
+    mix (the coin's default 60%, a mid-term agent 30%, Moa AI 10%, chosen by a fixed rule, never from results), each
+    ending in "see more". A switch shows the same list as DEX strategies (they trade on HSKSwap from the vault) or
+    CEX strategies (they would trade on the HashKey exchange; the API key is asked for when one is started).
   - On HSKSwap: the pool's liquidity in blocks and six ready-made liquidity strategies.
-- **Spread.** A tab under the chart compares the HSKSwap pool price with HashKey Global and shows what is left after
-  the 0.3% pool fee, an assumed 0.1% exchange fee and the pool's price impact, for $10/$100/$1,000, with the
-  break-even size and a recorded gap history (every 5 minutes, 14 days). Moving money between venues is not
-  modelled and is said so. A "spread hunter" agent buys on HSKSwap when the pool is cheaper than the exchange by
-  more than a round trip costs and sells when the gap closes; it shows no past result until a day of records exists.
+- **Arbitrage.** A tab under the chart with three cards. (1) Buy cheap on HSKSwap and sell back: the gap between the
+  pool and HashKey Global now, and for $10/$50/$100 what is left after a round trip if the gap closes; the "spread
+  hunter" agent can be hired from the card and trades from the vault (it buys only when the gap clears costs and the
+  pool has been seen closing one; with no buy in its record yet, hiring asks an explicit tick). (2) Both sides at
+  once and (3) funding carry (hold the coin, short the perpetual) show live numbers, the funding from HashKey's last
+  100 settlements, and need the exchange. Below: the gap record (every 5 minutes, 14 days) and the funding history.
 - **Moa AI.** One agent per coin (BTC, ETH, HSK) whose decision is made by an AI model: every 4 hours it reads a
   snapshot of numbers (returns, averages, volatility and, when the server could read them, the HSKSwap pool against the
   exchange and HSK's on-chain flow; the decisions recorded so far had neither, because those reads were failing) and
@@ -166,17 +170,21 @@ moves to a new one from the app (three steps, two wallet confirmations). [`docs/
   Each decision is also graded against just holding the coin, twice: at the next decision (about 4 hours on) and a day
   later, decisions that kept the share included. The count of better, worse and same is shown above the log
   (`gradeAll` in `src/aiPilot.ts`).
-- **Agent market.** One card per agent: a mark, a plain one-line rule, and what 1,000,000 won (or $1,000) given to it
-  would be now, with just holding the coin under it, for 3 months, 1 year or 3 years (one switch for the page).
-  Agents are grouped, not ranked: Moa's default, the ones that beat holding, the calmer ones, classics, and a lab for
-  experimental short-term agents (folded, with a warning). Agents come from published research (each cites its
+- **Agent market.** Three tabs. Recommended: Moa's default and Moa AI. Marketplace: every agent, filtered by coin,
+  long / mid / short term, list (default, classics, lab) and search. People-made: a ranking. One card per agent: a
+  mark, a plain one-line rule, and what 1,000,000 won (or $1,000) given to it would be now, with just holding the
+  coin under it, for 3 months, 1 year or 3 years. Moa's own agents are grouped, not ranked: the default, the ones
+  that beat holding, the calmer ones, classics, and a lab for experimental short-term agents (with a warning). Agents come from published research (each cites its
   paper), classic rules, short-term versions on 1h/4h candles, and agents other people made and shared.
 - **Make an agent.** Four short steps (coin, starting point, when to buy and sell, name), with the past result
   redrawn on every change. You can choose to check the price daily, every 4 hours or every hour.
-- **Share an agent.** A made agent can be shared with a link. Others can hire it; the market shows the maker and a
-  real hire count, and labels it "made by a person, not verified". A share may carry a creator fee (at most 1%) only
+- **Share an agent.** A made agent can be shared with a link. Others can hire it and like it; the people-made tab
+  ranks shared agents by their result over the period shown (or by likes, hires or newest), shows the maker and the
+  real like and hire counts, and labels each "made by a person, not verified". Ten working examples written by the
+  Moa team are in the same ranking and are labelled as examples; no count is seeded. A share may carry a creator fee (at most 1%) only
   when the server makes version-3 vaults, the only ones that can pay it, and only to a creator the hirer approved.
-- **My agents.** Each agent's money, holdings and profit or loss, a portfolio ring, and a running indicator.
+- **My agents.** Each agent's money, holdings and profit or loss, a portfolio ring, and a running indicator; the
+  same as a compact portfolio in the tab under the chart, with what each agent last did and why.
 - **Moa** sits on the right of every screen. It explains, recommends an agent, asks before each trade (or lets the
   agent run on its own), and reports.
 
@@ -226,8 +234,8 @@ moves to a new one from the app (three steps, two wallet confirmations). [`docs/
   hired only after ticking "it's experimental, hire it anyway".
 - Each live order carries a keccak256 hash of the inputs it was decided on in the vault's trade note; the app shows
   those inputs and recomputes the hash.
-- Lists are ordered by group, then by whether an agent is working now, then by the smaller worst drop. Moa has no
-  usage or popularity data and does not claim any.
+- Lists are ordered by group, then by whether an agent is working now, then by the smaller worst drop. The only
+  popularity figures Moa shows are the like and hire counts of shared agents, counted one per wallet and never seeded.
 
 ## Repository
 

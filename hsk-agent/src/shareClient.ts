@@ -11,8 +11,9 @@ import type { MadeSpec } from './spec.ts';
 
 const json = (body: unknown) => ({ method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders() }, body: JSON.stringify(body) });
 
+/** What is shared now: people's agents and the built-in examples, each with the server's hire and like counts. Logged in, each also says whether this wallet likes it. */
 export async function listShared(): Promise<SharedAgent[]> {
-  const r = await fetch('/api/shared');
+  const r = await fetch('/api/shared', { headers: authHeaders() });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return ((await r.json()) as { agents: SharedAgent[] }).agents;
 }
@@ -54,6 +55,19 @@ export async function countHire(id: string): Promise<void> {
   try { await fetch('/api/shared/hire', json({ id })); } catch { /* the count is the server's; nothing to do here */ }
 }
 
+/**
+ * Like it, or take the like back. The answer is the server's record after the change (its count and this wallet's
+ * `liked`): the page shows that, never a number of its own. Null when the server did not take it (not logged in, or
+ * it did not answer).
+ */
+export async function likeShared(id: string, on: boolean): Promise<SharedAgent | null> {
+  try {
+    const r = await fetch('/api/shared/like', json({ id, on }));
+    const j = r.ok ? ((await r.json().catch(() => null)) as { agent?: SharedAgent } | null) : null;
+    return j?.agent ?? null;
+  } catch { return null; }
+}
+
 let feesAnswer: Promise<boolean> | null = null;
 /** Does this server let a new share ask a creator fee? Asked once per visit; false when it does not answer. */
 export const feesLive = (): Promise<boolean> =>
@@ -75,21 +89,40 @@ export async function scoreShared(s: SharedAgent): Promise<Agent | null> {
 }
 
 export type Scored = { s: SharedAgent; a: Agent | null | 'fail' | undefined };
-/** The shared agents and their backtests as they come in. `list` is null while loading and 'fail' when the server did not answer. */
+// A shared rule never changes under its id, so its backtest is run once per visit; one that failed is run again when asked.
+const scores = new Map<string, Promise<Agent | null>>();
+const scoreOnce = (s: SharedAgent): Promise<Agent | null> => {
+  let p = scores.get(s.id);
+  if (!p) { p = scoreShared(s); scores.set(s.id, p); p.then((a) => { if (!a) scores.delete(s.id); }, () => scores.delete(s.id)); }
+  return p;
+};
+/**
+ * The shared agents and their backtests as they come in. `list` is null while loading and 'fail' when the server did
+ * not answer. The list is read again when a wallet logs in or out (for its own likes), keeping the backtests it has.
+ * `like` sends one like and puts the server's answer in the list.
+ */
 export function useShared() {
+  const session = useSession();
   const [list, setList] = useState<Scored[] | null | 'fail'>(null);
   const [n, setN] = useState(0);
   useEffect(() => {
     let alive = true;
-    setList(null);
     listShared().then((xs) => {
       if (!alive) return;
-      setList(xs.map((s) => ({ s, a: undefined })));
-      for (const s of xs) scoreShared(s).then((a) => alive && setList((cur) => (Array.isArray(cur) ? cur.map((x) => (x.s.id === s.id ? { s, a } : x)) : cur)), () => alive && setList((cur) => (Array.isArray(cur) ? cur.map((x) => (x.s.id === s.id ? { s, a: 'fail' } : x)) : cur)));
-    }, () => alive && setList('fail'));
+      setList((cur) => xs.map((s) => ({ s, a: Array.isArray(cur) ? cur.find((x) => x.s.id === s.id)?.a ?? undefined : undefined })));
+      const put = (id: string, a: Scored['a']) => alive && setList((cur) => (Array.isArray(cur) ? cur.map((x) => (x.s.id === id ? { ...x, a } : x)) : cur));
+      for (const s of xs) scoreOnce(s).then((a) => put(s.id, a && { ...a, shared: tagOf(s) }), () => put(s.id, 'fail'));
+    }, () => alive && setList((cur) => (Array.isArray(cur) ? cur : 'fail')));
     return () => { alive = false; };
-  }, [n]);
-  return { list, reload: useCallback(() => setN((x) => x + 1), []) };
+  }, [n, session?.token]);
+  const like = useCallback(async (id: string, on: boolean): Promise<boolean> => {
+    const s = await likeShared(id, on);
+    if (!s) return false;
+    // Only the counts and this wallet's like come from the answer; the rule on screen stays the one that was scored.
+    setList((cur) => (Array.isArray(cur) ? cur.map((x) => (x.s.id === id ? { ...x, s: { ...x.s, likes: s.likes, hires: s.hires, liked: s.liked } } : x)) : cur));
+    return true;
+  }, []);
+  return { list, reload: useCallback(() => { setList(null); setN((x) => x + 1); }, []), like };
 }
 
 /** The wallet's own shared agents. Null while loading or logged out. */

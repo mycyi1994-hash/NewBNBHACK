@@ -69,6 +69,9 @@ export function useHired() {
   return { hired, add, update, remove };
 }
 
+/** The current owner's hired agents as saved right now, for a screen that only shows them (it keeps no copy of its own). */
+export const hiredNow = (): HiredAgent[] => read<HiredAgent>(keyFor('hired', owner()));
+
 export function useExecutions() {
   const [execs, commit] = useOwned<Execution>('execs');
   const record = useCallback((xs: Execution[]) => { if (xs.length) commit((prev) => [...xs, ...prev].slice(0, 200)); }, [commit]);

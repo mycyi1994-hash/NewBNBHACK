@@ -1,208 +1,324 @@
-// Agent market: one page with one job. A first-timer reads what an agent is, sees where Moa starts them (the coin's
-// default, up front, with the one honest line about holding), compares a few by money ("100만원 맡겼다면 → N만원"
-// against "그냥 보유") and presses Hire. Everything else is one click away.
-//  - "DEX 전략 | CEX 전략" at the top: DEX is every agent there is (all trade on HSKSwap from the user's vault);
-//    CEX holds only the card that connects an exchange API key and the line that exchange orders are not sent yet.
-//  - One coin and one period (3달 / 1년 / 3년) for the whole page; a search by name and "saved" show their matches
-//    as one grid, each card labelled with its tier.
-//  - Start here: Moa's default as the large card, Moa AI beside it under its own heading (it has no backtest and
-//    is never the recommendation).
-//  - Then the tiers in Moa's order (src/Perf.tsx `byTier`): the open ones as a grid of the same card, two rows until
-//    asked for more; the classics and the lab folded, the lab with its warning on the fold.
-//  - Last, agents people made and shared (src/Shared.tsx), labelled as not verified.
-// Each agent appears once. Every number comes from each agent's own curves; no ranks, no followers, no popularity.
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+// Agent market: three tabs under one heading, all in the same card and the same words.
+//  1. Recommended: where Moa starts a first-timer. The coin's default as the large card with the one honest line
+//     about holding, Moa AI beside it under its own heading (it has no backtest and is never the recommendation),
+//     one row of other agents, and two links onward. It is short on purpose.
+//  2. Marketplace: every agent. Filters for the coin (or all of them), how long it holds (long / mid / short term),
+//     which list (the main list, the classics, the lab, or everything), saved ones and a search by name; a sort that
+//     is said in words (Moa's order, the period's result, the smallest worst drop, the name); a page of cards and
+//     "Show more". The lab is never shown without its warning, and hiring from it still asks for the confirmation.
+//  3. Made by people: the ranking of shared agents (src/Shared.tsx `PeopleBoard`), the Moa team's examples included
+//     and labelled as examples.
+// "DEX 전략 | CEX 전략" (tabs 1 and 2): the same catalog in the same cards. DEX trades on HSKSwap from the user's vault
+// and its action is "Hire". CEX lists what could run from an exchange account (`onCex`: not the pool's spread
+// hunter), each card wearing the exchange's chip, plus the two strategies that exist only there; its action is
+// "Start", which opens the exchange start flow (src/cexStart.tsx), and that is where an API key is asked for. No key
+// field is on this page. The past results on a CEX card are the same backtests, worked out with HSKSwap's costs, and
+// the page says so. `tradesOn` is untouched: nothing here says an agent has traded on the exchange.
+// The page can be opened from elsewhere on a tab with a filter: `startTab`, `startFilter`, `startKey` (src/marketStart.ts).
+// Each agent appears once per list. Every number comes from each agent's own curves.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { go, SlidePill } from './motion.tsx';
 import { StateBox } from './ui.tsx';
 import { useT } from './i18n.ts';
 import { AiSection } from './AiPanel.tsx';
-import { tradesOn, type Agent } from './agents.ts';
+import { HORIZONS, byMerit, horizonOf, onCex, periodResult, tradesOn, type Agent, type Horizon } from './agents.ts';
 import { agentName } from './AgentCard.tsx';
 import { CoinMark } from './CoinMark.tsx';
 import { Icon, Spark } from './Icons.tsx';
-import { SharedMarket } from './Shared.tsx';
-import CexConnect from './CexConnect.tsx';
-import { CardSkel, MarketCard } from './MarketCard.tsx';
-import { AsOf, byTier, FOLDED, HoldLine, PeriodSwitch, usePeriod, type PeriodDays, type ListTier } from './Perf.tsx';
+import { PeopleBoard } from './Shared.tsx';
+import { startCex, type CexTarget } from './cexStart.tsx';
+import type { Asset } from './intent.ts';
+import { CardSkel, CexOnlyCard, MarketCard } from './MarketCard.tsx';
+import { AsOf, byTier, dropIn, FOLDED, HoldLine, PeriodSwitch, tiersOf, usePeriod, type ListTier } from './Perf.tsx';
+import { MARKET_TABS, type MarketFilter, type MarketTab } from './marketStart.ts';
 
 type Venue = 'dex' | 'cex';
 const VENUES: Venue[] = ['dex', 'cex'];
 const COINS = ['BTC', 'ETH', 'HSK'];
+const ALL = 'all';
+/** Which list the marketplace shows: the open tiers, the classics, the lab, or all three. */
+type TierPick = 'main' | 'classic' | 'lab' | 'all';
+const TIER_PICKS: TierPick[] = ['main', 'classic', 'lab', 'all'];
+const inPick = (pick: TierPick, tier: ListTier) => pick === 'all' || (pick === 'main' ? !FOLDED.has(tier) : tier === pick);
+type Sort = 'moa' | 'result' | 'drop' | 'name';
+const SORTS: Sort[] = ['moa', 'result', 'drop', 'name'];
 
 function readStars(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem('moa.stars') ?? '[]') as string[]); } catch { return new Set(); }
 }
 
-/** How many columns a grid has right now, so a folded list can end on a full row. 0 until it is measured. */
-function useCols(): [RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement>(null);
+/** How many columns a grid has right now, so a page of cards ends on a full row. 0 until it is measured. The grid may come and go with its tab. */
+function useCols(): [(el: HTMLDivElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [cols, setCols] = useState(0);
   useLayoutEffect(() => {
-    const el = ref.current;
     if (!el) return;
     const read = () => setCols(getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length);
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-  return [ref, cols];
+  }, [el]);
+  return [setEl, cols];
 }
-/** The cards a list shows before "Show all": two full rows on a wide page, a few more rows where the rows are short. */
-const firstRows = (cols: number) => (cols >= 3 ? cols * 2 : cols === 2 ? 6 : 4);
-
-interface CardActions { period: PeriodDays; stars: Set<string>; onStar: (id: string) => void; onOpen: (a: Agent) => void; onHire: (a: Agent) => void }
-
-/** A tier's cards: all of them, or the first rows with "Show all N" under them. */
-function CardGrid({ list, all, act, tagOf }: { list: Agent[]; all: boolean; act: CardActions; /** A small label over a card's title (search results say each card's tier). */ tagOf?: (a: Agent) => ReactNode }) {
-  const { t } = useT();
-  const [ref, cols] = useCols();
-  const [open, setOpen] = useState(false);
-  const cap = firstRows(cols);
-  const shown = all || open ? list : list.slice(0, cap);
-  return (
-    <>
-      <div className="mp-grid" ref={ref}>
-        {shown.map((a) => <MarketCard key={a.id} a={a} period={act.period} tag={tagOf?.(a)} starred={act.stars.has(a.id)} onStar={() => act.onStar(a.id)} onOpen={act.onOpen} onHire={act.onHire} />)}
-      </div>
-      {!all && list.length > cap && (
-        <button className={`mp-all${open ? ' on' : ''}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>{open ? t.amShowLess : t.amShowAll(list.length)}<Icon name="down" size={16} /></button>
-      )}
-    </>
-  );
-}
+/** A page of the marketplace: three full rows on a wide page, a few more rows where the rows are short. */
+const pageOf = (cols: number) => (cols >= 3 ? cols * 3 : cols === 2 ? 8 : 6);
+/** The other agents on the first tab: one row, or a few where a row is one or two cards. */
+const picksOf = (cols: number) => (cols >= 3 ? cols : cols === 2 ? 4 : 3);
 
 /**
- * One tier: its name, how many, its one line, its cards. The classics and the lab are folded (the lab's line is its
- * warning, on the fold itself) and their cards are only made once opened.
+ * The exchange start flow belongs to src/cexStart.tsx. The page says what was pressed (an event anyone may hear, and
+ * the screen tests do) and hands over.
  */
-function TierBlock({ tier, list, act }: { tier: ListTier; list: Agent[]; act: CardActions }) {
+function beginCex(x: CexTarget) {
+  window.dispatchEvent(new CustomEvent('moa:cex-start', { detail: x.kind === 'agent' ? { kind: x.kind, agent: x.agent.id } : x.kind === 'combo' ? { kind: x.kind } : { kind: x.kind, asset: x.asset } }));
+  startCex(x);
+}
+
+/** The coin pills: one coin, or with `all` every coin at once. */
+function CoinPills({ coins, value, onChange, all }: { coins: string[]; value: string; onChange: (c: string) => void; all?: boolean }) {
   const { t } = useT();
-  const [open, setOpen] = useState(false);
-  const head = <><h2 className="mp-h2">{t.tierName[tier]}<small>{list.length}</small></h2><p className={`mp-sub${tier === 'lab' ? ' warn' : ''}`}>{t.pfTierSub[tier]}</p></>;
-  if (!FOLDED.has(tier)) return <section className="mp-sec" data-tier={tier}><div className="mp-sec-head">{head}</div><CardGrid list={list} all={false} act={act} /></section>;
   return (
-    <details className="mp-sec mp-fold" data-tier={tier} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{head}<Icon name="down" size={18} /></summary>
-      {open && <CardGrid list={list} all act={act} />}
-    </details>
+    <div className="mp-coins" role="group" aria-label={t.topCoin}>
+      <SlidePill dep={`${value}${coins.length}`} />
+      {all && <button data-coin={ALL} className={value === ALL ? 'on' : ''} aria-pressed={value === ALL} onClick={() => onChange(ALL)}>{t.amAllCoins}</button>}
+      {coins.map((c) => <button key={c} data-coin={c} className={value === c ? 'on' : ''} aria-pressed={value === c} onClick={() => onChange(c)}><CoinMark base={c} />{c}</button>)}
+    </div>
   );
 }
 
-export default function Agents({ agents, failed, onRetry, onHire, onOpen, onRecommend, onBuild, at }: {
+export default function Agents({ agents, failed, onRetry, onHire, onOpen, onRecommend, onBuild, onArbitrage, at, startTab, startFilter, startKey }: {
   agents: Agent[] | null; failed: boolean; onRetry: () => void; onHire: (a: Agent) => void; onOpen: (a: Agent) => void; onRecommend: () => void;
   onBuild: () => void;
+  /** "See the numbers" on the two exchange-only strategies: open the Trade screen's Arbitrage tab for that coin. */
+  onArbitrage?: (asset: string) => void;
   /** When the list was scored (ms, from the server's cache), for "5분 전 기준". */
   at?: number | null;
+  /** The tab to open on. Changing it while the page is on screen switches the tab. */
+  startTab?: MarketTab;
+  /** A filter to open the marketplace with (how long it holds, the coin). Given without a tab, it opens the marketplace. */
+  startFilter?: MarketFilter;
+  /** Change it to apply the same tab and filter again (the person changed the filters since). */
+  startKey?: number;
 }) {
-  const { t } = useT();
-  const [venue, setVenue] = useState<Venue>('dex');
+  const { t, lang } = useT();
+  const coinOf = (c: string | undefined) => { const u = (c ?? '').toUpperCase(); return COINS.includes(u) ? u : ALL; };
+  const horizonIn = (h: string | undefined): Horizon | typeof ALL => HORIZONS.find((x) => x === h) ?? ALL;
+  const [tab, setTab] = useState<MarketTab>(() => MARKET_TABS.find((x) => x === startTab) ?? (startFilter ? 'market' : 'start'));
+  const [venue, setVenue] = useState<Venue>(() => (startFilter?.venue === 'cex' ? 'cex' : 'dex'));
   const [period, setPeriod] = usePeriod();
-  const [coin, setCoin] = useState('BTC');
+  const [coin, setCoin] = useState(() => coinOf(startFilter?.coin));
+  const [horizon, setHorizon] = useState<Horizon | typeof ALL>(() => horizonIn(startFilter?.horizon));
+  // A horizon asked for from outside is asked of every list: most short-term agents are in the lab (shown with its warning).
+  const [pick, setPick] = useState<TierPick>(() => (horizonIn(startFilter?.horizon) !== ALL ? 'all' : 'main'));
+  const [sort, setSort] = useState<Sort>('moa');
   const [q, setQ] = useState('');
   const [savedOnly, setSavedOnly] = useState(false);
   const [stars, setStars] = useState<Set<string>>(readStars);
+  const [pages, setPages] = useState(1);
 
-  // The DEX side is every agent that can be hired; nothing trades on the exchange today (`tradesOn`).
+  // Opened again from outside while on screen: the tab and the filter asked for, everything else back to plain.
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    if (startTab === undefined && !startFilter && startKey === undefined) return;
+    setTab(MARKET_TABS.find((x) => x === startTab) ?? (startFilter ? 'market' : 'start'));
+    if (startFilter) { const hz = horizonIn(startFilter.horizon); setCoin(coinOf(startFilter.coin)); setHorizon(hz); setPick(hz !== ALL ? 'all' : 'main'); if (VENUES.includes(startFilter.venue as Venue)) setVenue(startFilter.venue as Venue); }
+    setQ(''); setSavedOnly(false); setPages(1);
+    window.scrollTo(0, 0);
+  }, [startTab, startFilter?.horizon, startFilter?.coin, startFilter?.venue, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Every agent that can be hired trades on HSKSwap today (`tradesOn`); the exchange side lists the ones that could run there.
   const dex = useMemo(() => (agents ?? []).filter((a) => a.runnable && tradesOn(a) === 'dex'), [agents]);
+  const pool = useMemo(() => (venue === 'cex' ? dex.filter(onCex) : dex), [dex, venue]);
+  const cex = venue === 'cex';
   const coins = useMemo(() => (agents ? COINS.filter((c) => dex.some((a) => a.base === c)) : COINS), [agents, dex]);
-  const board = coins.includes(coin) ? coin : coins[0] ?? coin;
-  const mine = useMemo(() => dex.filter((a) => a.base === board), [dex, board]);
-  const tiers = useMemo(() => byTier(mine), [mine]);
-  const needle = q.trim().toLowerCase();
-  const saved = savedOnly && stars.size > 0;
-  const filtering = !!needle || saved;
-  // A search or the saved filter: every match in one grid, in the tiers' order, each card saying its tier (a lab
-  // agent wears the lab's warning).
-  const found = useMemo(() => byTier(mine.filter((a) => (!saved || stars.has(a.id)) && (!needle || agentName(t, a).toLowerCase().includes(needle)))).flatMap((g) => g.agents.map((a) => ({ a, tier: g.tier }))), [mine, saved, stars, needle, t]);
-  const tierOfFound = useMemo(() => new Map(found.map((x) => [x.a.id, x.tier])), [found]);
-  const tierTag = (a: Agent) => { const tier = tierOfFound.get(a.id) ?? 'classic'; return <span className={`mc-tag tip-tap${tier === 'lab' ? ' warn' : tier === 'default' ? '' : ' plain'}`} tabIndex={0} data-tip={tier === 'lab' ? t.tierLabWarn : t.tierWhy[tier]}>{t.tierName[tier]}</span>; };
-  // Up front: the coin's default. With a search or a filter on, it is one of the matches like any other.
-  const lead = filtering ? undefined : tiers.find((g) => g.tier === 'default')?.agents[0];
-  const blocks = filtering ? [] : tiers.map((g) => (g.tier === 'default' ? { ...g, agents: g.agents.slice(1) } : g)).filter((g) => g.agents.length);
+  /** The one coin the first tab is about: the coin picked, or the first one while "all" is picked. */
+  const board = coins.includes(coin) ? coin : coins[0] ?? COINS[0];
+  const pickCoin = coin === ALL || coins.includes(coin) ? coin : ALL;
+
   const star = (id: string) => setStars((cur) => {
     const next = new Set(cur); if (next.has(id)) next.delete(id); else next.add(id);
     try { localStorage.setItem('moa.stars', JSON.stringify([...next])); } catch { /* storage unavailable */ }
     return next;
   });
-  const act: CardActions = { period, stars, onStar: star, onOpen, onHire };
-  const clear = () => { setQ(''); setSavedOnly(false); };
+  const act = cex ? (a: Agent) => beginCex({ kind: 'agent', agent: a }) : onHire;
+  const card = (a: Agent, tag?: ReactNode, feat?: boolean) => <MarketCard key={a.id} a={a} period={period} feat={feat} tag={tag} cex={cex} starred={stars.has(a.id)} onStar={() => star(a.id)} onOpen={onOpen} onHire={act} />;
+  const only = (asset: string) => (['arb2', 'carry'] as const).map((kind) => <CexOnlyCard key={kind} kind={kind} asset={asset} onNumbers={() => onArbitrage?.(asset)} onStart={() => beginCex({ kind, asset: asset as Asset })} />);
+  const tierTagOf = (tier: ListTier) => <span className={`mc-tag tip-tap${tier === 'lab' ? ' warn' : tier === 'default' ? '' : ' plain'}`} tabIndex={0} data-tier={tier} data-tip={tier === 'lab' ? t.tierLabWarn : t.tierWhy[tier]}>{t.tierName[tier]}</span>;
+
+  /* ---------- tab 1: where to start ---------- */
+  const mine = useMemo(() => pool.filter((a) => a.base === board), [pool, board]);
+  const tiers = useMemo(() => byTier(mine), [mine]);
+  const lead = tiers.find((g) => g.tier === 'default')?.agents[0];
+  const others = useMemo(() => tiers.filter((g) => !FOLDED.has(g.tier)).flatMap((g) => g.agents).filter((a) => a.id !== lead?.id), [tiers, lead]);
+  const [picksRef, pickCols] = useCols();
+
+  /* ---------- tab 2: the marketplace ---------- */
+  const tierOfId = useMemo(() => tiersOf(pool), [pool]);
+  const needle = q.trim().toLowerCase();
+  const saved = savedOnly && stars.size > 0;
+  // Everything but the list picked: so an empty list can say how many matches the other lists hold.
+  const matches = useMemo(() => pool.filter((a) => (pickCoin === ALL || a.base === pickCoin) && (horizon === ALL || horizonOf(a) === horizon) && (!saved || stars.has(a.id)) && (!needle || agentName(t, a).toLowerCase().includes(needle))), [pool, pickCoin, horizon, saved, stars, needle, t]);
+  const found = useMemo(() => {
+    const list = matches.filter((a) => inPick(pick, tierOfId.get(a.id) ?? 'classic'));
+    const res = (a: Agent) => periodResult(a, period)?.total ?? -Infinity;
+    const coinAt = (a: Agent) => COINS.indexOf(a.base);
+    const byName = (a: Agent, b: Agent) => agentName(t, a).localeCompare(agentName(t, b), lang);
+    return list.sort(sort === 'moa' ? (a, b) => byMerit(a, b) || coinAt(a) - coinAt(b)
+      : sort === 'result' ? (a, b) => res(b) - res(a) || byName(a, b)
+      : sort === 'drop' ? (a, b) => dropIn(a.equity, period) - dropIn(b.equity, period) || byName(a, b)
+      : byName);
+  }, [matches, pick, tierOfId, sort, period, t, lang]);
+  const elsewhere = matches.length - found.length;
+  const filtering = !!needle || saved || horizon !== ALL || pick !== 'main' || pickCoin !== ALL;
+  const picks = others.slice(0, picksOf(pickCols));
+  const pickTiers = [...new Set(picks.map((a) => tierOfId.get(a.id) ?? 'classic'))];
+  const pickTier = pickTiers.length === 1 ? pickTiers[0] : undefined;
+  const [gridRef, cols] = useCols();
+  const shown = found.slice(0, pageOf(cols) * pages);
+  const hasLab = shown.some((a) => tierOfId.get(a.id) === 'lab');
+  const plain = () => { setQ(''); setSavedOnly(false); setHorizon(ALL); setPick('main'); setCoin(ALL); setPages(1); };
+  // A new question starts at the first page again.
+  useEffect(() => { setPages(1); }, [venue, pickCoin, horizon, pick, sort, needle, saved]);
+
+  const cexLine = cex && <p className="mp-cex-line" role="note"><Icon name="info" size={16} /><span><b>{t.amCexLine}</b> {t.amCexNote}</span></p>;
+  const note = <p className="mp-note"><span>{t.amFoot}</span><AsOf at={at} t={t} /></p>;
+  const venueSwitch = (
+    <div className="mp-venue" role="group" aria-label={t.amVenueLabel}>
+      <SlidePill dep={venue} />
+      {VENUES.map((v) => <button key={v} data-venue={v} className={venue === v ? 'on' : ''} aria-pressed={venue === v} onClick={() => v !== venue && go(() => setVenue(v))}>{t.amVenue[v]}</button>)}
+    </div>
+  );
 
   return (
-    <div className="page market-page">
+    <div className="page market-page" data-tab={tab} data-venue={venue}>
       <header className="mp-head">
         <h1>{t.agTitle}</h1>
         <p>{t.amSub}</p>
         <button className="btn-dark" onClick={onRecommend}><Spark size={14} />{t.barRecommend}</button>
       </header>
 
-      <div className="mp-filters">
-        <div className="mp-venue" role="group" aria-label={t.amVenueLabel}>
-          <SlidePill dep={venue} />
-          {VENUES.map((v) => <button key={v} data-venue={v} className={venue === v ? 'on' : ''} aria-pressed={venue === v} onClick={() => v !== venue && go(() => setVenue(v))}>{t.amVenue[v]}</button>)}
-        </div>
-        {venue === 'dex' && (
-          <>
-            <div className="mp-coins" role="group" aria-label={t.topCoin}>
-              <SlidePill dep={`${board}${coins.length}`} />
-              {coins.map((c) => <button key={c} className={board === c ? 'on' : ''} aria-pressed={board === c} onClick={() => setCoin(c)}><CoinMark base={c} />{c}</button>)}
-            </div>
-            <PeriodSwitch value={period} onChange={setPeriod} />
-            <label className="mp-search"><Icon name="search" size={18} /><input id="mp-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.mpSearch} aria-label={t.mpSearch} autoComplete="off" /></label>
-            {stars.size > 0 && <button className={`mp-saved${saved ? ' on' : ''}`} aria-pressed={saved} onClick={() => setSavedOnly((v) => !v)}><span aria-hidden>★</span>{t.amSaved}<b>{stars.size}</b></button>}
-          </>
-        )}
+      <div className="mp-tabs" role="tablist" aria-label={t.amTabsLabel}>
+        {MARKET_TABS.map((x) => <button key={x} role="tab" id={`mp-tab-${x}`} data-tab={x} aria-selected={tab === x} className={tab === x ? 'on' : ''} onClick={() => x !== tab && go(() => { setTab(x); setPages(1); })}>{t.amTab[x]}</button>)}
       </div>
 
-      {venue === 'cex' && (
-        <section className="mp-cex" aria-label={t.amVenue.cex}>
-          <p className="mp-cex-line"><Icon name="info" size={16} />{t.amCexLine}</p>
-          <CexConnect />
-        </section>
+      {tab === 'start' && (
+        <div className="mp-panel" role="tabpanel" aria-labelledby="mp-tab-start">
+          <div className="mp-filters">
+            {venueSwitch}
+            <CoinPills coins={coins} value={board} onChange={setCoin} />
+            <PeriodSwitch value={period} onChange={setPeriod} />
+          </div>
+          {cexLine}
+          {failed ? <StateBox title={t.errAgents} text={t.agFailed} retry={t.retry} onRetry={onRetry} /> : (
+            <>
+              <section className="mp-start" aria-label={t.amStart}>
+                {(lead || !agents) && (
+                  <>
+                    {/* No agent earns "beat holding" under the label rule today: the line says so, and why Moa starts with its default. */}
+                    <div className="mp-sec-head"><h2 className="mp-h2">{t.amStart}</h2><HoldLine groups={tiers} period={period} className="mp-sub" /></div>
+                    {lead ? card(lead, tierTagOf('default'), true) : <CardSkel feat />}
+                  </>
+                )}
+                {cex ? (
+                  <>
+                    <div className="mp-sec-head mp-only-head"><h2 className="mp-h2">{t.amCexOnly}</h2><p className="mp-sub">{t.amCexOnlySub}</p></div>
+                    <div className="mp-only">{only(board)}</div>
+                  </>
+                ) : <AiSection onHire={onHire} coin={board} />}
+              </section>
+
+              {(!agents || others.length > 0) && (
+                <section className="mp-sec mp-picks" aria-label={t.amMoreHead}>
+                  {/* The one line is the tier's own, when the row is all one tier; a mixed row says each card's tier instead. */}
+                  <div className="mp-sec-head"><h2 className="mp-h2">{t.amMoreHead}</h2>{pickTier && <p className="mp-sub">{t.pfTierSub[pickTier]}</p>}</div>
+                  <div className="mp-grid" ref={picksRef}>
+                    {agents ? picks.map((a) => card(a, pickTier ? undefined : tierTagOf(tierOfId.get(a.id) ?? 'classic'))) : [0, 1, 2, 3].slice(0, picksOf(pickCols) || 4).map((i) => <CardSkel key={i} />)}
+                  </div>
+                </section>
+              )}
+
+              <nav className="mp-next" aria-label={t.amNextLabel}>
+                <button data-to="market" onClick={() => go(() => { setCoin(board); setTab('market'); window.scrollTo(0, 0); })}>
+                  <span className="mp-next-ic"><Icon name="market" size={20} /></span>
+                  <span><b>{t.amTab.market}</b><small>{agents ? t.amToMarket(pool.length) : t.amToMarketWait}</small></span>
+                  <Icon name="chevron" size={18} />
+                </button>
+                <button data-to="people" onClick={() => go(() => { setTab('people'); window.scrollTo(0, 0); })}>
+                  <span className="mp-next-ic people"><Icon name="podium" size={20} /></span>
+                  <span><b>{t.amTab.people}</b><small>{t.amToPeople}</small></span>
+                  <Icon name="chevron" size={18} />
+                </button>
+              </nav>
+              {note}
+            </>
+          )}
+        </div>
       )}
 
-      {venue === 'dex' && failed && <StateBox title={t.errAgents} text={t.agFailed} retry={t.retry} onRetry={onRetry} />}
-
-      {venue === 'dex' && !failed && (
-        <>
-          {!filtering && (
-            <section className="mp-start" aria-label={t.amStart}>
-              {(lead || !agents) && (
-                <>
-                  {/* No agent earns "beat holding" under the label rule today: the line says so, and why Moa starts with its default. */}
-                  <div className="mp-sec-head"><h2 className="mp-h2">{t.amStart}</h2><HoldLine groups={tiers} period={period} className="mp-sub" /></div>
-                  {lead
-                    ? <MarketCard feat a={lead} period={period} starred={stars.has(lead.id)} onStar={() => star(lead.id)} onOpen={onOpen} onHire={onHire}
-                        tag={<span className="mc-tag tip-tap" tabIndex={0} data-tip={t.tierWhy.default}>{t.tierName.default}</span>} />
-                    : <CardSkel feat />}
-                </>
+      {tab === 'market' && (
+        <div className="mp-panel" role="tabpanel" aria-labelledby="mp-tab-market">
+          <div className="mp-filters">
+            {venueSwitch}
+            <CoinPills coins={coins} value={pickCoin} onChange={setCoin} all />
+            <PeriodSwitch value={period} onChange={setPeriod} />
+          </div>
+          <div className="mp-filters mp-tools">
+            <div className="mp-hz" role="group" aria-label={t.hzLabel}>
+              <SlidePill dep={horizon} />
+              {[ALL, ...HORIZONS].map((h) => <button key={h} data-hz={h} className={horizon === h ? 'on' : ''} aria-pressed={horizon === h} onClick={() => setHorizon(h as Horizon | typeof ALL)}>{h === ALL ? t.hzAll : t.hz[h as Horizon]}</button>)}
+            </div>
+            <label className="mp-select"><span>{t.amTierLabel}</span>
+              <select id="mp-tier" value={pick} onChange={(e) => setPick(e.target.value as TierPick)}>{TIER_PICKS.map((x) => <option key={x} value={x}>{t.amTier[x]}</option>)}</select>
+            </label>
+            <label className="mp-select"><span>{t.amSortLabel}</span>
+              <select id="mp-sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>{SORTS.map((x) => <option key={x} value={x}>{t.amSort[x]}</option>)}</select>
+            </label>
+            {stars.size > 0 && <button className={`mp-saved${saved ? ' on' : ''}`} aria-pressed={saved} onClick={() => setSavedOnly((v) => !v)}><span aria-hidden>★</span>{t.amSaved}<b>{stars.size}</b></button>}
+            <label className="mp-search"><Icon name="search" size={18} /><input id="mp-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.mpSearch} aria-label={t.mpSearch} autoComplete="off" /></label>
+          </div>
+          {cexLine}
+          {failed ? <StateBox title={t.errAgents} text={t.agFailed} retry={t.retry} onRetry={onRetry} /> : (
+            <>
+              {cex && !needle && !saved && horizon === ALL && (pick === 'main' || pick === 'all') && (
+                <section className="mp-sec mp-onlysec" aria-label={t.amCexOnly}>
+                  <div className="mp-sec-head"><h2 className="mp-h2">{t.amCexOnly}<small>2</small></h2><p className="mp-sub">{t.amCexOnlySub}</p></div>
+                  <div className="mp-grid">{only(pickCoin === ALL ? COINS[0] : pickCoin)}</div>
+                </section>
               )}
-              <AiSection onHire={onHire} coin={board} />
-            </section>
+              <section className="mp-sec mp-list" aria-label={t.amTab.market}>
+                <div className="mp-sec-head">
+                  <h2 className="mp-h2">{t.amListHead}{agents && <small>{found.length}</small>}</h2>
+                  <p className="mp-sub mp-sortsay" data-sort={sort}>{t.amSortSay(sort, t.pfLong[period])}</p>
+                </div>
+                {hasLab && <p className="mp-sub warn mp-labwarn" role="note">{t.tierLabWarn}</p>}
+                <div className="mp-grid" ref={gridRef}>
+                  {agents ? shown.map((a) => card(a, tierTagOf(tierOfId.get(a.id) ?? 'classic'))) : [0, 1, 2, 3, 4, 5, 6, 7].map((i) => <CardSkel key={i} />)}
+                </div>
+                {found.length > shown.length && <button className="mp-all mp-more" onClick={() => setPages((n) => n + 1)}>{t.amMore(found.length - shown.length)}<Icon name="down" size={16} /></button>}
+                {agents && !found.length && (
+                  <div className="mp-none"><Icon name="search" size={22} /><b>{t.mpNone}</b>
+                    {elsewhere > 0 && <span>{t.amElsewhere(elsewhere)}</span>}
+                    <span className="mp-none-acts">{elsewhere > 0 && <button className="btn" data-act="everything" onClick={() => setPick('all')}>{t.amSeeAll}</button>}{filtering && <button className="btn" data-act="clear" onClick={plain}>{t.amClear}</button>}</span>
+                  </div>
+                )}
+                {agents && found.length > 0 && elsewhere > 0 && found.length <= shown.length && (
+                  <p className="mp-else">{t.amElsewhere(elsewhere)} <button className="btn-text" data-act="everything" onClick={() => setPick('all')}>{t.amSeeAll}</button></p>
+                )}
+              </section>
+              {note}
+            </>
           )}
+        </div>
+      )}
 
-          {!agents && (
-            <section className="mp-sec" aria-hidden>
-              <div className="mp-sec-head"><span className="skel sk-h" /></div>
-              <div className="mp-grid">{[0, 1, 2, 3, 4, 5, 6, 7].map((i) => <CardSkel key={i} />)}</div>
-            </section>
-          )}
-
-          {blocks.map((g) => <TierBlock key={g.tier} tier={g.tier} list={g.agents} act={act} />)}
-
-          {filtering && found.length > 0 && (
-            <section className="mp-sec" aria-label={t.amFound(found.length)}>
-              <div className="mp-sec-head"><h2 className="mp-h2">{t.amFound(found.length)}</h2></div>
-              <CardGrid list={found.map((x) => x.a)} all act={act} tagOf={tierTag} />
-            </section>
-          )}
-          {agents && filtering && !found.length && (
-            <div className="mp-none"><Icon name="search" size={22} /><b>{t.mpNone}</b><button className="btn" onClick={clear}>{t.amClear}</button></div>
-          )}
-
-          <SharedMarket onOpen={onOpen} onHire={onHire} onBuild={onBuild} coin={board} q={needle} period={period} filtering={filtering} />
-          <p className="mp-note"><span>{t.amFoot}</span><AsOf at={at} t={t} /></p>
-        </>
+      {tab === 'people' && (
+        <div className="mp-panel" role="tabpanel" aria-labelledby="mp-tab-people">
+          <PeopleBoard coin={pickCoin === ALL ? null : pickCoin} period={period} onHire={onHire} onBuild={onBuild}
+            controls={<><CoinPills coins={coins} value={pickCoin} onChange={setCoin} all /><PeriodSwitch value={period} onChange={setPeriod} /></>} />
+          {note}
+        </div>
       )}
     </div>
   );

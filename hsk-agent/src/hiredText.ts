@@ -28,8 +28,13 @@ export function skipText(t: Strings, w: SkipWhy): string {
   return w.k === 'belowMa' ? t.skipBelowMa : w.k === 'tooSmall' ? t.skipTooSmall : t.skipOverMax(money(w.max));
 }
 
-/** The bar's short line: what the agent is doing now. */
-export function statusText(t: Strings, h: HiredAgent, now: number): string {
+/**
+ * The bar's short line: what the agent is doing now. An agent hired on the exchange says so first ("CEX · …"), so
+ * every list that shows this line tells the two apart; a list that shows the CEX tag itself uses `statusCore`.
+ */
+export const statusText = (t: Strings, h: HiredAgent, now: number): string => (h.venue === 'cex' ? `${t.cexTag} · ${statusCore(t, h, now)}` : statusCore(t, h, now));
+/** What the agent is doing now, without where it trades. */
+export function statusCore(t: Strings, h: HiredAgent, now: number): string {
   const st = statusOf(h, now);
   if (st === 'paused') return t.stPaused;
   if (st === 'done') return t.stDone;

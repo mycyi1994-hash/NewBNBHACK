@@ -18,6 +18,7 @@ import { recommend, type Level } from '../src/recommend.ts';
 import { STRINGS } from '../src/i18n.ts';
 import { LP_STRATEGIES, strategyPlan } from '../src/lpStrategies.ts';
 import { spreadRead, gapHistory, gapStats, POOL_FEE, TAKER_FEE } from '../src/spread.ts';
+import { fundingForModel } from '../src/carry.ts';
 import { onchainForModel, onchainView } from '../src/onchain.ts';
 import { aiFeed, AI_EVERY_MS, BAND, CUT, STEP } from '../src/aiPilot.ts';
 import type { AgentChange, MineSummary } from '../src/chatAgents.ts';
@@ -85,7 +86,7 @@ const tools: Anthropic.Beta.BetaTool[] = [
   },
   {
     name: 'get_spread',
-    description: 'The HSKSwap pool price against HashKey Global (Gate if HashKey Global does not answer) for HSK, ETH and BTC, with costs. vault: what the vault itself can do (it trades only on HSKSwap): buy cheaper there and sell back later, the round-trip cost, what is left if the pool rises to the exchange price, whether the record shows this pool closing a discount, and actionableNow. onlyWithAnExchangeAccount: the cross-venue net after the HSKSwap fee 0.3%, an assumed taker fee 0.1% and the pool price impact, which the vault cannot do. Use it for any question about arbitrage, spreads or the price gap. Say yes only for a coin with actionableNow true, and say plainly that the vault cannot sell on the exchange.',
+    description: 'The HSKSwap pool price against HashKey Global (Gate if HashKey Global does not answer) for HSK, ETH and BTC, with costs. vault: what the vault itself can do (it trades only on HSKSwap): buy cheaper there and sell back later, the round-trip cost, what is left if the pool rises to the exchange price, whether the record shows this pool closing a discount, and actionableNow. onlyWithAnExchangeAccount: the cross-venue net after the HSKSwap fee 0.3%, an assumed taker fee 0.1% and the pool price impact, which the vault cannot do. Use it for any question about arbitrage, spreads or the price gap. Say yes only for a coin with actionableNow true, and say plainly that the vault cannot sell on the exchange. funding: the HashKey Global perpetual funding rate now and over the last settlements (per day, per year, per $1,000) for a question about funding (펀비, 펀딩비); a rate below zero is a cost to the short, and Moa sends no exchange order yet.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
     strict: true,
   },
@@ -257,7 +258,7 @@ export async function spreadSnapshot() {
       last24h: { records: st.n, beatCrossVenueCosts: st.outside },
     };
   }));
-  return { coins, costs: { hskswapFeePct: POOL_FEE * 100, exchangeTakerFeePctAssumed: TAKER_FEE * 100, notCounted: 'moving funds between HSK Chain and the exchange (time and fees), the exchange order book, gas' }, rule: 'Answer "yes" only when a coin has vault.actionableNow true. Never present onlyWithAnExchangeAccount as something the vault can do.' };
+  return { coins, funding: await fundingForModel().catch(() => ({ unavailable: 'funding not readable now' })), costs: { hskswapFeePct: POOL_FEE * 100, exchangeTakerFeePctAssumed: TAKER_FEE * 100, notCounted: 'moving funds between HSK Chain and the exchange (time and fees), the exchange order book, gas' }, rule: 'Answer "yes" only when a coin has vault.actionableNow true. Never present onlyWithAnExchangeAccount as something the vault can do.' };
 }
 
 export type MoaStep = 'thinking' | 'market' | 'plan' | 'agents' | 'execute' | 'writing';

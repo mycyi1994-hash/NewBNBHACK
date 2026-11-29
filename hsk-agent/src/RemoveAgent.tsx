@@ -1,7 +1,8 @@
 // Deleting a hired agent, the same way from every place that offers it (the tab under the chart, the My agents
 // page, the status card in the chat): one confirmation, one removal. Any of them asks with `useRemoveAsk()(id)`;
 // the provider shows the question and, on yes, calls the app's one `onRemove` (which also takes an agent on auto
-// off the server). Deleting sells nothing, and the question says so: what the agent bought stays in the vault.
+// off the server). Deleting sells nothing, and the question says so: what the agent bought stays in the vault (or,
+// for an agent hired on the exchange, in the exchange account).
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { useT } from './i18n.ts';
 import { hiredName, qtyText } from './hiredText.ts';
@@ -36,10 +37,10 @@ export function RemoveProvider({ hired, onRemove, children }: { hired: HiredAgen
           <button className="btn danger rm-yes" onClick={confirm}>{t.mineRemove}</button>
         </>}>
           <div className="rm-body">
-            <p><b>{hiredName(t, h)}</b> · {t.mineRemoveBody}</p>
+            <p><b>{hiredName(t, h)}</b> · {h.venue === 'cex' ? t.rmBodyCex : t.mineRemoveBody}</p>
             <ul>
               <li>{t.rmSellsNothing}</li>
-              {held > 0 && <li className="rm-held">{t.rmHeld(`${qtyText(held)} ${h.asset}`)}</li>}
+              {held > 0 && <li className="rm-held">{(h.venue === 'cex' ? t.rmHeldCex : t.rmHeld)(`${qtyText(held)} ${h.asset}`)}</li>}
               {h.mode === 'auto' && <li className="rm-auto">{t.rmAuto}</li>}
             </ul>
           </div>

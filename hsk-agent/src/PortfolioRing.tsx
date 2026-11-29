@@ -16,13 +16,13 @@ import { coinSlices, totalPnl, type AgentRow, type PriceOf, type Slice } from '.
 /** Dollars with cents below $1,000 and thousands separators above. */
 export const usd = (v: number) => (Math.abs(v) < 0.005 ? '$0' : `$${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: Math.abs(v) >= 1000 ? 0 : 2, maximumFractionDigits: 2 })}`);
 export const signedUsd = (v: number) => `${v > 0.004 ? '+' : v < -0.004 ? '−' : ''}${usd(v)}`;
-const tone = (v?: number) => (v === undefined ? '' : v > 0.004 ? 'pos' : v < -0.004 ? 'neg' : '');
-const share = (f: number) => `${f >= 0.995 || f < 0.005 ? Math.round(f * 100) : (f * 100).toFixed(f < 0.1 ? 1 : 0)}%`;
+export const tone = (v?: number) => (v === undefined ? '' : v > 0.004 ? 'pos' : v < -0.004 ? 'neg' : '');
+export const share = (f: number) => `${f >= 0.995 || f < 0.005 ? Math.round(f * 100) : (f * 100).toFixed(f < 0.1 ? 1 : 0)}%`;
 
 const R = 84, SW = 16, C = 2 * Math.PI * R, GAP = 3;
 
-/** A donut of real slices. Hovering a slice (or its row) lifts it and the centre reads that slice instead of the total. */
-function Ring({ slices, active, onActive, running, children }: {
+/** A donut of real slices. Hovering a slice (or its row) lifts it and the centre reads that slice instead of the total. Also the ring of the My agents tab under the chart (MineDock.tsx). */
+export function Ring({ slices, active, onActive, running, children }: {
   slices: Slice[]; active: string | null; onActive: (k: string | null) => void; running: boolean; children: ReactNode;
 }) {
   const mask = useId().replace(/:/g, '');

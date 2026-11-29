@@ -1,13 +1,16 @@
 // Connecting a HashKey Global account with an API key: one full-width card, no props.
-// What it does today: the server checks the key with the exchange, keeps it sealed, and shows the account's
-// balances (server/cexKeys.ts, server/cexExchange.ts). Nothing is ordered on the exchange, and the card says so.
+// What it does: the server checks the key with the exchange, keeps it sealed, and shows the account's balances
+// (server/cexKeys.ts, server/cexExchange.ts). Connecting a key orders nothing. What the card says about orders
+// follows the server's switch (src/cexTrade.ts `useCexOn`): off, the default, it says none are sent; on, that they are
+// sent only after the wallet turns trading on itself, and that a key that should trade needs the trade permission.
 // The secret goes to Moa's server once, over the wallet session, and is never sent back: after connecting, this
 // component forgets what was typed and shows the key masked. Not logged in, or on a server that cannot keep a key
 // safely (a demo), the fields are disabled and nothing is sent.
-// The exchange's API cannot tell Moa what a key may do, so the card asks for a read-only key instead of claiming to
+// The exchange's API cannot tell Moa what a key may do, so the card says which key to make instead of claiming to
 // refuse others.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { authHeaders, useSession } from './account.ts';
+import { useCexOn } from './cexTrade.ts';
 import { useT, type Lang, type Strings } from './i18n.ts';
 import { Icon } from './Icons.tsx';
 import { CoinMark } from './CoinMark.tsx';
@@ -56,6 +59,9 @@ const when = (ms: number, lang: Lang) => new Intl.DateTimeFormat(lang === 'ko' ?
 export default function CexConnect() {
   const { t, lang } = useT();
   const token = useSession()?.token;
+  // What is true of exchange orders on this server; while it is not read, the card says what it always said.
+  const tradingOn = useCexOn();
+  const truth = tradingOn ? t.cxTruthOn : t.cxTruth;
   const [view, setView] = useState<View | null>(null);
   const [load, setLoad] = useState<'idle' | 'loading' | 'failed'>('idle');
   const [busy, setBusy] = useState<'connect' | 'refresh' | 'disconnect' | null>(null);
@@ -129,7 +135,7 @@ export default function CexConnect() {
                   <ul>{linked.balances.map((b) => <li key={b.asset}><CoinMark base={b.asset} /><span>{b.asset}</span><b>{showTotal(b.total)}</b></li>)}</ul>
                 ) : <p className="cex-note">{t.cxNoBal}</p>}
               </div>
-              <ul className="cex-notes"><li>{t.cxTruth}</li><li>{t.cxKept}</li></ul>
+              <ul className="cex-notes" data-trading={tradingOn ? 'on' : 'off'}><li>{truth}</li><li>{t.cxKept}</li></ul>
             </>
           )}
           {!linked.unreadable && failLine}
@@ -160,7 +166,7 @@ export default function CexConnect() {
             <button type="submit" className="btn-primary cex-go" disabled={!ready}>{busy === 'connect' ? <>{t.cxChecking}<WaitDots /></> : t.cxConnect}</button>
           </form>
           {failLine}
-          <ul className="cex-notes"><li><b>{t.cxAdvice}</b> {t.cxPerm}</li><li>{t.cxTruth}</li></ul>
+          <ul className="cex-notes" data-trading={tradingOn ? 'on' : 'off'}><li><b>{tradingOn ? t.cxAdviceOn : t.cxAdvice}</b> {tradingOn ? t.cxPermOn : t.cxPerm}</li><li>{truth}</li></ul>
         </div>
       )}
     </section>

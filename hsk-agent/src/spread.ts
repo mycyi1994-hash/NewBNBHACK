@@ -78,6 +78,8 @@ export interface Spread {
   roundTrip?: number; vaultNet?: number;
   /** A live read only: when the pool was read (ms), and the block its price was read at (it rides on that read). */
   at?: number; block?: number;
+  /** A live read only: the pool's depth as read, so a screen can cost another size (vaultTrip) without reading again. */
+  state?: PoolState;
 }
 
 /** The gap between HSKSwap and an exchange for one coin, with what is left of it after costs at each size. */
@@ -91,9 +93,35 @@ export function spreadOf(i: { asset: Asset; pool: number; exchange: number; venu
   const out: Spread = { asset: i.asset, pool: i.pool, exchange: i.exchange, venue: i.venue, gap, side, gross, fees, sizes: sizes.map((usd) => ({ usd, slip: slipAt(usd), net: netAt(usd) })) };
   if (i.state) {
     out.breakEven = breakEven(netAt);
-    if (side === 'poolCheap') { out.roundTrip = 2 * POOL_FEE + buySlip(i.state, REF_USD) + sellSlip(i.state, REF_USD); out.vaultNet = gross - out.roundTrip; }
+    const trip = side === 'poolCheap' ? vaultTrip({ side, gross }, i.state, REF_USD) : undefined;
+    if (trip) { out.roundTrip = trip.cost; out.vaultNet = trip.left; }
   }
   return out;
+}
+
+/**
+ * What the vault can do itself with `usd` (HSKSwap only): buy now and sell back there later. `cost` is the round trip
+ * (the pool fee twice and the price impact both ways at this size); `left` is what remains of the discount if the pool
+ * rises all the way to the exchange price. Both are shares of the amount. Undefined when the pool is not the cheaper
+ * side or its depth cannot carry the size. At REF_USD these are a spread's `roundTrip` and `vaultNet`.
+ */
+export function vaultTrip(s: Pick<Spread, 'side' | 'gross'>, state: PoolState, usd: number): { cost: number; left: number } | undefined {
+  if (s.side !== 'poolCheap' || !(usd > 0)) return undefined;
+  const cost = 2 * POOL_FEE + buySlip(state, usd) + sellSlip(state, usd);
+  return Number.isFinite(cost) ? { cost, left: s.gross - cost } : undefined;
+}
+
+/** The amounts the Arbitrage tab offers for a round trip. */
+export const TRIP_AMOUNTS = [10, 50, 100] as const;
+/**
+ * Those amounts for a vault that allows `cap` per trade (undefined: not known, or no limit): nothing above the limit,
+ * and the limit itself when it falls between or under them (a $5 limit offers $5; a $30 limit offers $10 and $30).
+ * A limit under $1 cannot trade at all, so the plain amounts stay and the screen names the limit beside them.
+ */
+export function tripAmounts(cap?: number): number[] {
+  if (cap === undefined || !(cap >= 1)) return [...TRIP_AMOUNTS];
+  const under = TRIP_AMOUNTS.filter((x) => x <= cap);
+  return cap < TRIP_AMOUNTS[TRIP_AMOUNTS.length - 1] && !under.includes(cap as 10) ? [...under, cap] : under;
 }
 
 /** The largest size where `net` is still above zero (net falls as the size grows). 0 when even $1 is not worth it. */
@@ -191,7 +219,7 @@ export function hunterRun(xs: GapPoint[]) {
     bench.push({ time: Math.floor(p.t / 1000), value: p.pool / p0 });
   }
   const span = pts.length > 1 ? pts[pts.length - 1].t - pts[0].t : 0;
-  return { pts, equity, bench, marks, exits, trades, maxDd, holding: qty > 0, reverted, inMarket: span ? inside / span : 0, span };
+  return { pts, equity, bench, marks, exits, trades, maxDd, holding: qty > 0, since: qty > 0 ? since : undefined, reverted, inMarket: span ? inside / span : 0, span };
 }
 
 export function hunterState(xs: GapPoint[]): HunterState {
@@ -204,7 +232,9 @@ export function hunterState(xs: GapPoint[]): HunterState {
  * The hunter as a market agent, so it is hired, asked and run like every other agent (position: in or out).
  * Its in/out comes from the records; with too little history its result numbers are zero, it is not hireable
  * (runnable false), and `hunterState` says it is still recording, which the screen shows instead of a result.
- * With a record but no buy in it there is no result to judge it by either: not hireable until it has bought once.
+ * Once the record is long enough it can be hired even with no buy in it yet: it then has no past result to judge it
+ * by, the screen says so, and the hire sheet asks for the same explicit tick a lab agent needs (agents.ts
+ * `needsLabConfirm`). Its trading rule is the same either way (hunterRun).
  */
 export function hunterAgent(asset: Asset, xs: GapPoint[]): Agent {
   const r = hunterRun(xs);
@@ -212,7 +242,7 @@ export function hunterAgent(asset: Asset, xs: GapPoint[]): Agent {
   const building = hunterState(xs).building;
   const endV = r.equity[r.equity.length - 1]?.value ?? 1, endB = r.bench[r.bench.length - 1]?.value ?? 1;
   return {
-    id: `spread-${asset}`, kind: 'position', rule: 'spread', style: 'revert', risk: 2, tier: 3, base: asset, runnable: !building && r.trades > 0, source: 'hashkey',
+    id: `spread-${asset}`, kind: 'position', rule: 'spread', style: 'revert', risk: 2, tier: 3, base: asset, runnable: !building, source: 'hashkey',
     fee: POOL_FEE, days: Math.max(1, Math.round(r.span / 86_400_000)), from: Math.floor((r.pts[0]?.t ?? Date.now()) / 1000), to: Math.floor((last?.t ?? Date.now()) / 1000),
     total: building ? 0 : endV - 1, hold: building ? 0 : endB - 1, maxDd: building ? 0 : r.maxDd, sharpe: 0, trades: r.trades, inMarket: r.inMarket,
     equity: building ? [] : r.equity, bench: building ? [] : r.bench, marks: r.marks, live: r.holding, mult: r.holding ? 1 : 0, price: last?.pool ?? 0,
@@ -250,7 +280,7 @@ export async function liveSpread(asset: Asset): Promise<Spread | null> {
   const r = await readNow(asset);
   const ref = r && refOf(r.point);
   if (!r || !ref) return null;
-  return { ...spreadOf({ asset, pool: r.point.pool, exchange: ref, venue: r.point.hk ? 'HashKey Global' : 'Gate', state: r.state }), at: r.point.t, ...(r.state.block ? { block: r.state.block } : {}) };
+  return { ...spreadOf({ asset, pool: r.point.pool, exchange: ref, venue: r.point.hk ? 'HashKey Global' : 'Gate', state: r.state }), at: r.point.t, ...(r.state.block ? { block: r.state.block } : {}), state: r.state };
 }
 
 /** Where the records come from: the server's own recorder in the server, its API in the browser. */
@@ -287,7 +317,7 @@ export function spreadBrief(xs: { s: Spread; reverted: boolean }[], lang: 'en' |
   const tail = ko
     ? '금고는 HSKSwap에서만 사고팔아요. 거래소로 옮겨 파는 건 할 수 없고, 그 시간과 비용도 계산에 없어요.'
     : 'Your vault buys and sells only on HSKSwap. It cannot move coins to the exchange and sell there; that time and cost are not counted.';
-  const act = can.length ? (ko ? '이걸 대신 해 주는 스프레드 헌터가 트레이드 화면의 스프레드 탭에 있어요.' : 'The Spread Hunter on the trade screen’s Spread tab does this for you.') : '';
+  const act = can.length ? (ko ? '이걸 대신 해 주는 스프레드 헌터가 트레이드 화면의 아비트라지 탭에 있어요.' : 'The Spread Hunter on the trade screen’s Arbitrage tab does this for you.') : '';
   return [head, ...lines, tail, act].filter(Boolean).join('\n');
 }
 

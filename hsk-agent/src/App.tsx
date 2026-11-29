@@ -19,6 +19,7 @@ import AccountButton from './Account.tsx';
 import { authHeaders, logOut, useSession } from './account.ts';
 import Builder, { type BuildDraft } from './Builder.tsx';
 import Agents from './Agents.tsx';
+import { openMarket, useMarketStart } from './marketStart.ts';
 import MyAgents from './MyAgents.tsx';
 import MyAgentsBar from './MyAgentsBar.tsx';
 import MineDock from './MineDock.tsx';
@@ -26,6 +27,11 @@ import type { LpPlan } from './lp.ts';
 import MoaFeed, { type MoaAsk, type MoaContext, type MoaInject } from './MoaFeed.tsx';
 import HireSheet, { type HireTarget } from './HireSheet.tsx';
 import { RemoveProvider } from './RemoveAgent.tsx';
+import ComboSheet, { type ComboHire } from './ComboSheet.tsx';
+import { CexStartProvider, soloTarget } from './cexStart.tsx';
+import { BoardLinksProvider, type BoardLinks, type MoreRequest } from './Horizons.tsx';
+import { catalogFor } from './horizons.ts';
+import type { ComboPart } from './recommend.ts';
 import { agentById, type Agent } from './agents.ts';
 import { allAgents } from './agentsClient.ts';
 import type { Asset, Every } from './intent.ts';
@@ -71,16 +77,19 @@ function useVault() {
   const s = useSession();
   const token = s?.token;
   const [v, setV] = useState<VaultInfo | null>(null);
+  /** The last read did not come back as a vault's state (no answer, or an error instead of one): for the screens that must not show it as a demo or a zero. */
+  const [failed, setFailed] = useState(false);
   const [make, setMake] = useState<{ for: string; busy: boolean; error?: string } | null>(null);
   const load = useCallback(() => {
     fetch('/api/vault', { headers: authHeaders() }).then((r) => r.json()).then((j: VaultInfo) => {
       // The server no longer knows this session (it expired, or the server restarted with a new secret).
       if (token && j.signedIn === false) logOut();
       setV(j);
+      setFailed(typeof j?.configured !== 'boolean');
       // One failed check (the server restarting, the network) keeps what was known instead of flipping to "demo".
-    }).catch(() => setV((had) => had ?? { configured: false }));
+    }).catch(() => { setFailed(true); setV((had) => had ?? { configured: false }); });
   }, [token]);
-  useEffect(() => { setV(null); load(); const t = setInterval(load, 30_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { setV(null); setFailed(false); load(); const t = setInterval(load, 30_000); return () => clearInterval(t); }, [load]);
   const create = useCallback((address: string) => {
     setMake({ for: address, busy: true });
     fetch('/api/vault/create', { method: 'POST', headers: { 'content-type': 'application/json', ...authHeaders() }, body: '{}' })
@@ -93,7 +102,7 @@ function useVault() {
   }, [address, v, make, create]);
   const mine = make && make.for === address ? make : null;
   const vault: VaultInfo | null = v && !v.configured && mine ? { ...v, making: mine.busy, makeError: mine.error } : v;
-  return { vault, reloadVault: load, retryVault: () => { if (address) create(address); } };
+  return { vault, vaultFailed: failed, reloadVault: load, retryVault: () => { if (address) create(address); } };
 }
 
 /** A clock that ticks, so time-based states ("bought today", "next buy") move on their own. */
@@ -182,7 +191,7 @@ function Shell() {
   const toast = useToast();
   const [view, setView] = useState<View>(() => urlView() ?? 'trade');
   const quotes = useQuotes();
-  const { vault, reloadVault, retryVault } = useVault();
+  const { vault, vaultFailed, reloadVault, retryVault } = useVault();
   const { hired, add, update, remove } = useHired();
   const { execs, record } = useExecutions();
   const now = useNow(30_000);
@@ -211,6 +220,12 @@ function Shell() {
     if (window.matchMedia(NARROW).matches) setMoaOpen(false);
   };
   const [sheet, setSheet] = useState<HireTarget | null>(null);
+  // The recommended mix: its own sheet, and (on a vault that needs the wallet per agent) the parts still to hire one by one.
+  const [combo, setCombo] = useState<ComboPart[] | null>(null);
+  const [queue, setQueue] = useState<{ rest: ComboHire[]; of: number } | null>(null);
+  // "더 보러가기" under the chart: what the market was last asked to open on (horizon, coin, side), until the market
+  // is opened plainly again. The market page takes it as its start filter (see `onMore` below).
+  const [marketAsk, setMarketAsk] = useState<MoreRequest | null>(null);
   // A share link (/?agent=<id>) opens that shared agent's card over whatever screen is first.
   const [linked, setLinked] = useState<string | null>(() => linkedId(window.location.search));
   const closeLink = () => { setLinked(null); try { window.history.replaceState(null, '', window.location.pathname); } catch { /* the address stays */ } };
@@ -226,12 +241,16 @@ function Shell() {
   // Leaving the trade screen forgets its market, so coming back never reports the one from the visit before.
   const go = (v: View) => {
     if (v !== 'trade') setTradeCtx({ label: '' });
+    // The market opens plain unless "더 보러가기" asks for a horizon and coin right after this (onMore).
+    if (v === 'agents') setMarketAsk(null);
     // Leaving a page opened by address drops the address, so a reload lands where the user is.
     if (urlView() && v !== urlView()) { try { window.history.replaceState(null, '', window.location.pathname); } catch { /* the address stays */ } }
     // The screens cross-fade briefly (motion.tsx); going to the screen already open is not a move.
     if (v === view) { window.scrollTo(0, 0); return; }
     move(() => { setView(v); window.scrollTo(0, 0); }, { scope: 'screen' });
   };
+  // The agent market opened from elsewhere on a tab, with a filter (`openMarket` in src/marketStart.ts).
+  const marketStart = useMarketStart(() => go('agents'));
   const tell = (x: MoaAsk) => setInject({ ...x, n: ++injectN.current });
   const attention = () => { if (window.matchMedia(NARROW).matches) setMoaOpen(true); };
   /** Opening the liquidity studio also starts Moa's walk-through; closing it ends the plan. */
@@ -271,7 +290,7 @@ function Shell() {
     if (!a) return undefined;
     // Moa AI asks for nothing until the server's AI is on and has set a target.
     if (a.ai && a.target === undefined) return undefined;
-    return agentSignal(a);
+    return agentSignal(a, h);
   };
   const maxTradeUsd = vault?.configured && vault.maxTradeUsdt ? Number(vault.maxTradeUsdt) : undefined;
 
@@ -279,7 +298,7 @@ function Shell() {
   useEffect(() => {
     const at = Date.now();
     for (const h of hired) {
-      if (h.mode === 'auto') continue;   // the server runs these, app open or not
+      if (h.mode === 'auto' || h.venue === 'cex') continue;   // the server runs these, app open or not (an exchange agent is never run from here: this loop asks the vault)
       const s = signalOf(h);
       if (!s) continue;
       const d = decide(h, s, at, { maxTradeUsd });
@@ -301,6 +320,7 @@ function Shell() {
     const h = hiredRef.current.find((x) => x.id === id);
     const o = h?.pending;
     if (!h || !o || o.id !== orderId || sendingRef.current.has(orderId)) return;
+    if (h.venue === 'cex') return;   // an exchange agent's orders are the server's alone; nothing of it goes to the vault
     setSending((cur) => new Set(cur).add(orderId));
     const amount = o.side === 'buy' ? o.usd ?? 0 : o.qty ?? 0;
     const enName = h.source.type === 'market' ? agentName(STRINGS.en, h.source) : STRINGS.en.customName(h.asset);
@@ -348,6 +368,8 @@ function Shell() {
   const pushAuto = (h: HiredAgent) => {
     void autoPut(h).then((r) => {
       if (r.ok) return;
+      // An exchange agent cannot fall back to asking (asking is for vault orders): it is paused, and says so.
+      if (h.venue === 'cex') { update(h.id, (x) => (x.paused ? x : { ...x, paused: true, log: [...x.log, { at: Date.now(), k: 'paused' }] })); toast(t.cwAutoFailed); return; }
       update(h.id, (x) => ({ ...x, mode: 'ask' }));
       toast(r.why === 'noVault' || r.why === 'login' ? t.hsAutoLogin : t.autoFailed);
     });
@@ -425,7 +447,28 @@ function Shell() {
     return 'done';
   };
 
-  /** The hire sheet's button: the only place a hired agent is created; its amounts change through applyEdit. */
+  /**
+   * A market agent becomes a hired agent: the only place one is created. The hire sheet's button calls it for one
+   * agent, and the mix's sheet for each of its parts. `quiet`: the caller says it once for all of them.
+   * `choice.venue === 'cex'` (the hire sheet's exchange mode) makes it an agent on the HashKey exchange: the same
+   * record with `venue: 'cex'`, always on auto, run by the server with the owner's own exchange key.
+   */
+  const hireAgent = (a: Agent, choice: HireChoice, quiet = false): HiredAgent => {
+    const at = Date.now();
+    const v = { perBuyUsd: choice.perBuyUsd, budgetUsd: choice.budgetUsd };
+    setExtra((cur) => ({ ...cur, [a.id]: a }));
+    const h: HiredAgent = { id: choice.id ?? newId(), createdAt: at, source: { type: 'market', agentId: a.id, kind: a.kind, rule: a.rule, base: a.base }, asset: a.base as Asset, ...v, mode: choice.mode, ...(choice.venue === 'cex' ? { venue: 'cex' as const } : {}), spec: a.made, paused: false, fired: [], fills: [], log: [{ at, k: 'hired', to: v }] };
+    // Someone else's agent: who made it and their fee travel with it, and the server counts the hire.
+    if (a.shared) { h.shared = { id: a.shared.id, creator: a.shared.creator, ...(a.shared.nick ? { nick: a.shared.nick } : {}), feeBps: a.shared.feeBps }; if (session) void countHire(a.shared.id); }
+    add(h);
+    if (choice.mode === 'auto') pushAuto(h);
+    if (!quiet) { toast(t.hiredSay(hiredName(t, h))); tell({ kind: 'hired', hiredId: h.id }); }
+    return h;
+  };
+  /** The agent's mark travels from the sheet to where "My agents" lives (sidebar, or the tab on a phone). */
+  const flyHome = () => flyTo(document.querySelector('.modal .hire-who .face, .modal .hire-ai .aip-badge, .modal .mixs-part .face'), [...document.querySelectorAll('[data-fly="mine"]')].find((el) => el.getClientRects().length > 0) ?? null);
+
+  /** The hire sheet's button: a new agent through hireAgent (or a plan made in the chat); an edit through applyEdit. */
   const confirmSheet = (choice: HireChoice) => {
     if (!sheet) return;
     const at = Date.now();
@@ -433,26 +476,62 @@ function Shell() {
     const mode = choice.mode;
     if (sheet.kind === 'edit') {
       applyEdit(sheet.hired, choice);
+    } else if (sheet.kind === 'agent') {
+      flyHome();
+      hireAgent(sheet.agent, choice);
     } else {
-      let h: HiredAgent;
-      if (sheet.kind === 'agent') {
-        const a = sheet.agent;
-        setExtra((cur) => ({ ...cur, [a.id]: a }));
-        h = { id: choice.id ?? newId(), createdAt: at, source: { type: 'market', agentId: a.id, kind: a.kind, rule: a.rule, base: a.base }, asset: a.base as Asset, ...v, mode, spec: a.made, paused: false, fired: [], fills: [], log: [{ at, k: 'hired', to: v }] };
-        // Someone else's agent: who made it and their fee travel with it, and the server counts the hire.
-        if (a.shared) { h.shared = { id: a.shared.id, creator: a.shared.creator, ...(a.shared.nick ? { nick: a.shared.nick } : {}), feeBps: a.shared.feeBps }; if (session) void countHire(a.shared.id); }
-      } else {
-        const first = sheet.plan.steps.find((s) => 'asset' in s) as { asset?: Asset } | undefined;
-        h = { id: choice.id ?? newId(), createdAt: at, source: { type: 'custom', goal: sheet.goal, plan: sheet.plan }, asset: first?.asset ?? 'HSK', ...v, mode, paused: false, fired: [], fills: [], log: [{ at, k: 'hired', to: v }] };
-      }
+      const first = sheet.plan.steps.find((s) => 'asset' in s) as { asset?: Asset } | undefined;
+      const h: HiredAgent = { id: choice.id ?? newId(), createdAt: at, source: { type: 'custom', goal: sheet.goal, plan: sheet.plan }, asset: first?.asset ?? 'HSK', ...v, mode, paused: false, fired: [], fills: [], log: [{ at, k: 'hired', to: v }] };
       add(h);
-      // The agent's mark travels from the sheet to where "My agents" lives (sidebar, or the tab on a phone).
-      flyTo(document.querySelector('.modal .hire-who .face, .modal .hire-ai .aip-badge'), [...document.querySelectorAll('[data-fly="mine"]')].find((el) => el.getClientRects().length > 0) ?? null);
+      flyHome();
       if (mode === 'auto') pushAuto(h);
       toast(t.hiredSay(hiredName(t, h)));
       tell({ kind: 'hired', hiredId: h.id });
     }
+    // A mix being hired one by one: the next part's sheet opens, with its share of the budget.
+    const next = sheet.kind === 'agent' ? queue?.rest[0] : undefined;
+    if (queue && next) { setQueue({ ...queue, rest: queue.rest.slice(1) }); setSheet({ kind: 'agent', agent: next.part.agent, budgetUsd: next.amounts.budgetUsd }); return; }
+    setQueue(null);
     setSheet(null);
+  };
+  /** The hire sheet closed without a yes. In the middle of a mix, the parts not hired yet are let go, and it says how far it got. */
+  const closeSheet = () => {
+    if (queue) { toast(t.cbStopped(queue.of - queue.rest.length - 1, queue.of)); setQueue(null); }
+    setSheet(null);
+  };
+
+  /** The mix's Confirm: every part through hireAgent, each asking first; said once. */
+  const hireCombo = (hires: ComboHire[]) => {
+    flyHome();
+    const made = hires.map(({ part, amounts }) => hireAgent(part.agent, { ...amounts, mode: 'ask' }, true));
+    setCombo(null);
+    toast(t.cbDone(made.length));
+    tell({ kind: 'note', text: t.cbSaid(made.map((h) => hiredName(t, h)).join(', ')) });
+  };
+  /** The mix on a vault that asks the wallet per agent: the ordinary hire sheet for each part in turn. */
+  const hireComboOneByOne = (hires: ComboHire[]) => {
+    setCombo(null);
+    const [first, ...rest] = hires;
+    if (!first) return;
+    setQueue({ rest, of: hires.length });
+    setSheet({ kind: 'agent', agent: first.part.agent, budgetUsd: first.amounts.budgetUsd });
+  };
+  /**
+   * "더 보러가기" under the chart: go to the agent market and keep what was asked for. The market page is to open on
+   * it: `marketAsk` is `{ horizon, coin, side }`, for the `Agents` component's start filter (`startFilter={marketAsk}`
+   * with its marketplace tab), also when that page is already on screen. Until the page takes it, the link opens the
+   * market as it is.
+   */
+  const onMore = (ask: MoreRequest) => {
+    // The market page opens on its marketplace tab with this filter (src/marketStart.ts); `marketAsk` records the ask.
+    openMarket({ tab: 'market', filter: { horizon: ask.horizon, coin: ask.coin, venue: ask.side } });
+    setMarketAsk(ask);
+    if (window.matchMedia(NARROW).matches) setMoaOpen(false);
+  };
+  const board: BoardLinks = {
+    more: onMore,
+    count: (ask) => (agents ? catalogFor(agents, ask.side, ask.coin, ask.horizon).length : undefined),
+    combo: setCombo,
   };
 
   const ctx: MoaContext = view === 'trade' ? tradeCtx : view === 'agents' ? { label: t.ctxMarket } : view === 'build' ? { label: t.ctxBuild } : { label: t.ctxMine };
@@ -464,16 +543,20 @@ function Shell() {
 
   return (
     <RemoveProvider hired={hired} onRemove={removeHired}>
+    <CexStartProvider onHire={(a) => setSheet({ kind: 'agent', agent: a })} onCombo={setCombo} onStartOnExchange={(req) => setSheet({ kind: 'agent', agent: req.agent, venue: req.venue })}>
+    <BoardLinksProvider value={board}>
     <div className={`app${moaOpen ? ' moa-open' : ''}${navMini ? ' nav-mini' : ''}`}>
       <Sidebar view={view} go={go} hired={hired} vault={vault} onOpenHired={(id) => tell({ kind: 'status', hiredId: id })} />
-      <main className="main">
+      {/* data-market-ask: what "더 보러가기" asked the market to open on (side:coin:horizon), while the market is on screen. */}
+      <main className="main" data-market-ask={view === 'agents' && marketAsk ? `${marketAsk.side}:${marketAsk.coin}:${marketAsk.horizon}` : undefined}>
         <Topbar title={title} vault={vault} onMenu={() => setNavMini((v) => !v)} onReload={reloadVault} onRetryVault={retryVault} />
         {/* On the trade screen the agents have their own tab under the chart, with the numbers; elsewhere, the bar. */}
         {view !== 'trade' && <MyAgentsBar hired={hired} quotes={quotes} now={now} sending={sending}
           onOpen={(id) => tell({ kind: 'status', hiredId: id })} onPause={pause} onResume={resume} />}
         {view === 'trade' && <Trade quotes={quotes} show={show} hired={hired} focus={fillFocus} lp={{ plan: lp, setPlan: openLp, vault, say: (text) => tell({ kind: 'note', text }) }}
-          mine={{ count: hired.length, asks, node: <MineDock hired={hired} quotes={quotes} vault={vault} now={now} sending={sending} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onEdit={(id) => { const h = hired.find((x) => x.id === id); if (h) setSheet({ kind: 'edit', hired: h }); }} onPause={pause} onResume={resume} /> }} onContext={setTradeCtx} onAsk={askMoaAbout} onBuild={(coin) => openBuilder({ coin })} onHire={(a) => setSheet({ kind: 'agent', agent: a })} />}
-        {view === 'agents' && <Agents agents={agents} at={agentsAt} failed={agentsFailed && !agents} onRetry={() => setAgentsTry((n) => n + 1)} onHire={(a) => setSheet({ kind: 'agent', agent: a })} onOpen={openBacktest} onRecommend={() => tell({ kind: 'recommend' })} onBuild={() => openBuilder({})} />}
+          mine={{ count: hired.length, asks, node: <MineDock hired={hired} quotes={quotes} vault={vault} vaultFailed={vaultFailed} now={now} sending={sending} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onEdit={(id) => { const h = hired.find((x) => x.id === id); if (h) setSheet({ kind: 'edit', hired: h }); }} onPause={pause} onResume={resume} onChart={openFill} onAll={() => go('mine')} onReloadVault={reloadVault} /> }} onContext={setTradeCtx} onAsk={askMoaAbout} onBuild={(coin) => openBuilder({ coin })} onHire={(a) => setSheet({ kind: 'agent', agent: a })} />}
+        {view === 'agents' && <Agents agents={agents} at={agentsAt} failed={agentsFailed && !agents} onRetry={() => setAgentsTry((n) => n + 1)} onHire={(a) => setSheet({ kind: 'agent', agent: a })} onOpen={openBacktest} onRecommend={() => tell({ kind: 'recommend' })} onBuild={() => openBuilder({})}
+          {...marketStart} onArbitrage={() => go('trade')} />}
         {view === 'build' && <Builder draft={build} onOpen={openBacktest} />}
         {view === 'vault' && <VaultView address={new URLSearchParams(window.location.search).get('vault')} quotes={quotes} />}
         {view === 'trust' && <Trust quotes={quotes} />}
@@ -501,8 +584,11 @@ function Shell() {
       )}
       <TabBar view={view} go={go} count={hired.length} asks={asks} onMoa={() => setMoaOpen((v) => !v)} />
       {linked && !sheet && <SharedLink id={linked} onClose={closeLink} onOpen={(a) => { closeLink(); openBacktest(a); }} onHire={(a) => { closeLink(); setSheet({ kind: 'agent', agent: a }); }} />}
-      {sheet && <HireSheet target={sheet} vault={vault} onClose={() => setSheet(null)} onConfirm={confirmSheet} onReloadVault={reloadVault} />}
+      {sheet && <HireSheet key={sheet.kind === 'agent' ? `${sheet.agent.id}${sheet.venue ?? ''}` : sheet.kind} target={sheet} vault={vault} onClose={closeSheet} onConfirm={confirmSheet} onReloadVault={reloadVault} />}
+      {combo && !sheet && <ComboSheet parts={combo} vault={vault} onClose={() => setCombo(null)} onConfirm={hireCombo} onOneByOne={hireComboOneByOne} />}
     </div>
+    </BoardLinksProvider>
+    </CexStartProvider>
     </RemoveProvider>
   );
 }
@@ -516,7 +602,10 @@ export default function App() {
     <LangContext.Provider value={{ lang, t, setLang }}>
       <ToastProvider>
         {/* ?cexcard: the exchange-key card alone, for its screen tests (tests/ui/cex.test.mjs) */}
-        {new URLSearchParams(window.location.search).has('cexcard') ? <main className="cex-solo"><CexConnect /></main> : <Shell />}
+        {new URLSearchParams(window.location.search).has('cexcard') ? <main className="cex-solo"><CexConnect /></main>
+          /* ?cexstart=arb2:ETH: the exchange start flow alone, for its screen tests (tests/ui/cexstart.test.mjs) */
+          : soloTarget(new URLSearchParams(window.location.search).get('cexstart')) ? <CexStartProvider open={soloTarget(new URLSearchParams(window.location.search).get('cexstart'))!} onHire={() => undefined} onCombo={() => undefined}><main className="cex-solo" /></CexStartProvider>
+          : <Shell />}
       </ToastProvider>
     </LangContext.Provider>
   );

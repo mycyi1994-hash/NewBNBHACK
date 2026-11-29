@@ -1,18 +1,15 @@
-// How an agent did, said the same way everywhere (market card, list rows, chat card, detail):
+// How an agent did, said the same way everywhere (market card, the rows under the chart, chat card, detail):
 //  - the hero is the agent's OWN result as money ("100만원 → 93만원"), with "그냥 보유 159만원" right under it;
 //    never a difference between two returns as a headline;
 //  - one period for the whole page (3달 / 1년 / 3년), chosen once and remembered;
 //  - three marks for "did it beat just holding" over 3달, 1년, 3년: ▲ ahead, = about even (within 1 point), ▼ behind.
 // The numbers come from each agent's own equity and holding curves; nothing is filled in. A period longer than the
 // agent's record shows "—".
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
-import { Face } from './AgentCard.tsx';
-import { CoinMark } from './CoinMark.tsx';
-import { markColor } from './Mark.tsx';
+import { useEffect, useState } from 'react';
 import { LIST_TIERS, byMerit, periodResult, tierOf, type Agent, type ListTier, type Period } from './agents.ts';
 import { useT, type Strings } from './i18n.ts';
 import { lineKind, stakeOf, verdictOf, vsHold, won, type Verdict } from './vsHold.ts';
-import { CountTo, Reveal, SlidePill } from './motion.tsx';
+import { CountTo, SlidePill } from './motion.tsx';
 
 export type PeriodDays = 90 | 365 | 1095;
 export const PERIODS: PeriodDays[] = [90, 365, 1095];
@@ -75,8 +72,13 @@ export function PeriodMarks({ a, active }: { a: Agent; active?: PeriodDays }) {
  * ahead of holding but still down is grey and says "8만원 덜 잃음".
  */
 export function VsHold({ r }: { r: { total: number; hold: number } }) {
+  const { lang } = useT();
+  return <VsBadge v={vsHold(lang, r)} />;
+}
+/** The same badge from amounts worked out elsewhere (the recommended mix adds its parts up): one rule for the colour. */
+export function VsBadge({ v: { verdict: v, diff, down, up } }: { v: { verdict: Verdict; diff: number; down: boolean; up: boolean } }) {
   const { t, lang } = useT();
-  const { verdict: v, diff, down, up } = vsHold(lang, r), amt = won(lang, Math.abs(diff));
+  const amt = won(lang, Math.abs(diff));
   if (v === 'even') return <span className="pf-vs even">{t.pfVsEven}</span>;
   if (v === 'ahead' && down) return <span className="pf-vs ahead down">{t.pfVsLess(amt)}</span>;
   // Ahead of holding with the amount shown at what was put in ("100만원"): true, but not a gain, so not green.
@@ -97,23 +99,6 @@ export function MoneyHero({ a, period, size = 'md' }: { a: Agent; period: Period
       <b><CountTo value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /></b>
       <span className="pf-hold">{t.pfHold(won(lang, stake * (1 + r.hold)))}<VsHold r={r} /></span>
     </div>
-  );
-}
-
-/**
- * Just holding the coin, as a row in a list of agents: the benchmark every number in the list is read against.
- * With `note` (the list under the chart) it is a card like the agents beside it: the coin's mark, the name, that
- * one line, the amount.
- */
-export function HoldRow({ coin, a, period, note }: { coin: string; a: Agent | undefined; period: PeriodDays; note?: string }) {
-  const { t, lang } = useT();
-  const r = a && periodResult(a, period);
-  return (
-    <li className={`pf-holdrow${note ? ' card' : ''}`}>
-      {note && <CoinMark base={coin} big />}
-      <span className="pf-holdrow-name">{t.pfHoldName(coin)}{note && <small>{note}</small>}</span>
-      <span className="pf-holdrow-v">{r ? <CountTo className="end" value={stakeOf(lang) * (1 + r.hold)} format={(v) => won(lang, v)} /> : '—'}</span>
-    </li>
   );
 }
 
@@ -150,39 +135,14 @@ export function spanText(t: Strings, days: number): string {
 /**
  * The one line over a list where no agent earned "ahead": what the badges under it show for the period on screen,
  * then the label rule (the whole record, past luck), so the two cannot be read against each other. Nothing when
- * an agent did earn the label. It reads the open tiers only, the rows a person sees.
+ * an agent did earn the label. It reads the open tiers only, the rows a person sees (or `seen`, when given).
  */
-export function HoldLine({ groups, period, className }: { groups: { tier: ListTier; agents: Agent[] }[]; period: PeriodDays; className: string }) {
+export function HoldLine({ groups, period, className, seen }: { groups: { tier: ListTier; agents: Agent[] }[]; period: PeriodDays; className: string; /** The rows on screen, where the list is not laid out by tier (the columns under the chart). */ seen?: Agent[] }) {
   const { t, lang } = useT();
-  const rows = groups.filter((g) => !FOLDED.has(g.tier)).flatMap((g) => g.agents);
+  const rows = seen ?? groups.filter((g) => !FOLDED.has(g.tier)).flatMap((g) => g.agents);
   if (!rows.length || groups.some((g) => g.tier === 'ahead')) return null;
   const span = Math.max(...rows.map((a) => a.days));
   const vs = rows.map((a) => periodResult(a, period)).filter((r): r is Period => !!r).map((r) => vsHold(lang, r));
   const kind = lineKind(vs);
   return <p className={className} data-kind={kind}>{t.pfLine(kind, t.pfLong[period], spanText(t, span), period >= span - 30, span < 1065, groups.some((g) => g.tier === 'default'))}</p>;
-}
-
-/**
- * One agent as a list row: mark, name with a live dot, its one line, its own money for the period and how that
- * compares with just holding; the list ends with just holding as a row. No rank. `pending` shows the
- * row before its number is worked out, with only the number shimmering. When the row first comes into view its
- * amount counts up from what was put in and the badge lands after it; a change of period carries both.
- */
-export function AgentRow({ a, period, onOpen, hire, pending, scope = 'list', venue }: { a: Pick<Agent, 'rule' | 'base' | 'made' | 'live' | 'kind'> & Partial<Agent>; period: PeriodDays; onOpen?: () => void; hire?: ReactNode; pending?: boolean; /** Which list this row is in: its count-up plays once per list per page view. */ scope?: string; /** Where it trades (agents.ts `tradesOn`), when the list is split by it. */ venue?: string }) {
-  const { t, lang } = useT();
-  const r = !pending && a.equity && a.bench ? periodResult(a as Agent, period) : undefined;
-  const stake = stakeOf(lang);
-  return (
-    <Reveal as="li" className="ar-row" k={pending ? undefined : `${scope}-${a.id}`} dep={period} data-agent={a.id} data-venue={venue} style={{ '--fam': markColor(a.rule) } as CSSProperties}>
-      <button className="ar-open" onClick={onOpen} disabled={!onOpen}>
-        <Face rule={a.rule} base={a.base} size="md" />
-        <span className="ar-main">
-          <b>{a.made?.name ?? `${a.base} ${t.agNick[a.rule]}`}{a.live && a.kind === 'position' && <i className="ar-live" aria-label={t.frHolding} />}</b>
-          <small>{a.made ? '' : t.agPlain[a.rule]}</small>
-        </span>
-        <span className="ar-num">{pending ? <span className="skel ar-skel" /> : r ? <><CountTo className="end" value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /><VsHold r={r} /></> : <span>—</span>}</span>
-      </button>
-      {hire}
-    </Reveal>
-  );
 }

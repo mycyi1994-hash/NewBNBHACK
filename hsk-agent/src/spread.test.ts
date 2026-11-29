@@ -135,3 +135,78 @@ test('the brief says yes only for a trade the vault can make, and says what it c
   assert.match(spreadBrief([{ s: dear, reverted: true }], 'en'), /^Nothing your vault can act on/);
   assert.match(spreadBrief([], 'ko'), /읽지 못했어요/);
 });
+
+test('a hunter with a full record and no buy in it can be hired, and asks for the explicit tick; its rule is unchanged', async () => {
+  const { needsLabConfirm, unproven } = await import('./agents.ts');
+  // a day and a half of records in which the discount is never bigger than a round trip: nothing was bought
+  const quiet = day(-0.005);
+  const a = hunterAgent('BTC', quiet);
+  assert.equal(hunterState(quiet).building, false);
+  assert.equal(a.trades, 0);
+  assert.equal(a.runnable, true, 'hireable once the record is long enough, buy or no buy');
+  assert.equal(a.live, false, 'and it is out of the coin: hiring it buys nothing by itself');
+  assert.ok(unproven(a) && needsLabConfirm(a), 'no past result to judge it by: the hire sheet asks for the tick');
+  // with a buy in the record there is a result to show: no tick
+  const b = hunterAgent('BTC', day());
+  assert.ok(b.trades > 0 && b.runnable && !unproven(b) && !needsLabConfirm(b));
+  // a stale pool with a wide gap is hireable too, and still does not buy (the rule was not loosened)
+  const stale = hunterAgent('BTC', rec(48, () => 98, (h) => 100 + (h % 2)));
+  assert.ok(stale.runnable && stale.trades === 0 && stale.live === false);
+  // still recording: not hireable
+  assert.equal(hunterAgent('BTC', day().slice(0, 50)).runnable, false);
+});
+
+test('a round trip from the vault at any amount: the $100 numbers are the spread’s own, a smaller amount costs less', async () => {
+  const { vaultTrip, REF_USD } = await import('./spread.ts');
+  const cheap = spreadOf({ asset: 'BTC', pool: 98, exchange: 100, venue: 'HashKey Global', state: flat });
+  const at100 = vaultTrip(cheap, flat, REF_USD)!;
+  assert.equal(at100.cost, cheap.roundTrip);
+  assert.equal(at100.left, cheap.vaultNet);
+  const at10 = vaultTrip(cheap, flat, 10)!, at50 = vaultTrip(cheap, flat, 50)!;
+  assert.ok(at10.cost < at50.cost && at50.cost < at100.cost, 'price impact grows with the amount');
+  assert.ok(at10.cost > 2 * POOL_FEE, 'never under the pool fee twice');
+  assert.ok(Math.abs(at10.left - (cheap.gross - at10.cost)) < 1e-15);
+  assert.ok(Math.abs(at10.cost - (2 * POOL_FEE + buySlip(flat, 10) + sellSlip(flat, 10))) < 1e-15);
+  // the pool is the dearer side: nothing to buy, so no number
+  const dear = spreadOf({ asset: 'ETH', pool: 100.1, exchange: 100, venue: 'HashKey Global', state: flat });
+  assert.equal(vaultTrip(dear, flat, 100), undefined);
+  assert.equal(vaultTrip(cheap, flat, 0), undefined);
+  // a pool with no liquidity cannot carry the size: no number, never a made-up one
+  assert.equal(vaultTrip(cheap, { ...flat, liquidity: 0 }, 100), undefined);
+});
+
+test('the amounts offered stay inside what the vault allows per trade', async () => {
+  const { tripAmounts } = await import('./spread.ts');
+  assert.deepEqual(tripAmounts(), [10, 50, 100]);
+  assert.deepEqual(tripAmounts(500), [10, 50, 100]);
+  assert.deepEqual(tripAmounts(100), [10, 50, 100]);
+  assert.deepEqual(tripAmounts(50), [10, 50]);
+  assert.deepEqual(tripAmounts(30), [10, 30]);
+  assert.deepEqual(tripAmounts(5), [5], 'a $5 limit offers $5, not amounts the vault would refuse');
+  assert.deepEqual(tripAmounts(0.5), [10, 50, 100], 'a limit under $1 cannot trade: the plain amounts, with the limit named beside them');
+});
+
+test('a hired hunter never joins a hold half-way: it buys on the record’s next buy and sells when the record sells', async () => {
+  const { agentSignal, hunterIn } = await import('./runner.ts');
+  // the record: a dip that closes (proof), then a second dip at hour 20 that stays open to the end
+  const open = rec(21, (h) => 100 * (1 + ((h >= 10 && h < 11) || h >= 20 ? -0.02 : 0)));
+  const run = hunterRun(open);
+  assert.equal(run.holding, true);
+  assert.equal(run.since, T0 + 20 * H, 'the record says when it bought');
+  const a = hunterAgent('BTC', open);
+  const hire = (createdAt: number, fills: { at: number; side: 'buy' | 'sell'; usd: number; qty: number }[] = []) => ({ createdAt, fills });
+  // hired before the record's buy: in
+  assert.equal(hunterIn(a, hire(T0 + 19 * H)), true);
+  assert.deepEqual(agentSignal(a, hire(T0 + 19 * H)), { kind: 'position', live: true });
+  // hired half an hour into the hold, holding nothing: it waits for the next buy
+  assert.equal(hunterIn(a, hire(T0 + 20.5 * H)), false);
+  assert.deepEqual(agentSignal(a, hire(T0 + 20.5 * H)), { kind: 'position', live: false });
+  // ...but one that already holds the coin stays in until the record sells
+  assert.equal(hunterIn(a, hire(T0 + 20.5 * H, [{ at: T0 + 20.6 * H, side: 'buy', usd: 10, qty: 0.1 }])), true);
+  // the record sold (the pool came back): out, whoever holds
+  const closed = hunterAgent('BTC', day());
+  assert.equal(closed.live, false);
+  assert.equal(hunterIn(closed, hire(T0, [{ at: T0 + 20 * H, side: 'buy', usd: 10, qty: 0.1 }])), false);
+  // every other rule is as before: the hire does not change its signal
+  assert.deepEqual(agentSignal({ kind: 'position', live: true, mult: 1, price: 1, rule: 'trend200', marks: [] }, hire(T0 + 99 * H)), { kind: 'position', live: true });
+});

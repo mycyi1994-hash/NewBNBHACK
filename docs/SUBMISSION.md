@@ -44,7 +44,7 @@ transaction and what has and has not been done on mainnet.
 **Official HSK products used.** HSK Chain mainnet, HSKSwap (router, factory, three 0.30% pools, position manager),
 HashKey Global market data, the HSK Chain explorer. The README has a table with each address and how it was checked.
 
-**Tested.** 324 unit tests, 132 screen tests, fork tests against the real HSKSwap pools (69 + 51 + 53 + 35 + 23 checks), a fork
+**Tested.** 425 unit tests, 215 screen tests, fork tests against the real HSKSwap pools (69 + 51 + 53 + 35 + 23 + 19 + 19 checks), a fork
 fuzz test, 20 Foundry tests with invariants, Slither (no high finding). The contracts are open and **unaudited**.
 
 **Honest limits.** The README's status table says in bold what is not done yet.

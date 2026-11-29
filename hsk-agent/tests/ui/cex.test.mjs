@@ -35,10 +35,15 @@ async function card(size, lang, api = {}, { loggedIn = true } = {}) {
   page.on('pageerror', (e) => errors.push(e.message));
   const o = { page, errors, done: () => ctx.close() };
   const asked = [];
+  // The page's one read of the server's public switch for exchange orders (src/cexTrade.ts `cexSwitch`): it is about the
+  // server, not about a key or a wallet, so it is kept apart from what the card asks. It is answered "not there", which
+  // the card reads as off: everything below is the card on a server that sends no exchange orders.
+  const switchReads = [];
   await ctx.route('**/api/cex/**', async (route) => {
     const req = route.request();
     const name = new URL(req.url()).pathname.split('/').pop();
     const body = req.postData() ? JSON.parse(req.postData()) : undefined;
+    if (name === 'switch') { switchReads.push({ method: req.method(), body }); return route.fulfill({ status: 404, json: { error: 'not found' } }); }
     asked.push({ name, method: req.method(), body, auth: req.headers().authorization });
     let a = api[name];
     if (typeof a === 'function') a = await a(body);
@@ -58,7 +63,7 @@ async function card(size, lang, api = {}, { loggedIn = true } = {}) {
     const bad = await c.evaluate((el) => { const box = el.getBoundingClientRect(); return [...el.querySelectorAll('*')].filter((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && (r.left < box.left - 1 || r.right > box.right + 1); }).map((x) => x.className || x.tagName); });
     assert.deepEqual(bad, [], 'everything stays inside the card');
   };
-  return { ...o, c, asked, state, shot, fits };
+  return { ...o, c, asked, switchReads, state, shot, fits };
 }
 const fill = async (c) => { await c.locator('input[name="cex-api-key"]').fill(KEY); await c.locator('input[name="cex-api-secret"]').fill(SECRET); };
 const T = {
@@ -71,12 +76,13 @@ describe('the exchange-key card', () => {
     const t = T[lang], at = `${lang} ${size}`;
 
     test(`not logged in: one line, fields disabled, nothing asked (${at})`, async () => {
-      const { c, asked, state, shot, fits, errors, done } = await card(size, lang, {}, { loggedIn: false });
+      const { c, asked, switchReads, state, shot, fits, errors, done } = await card(size, lang, {}, { loggedIn: false });
       await state('login');
       assert.equal(await c.locator('.cex-title b').innerText(), t.title);
       assert.equal(await c.locator('.cex-lead').innerText(), t.login);
       assert.deepEqual(await c.locator('input, .cex-eye, .cex-go').evaluateAll((xs) => xs.map((x) => x.disabled)), [true, true, true, true]);
       assert.deepEqual(asked, [], 'no request without a login');
+      assert.deepEqual(switchReads, [{ method: 'GET', body: undefined }], 'but for the one public read of the server\'s switch, which carries nothing');
       await fits(); await shot('login');
       assert.deepEqual(errors, []);
       await done();

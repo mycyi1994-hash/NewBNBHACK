@@ -28,9 +28,8 @@ async function openLog(size, chain, storage = {}, feed = FIX.feed) {
     return answer === 'down' ? r.abort() : r.fulfill({ json: { jsonrpc: '2.0', id: body.id, result: answer === null ? null : { hash: FIX.tx, input: answer, blockNumber: '0x1d5ff73' } } });
   });
   await s.page.reload();
-  const row = s.page.locator('.tk-ai .ar-open').first();
+  const row = s.page.locator('.hz-row.ai .hz-open').first();
   await row.waitFor({ timeout: 90_000 });
-  await s.page.waitForFunction(() => !document.querySelector('.tk-ai .ar-open')?.disabled, null, { timeout: 30_000 });
   await row.click();
   await s.page.waitForSelector('.aip-log .aip-list li', { timeout: 30_000 });
   return { ...s, asked, rows: s.page.locator('.aip-log .aip-list li') };

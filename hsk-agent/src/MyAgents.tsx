@@ -11,7 +11,7 @@ import type { Execution } from './store.ts';
 import { useRemoveAsk } from './RemoveAgent.tsx';
 import { Icon, Spark } from './Icons.tsx';
 import { book, statusOf, type HiredAgent } from './runner.ts';
-import { eventLine, hiredName, money, moneyLine, qtyText, statusText } from './hiredText.ts';
+import { eventLine, hiredName, money, moneyLine, qtyText, statusCore } from './hiredText.ts';
 import type { Agent } from './agents.ts';
 import { agentName, Face, ruleLines } from './AgentCard.tsx';
 import { readLevel, recommend } from './recommend.ts';
@@ -72,10 +72,10 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
               <div className="slot-row">
                 <span className={`slot-face${r.running ? ' orbit' : ''}`}>{h.source.type === 'market' ? <Face rule={h.source.rule} base={h.source.base} /> : <Icon name="bot" size={22} />}</span>
                 <span className="slot-main">
-                  <span className="slot-name"><button className="tbl-link" onClick={() => onOpen(h.id)}>{hiredName(t, h)}</button>{h.mode === 'auto' && <span className="auto-tag">{t.autoBadge}</span>}</span>
+                  <span className="slot-name"><button className="tbl-link" onClick={() => onOpen(h.id)}>{hiredName(t, h)}</button>{/* An agent on the exchange is always run by the server: its one tag says where, in place of "auto". */}{h.venue === 'cex' ? <span className="cex-tag" title={t.cexTagTip}>{t.cexTag}</span> : h.mode === 'auto' && <span className="auto-tag">{t.autoBadge}</span>}</span>
                   <span className="state">
                     {r.running && <span className="run-pill on"><i aria-hidden />{t.runOn}</span>}
-                    <span className="state-text">{(!r.running || st === 'confirm') && <i className={`pf-dot ${st}`} aria-hidden />}{statusText(t, h, now)}</span>
+                    <span className="state-text">{(!r.running || st === 'confirm') && <i className={`pf-dot ${st}`} aria-hidden />}{statusCore(t, h, now)}</span>
                   </span>
                 </span>
                 <span className="slot-num slot-money">

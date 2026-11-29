@@ -6,8 +6,13 @@
 // the owner approves that fee here, one confirmation in the wallet; an older vault pays nothing and says so.
 // A lab agent asks for an explicit "hire it anyway" first (the logic team adds it as .hire-lab, .hire-lab-warn and
 // .hire-lab-ok; styled in styles.css).
+// The exchange mode (`venue: 'cex'` on the target, or an edit of an agent hired there): the same sheet, with the
+// vault's lines replaced by the exchange's. It trades on HashKey Global with the owner's own key, so there is no
+// vault session, limit or stop-loss to set and no wallet confirmation; the budget stays inside the wallet's own
+// exchange limits (read here from /api/cex/status); and the mode is fixed to what the server can run: on its own.
+// Where this server runs no auto agents, or the wallet's exchange trading is off, the sheet says so and hires nothing.
 import { useEffect, useMemo, useState } from 'react';
-import { isWeightRule, needsLabConfirm, rescoreAt, ruleReads, sourceReads, type Agent } from './agents.ts';
+import { isWeightRule, needsLabConfirm, rescoreAt, ruleReads, sourceReads, unproven, type Agent } from './agents.ts';
 import { pct } from './AgentCard.tsx';
 import { describe, scheduleOf, type Plan } from './intent.ts';
 import { useT } from './i18n.ts';
@@ -17,19 +22,23 @@ import { agentName, Face, ruleLines } from './AgentCard.tsx';
 import { feeOn, feeText } from './share.ts';
 import { approvedFee, setChainBudget, setCreatorFee } from './shareClient.ts';
 import { newId } from './runner.ts';
-import { whoText } from './Shared.tsx';
+import { sharedLabel, whoText } from './Shared.tsx';
 import { Icon } from './Icons.tsx';
 import { AiBadge } from './AiPanel.tsx';
 import { book, type Amounts, type HireChoice, type HiredAgent, type Mode } from './runner.ts';
 import { hiredName, money } from './hiredText.ts';
 import { setLimits, setSession, setStopLoss, type SendResult } from './account.ts';
 import { WaitDots } from './motion.tsx';
-import { BUDGET_STEPS, mayDouble, PER_STEPS, walletSteps } from './hireSteps.ts';
+import { BUDGET_STEPS, mayDouble, PER_STEPS, startAmounts, walletSteps } from './hireSteps.ts';
+import { readCexStatus, type CexStatus } from './cexStart.tsx';
+import { loadRunnerStatus } from './RunnerPanel.tsx';
 
 const AMOUNT = /^\d+(\.\d{1,6})?$/;
 
 export type HireTarget =
-  | { kind: 'agent'; agent: Agent }
+  /** `budgetUsd`: the budget to open the sheet on (a part of the recommended mix, hired one at a time). */
+  /** `venue: 'cex'`: hire it on the HashKey exchange (the sheet's exchange mode) instead of in the vault. */
+  | { kind: 'agent'; agent: Agent; budgetUsd?: number; venue?: 'cex' }
   | { kind: 'custom'; goal: string; plan: Plan }
   /** `to`: amounts to open the sheet on (a change Moa's chat proposed that the owner's wallet has to confirm here). */
   | { kind: 'edit'; hired: HiredAgent; to?: Amounts };
@@ -38,7 +47,7 @@ export type HireTarget =
 const PER = PER_STEPS, BUDGET = BUDGET_STEPS;
 
 /** A dollar amount: type any number, or step through the usual ones. */
-function Stepper({ id, value, options, onChange, label }: { id: string; value: number; options: number[]; onChange: (v: number) => void; label: string }) {
+export function Stepper({ id, value, options, onChange, label }: { id: string; value: number; options: number[]; onChange: (v: number) => void; label: string }) {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText((cur) => (Number(cur) === value ? cur : String(value))); }, [value]);
   const lower = [...options].reverse().find((o) => o < value), higher = options.find((o) => o > value);
@@ -67,8 +76,19 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   target: HireTarget; vault: VaultInfo | null; onClose: () => void; onConfirm: (v: HireChoice) => void; onReloadVault: () => void;
 }) {
   const { t, lang } = useT();
+  // On the exchange: the wallet's own exchange limits, and whether this server runs agents on their own at all.
+  const onCex = (target.kind === 'agent' && target.venue === 'cex') || (target.kind === 'edit' && target.hired.venue === 'cex');
+  const [cex, setCex] = useState<CexStatus | null | undefined>(undefined);
+  const [runs, setRuns] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (!onCex) return;
+    let alive = true;
+    void readCexStatus().then((s) => alive && setCex(s));
+    loadRunnerStatus().then((s) => alive && setRuns(s.runner.on), () => alive && setRuns(false));
+    return () => { alive = false; };
+  }, [onCex]);
   // The user's own per-trade limit on their vault, if they set one. Nothing caps the amount otherwise.
-  const maxTrade = vault?.configured && vault.maxTradeUsdt !== undefined ? Number(vault.maxTradeUsdt) : Infinity;
+  const maxTrade = !onCex && vault?.configured && vault.maxTradeUsdt !== undefined ? Number(vault.maxTradeUsdt) : Infinity;
   const start = useMemo<Amounts>(() => {
     if (target.kind === 'edit') return { perBuyUsd: target.hired.perBuyUsd, budgetUsd: target.hired.budgetUsd };
     if (target.kind === 'custom') {
@@ -77,14 +97,14 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
       const budget = acc?.kind === 'accumulate' ? scheduleOf(acc).totalUsd ?? acc.budgetUsd ?? per * 10 : per * 10;
       return { perBuyUsd: per, budgetUsd: Math.max(per, budget) };
     }
-    return { perBuyUsd: Math.min(10, maxTrade), budgetUsd: 100 };
+    return target.budgetUsd ? startAmounts(target.agent.rule, target.budgetUsd, maxTrade) : { perBuyUsd: Math.min(10, maxTrade), budgetUsd: 100 };
   }, [target, maxTrade]);
   const open = target.kind === 'edit' && target.to ? target.to : start;
   const [per, setPer] = useState(open.perBuyUsd);
   const [budget, setBudget] = useState(open.budgetUsd);
 
   const setPerKeep = (v: number) => { setPer(v); if (budget < v) setBudget(BUDGET.find((b) => b >= v) ?? v); };
-  const startMode: Mode = target.kind === 'edit' ? target.hired.mode : 'ask';
+  const startMode: Mode = onCex ? 'auto' : target.kind === 'edit' ? target.hired.mode : 'ask';
   const [mode, setMode] = useState<Mode>(startMode);
   const real = !!vault?.configured;
 
@@ -101,14 +121,14 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const stopOk = !stopOn || (/^\d+(\.\d{1,2})?$/.test(stop) && stopBps >= 100 && stopBps <= 9000);
   const auto = mode === 'auto';
   const wantDay = dayOn ? day : undefined;
-  const saveLimits = auto && real && wantDay !== vault?.maxDailyUsdt;
-  const saveStop = auto && real && stopBps !== (vault?.stopLossBps ?? 0);
+  const saveLimits = !onCex && auto && real && wantDay !== vault?.maxDailyUsdt;
+  const saveStop = !onCex && auto && real && stopBps !== (vault?.stopLossBps ?? 0);
   // The hired agent's id, known before hiring: on a version-3 vault its budget and its creator are set for this id.
   const [hiredId] = useState(() => (target.kind === 'edit' ? target.hired.id : newId()));
   // A shared agent's creator fee: what the owner already approved for this agent on this vault, read from the chain.
   const sh = target.kind === 'agent' ? target.agent.shared : target.kind === 'edit' ? target.hired.shared : undefined;
   const fee = sh?.feeBps ?? 0;
-  const feeVault = real && (vault?.version ?? 0) >= 3 && fee > 0 && !!vault?.vault;
+  const feeVault = !onCex && real && (vault?.version ?? 0) >= 3 && fee > 0 && !!vault?.vault;
   const [approved, setApproved] = useState<number | null | 'fail'>(null);
   useEffect(() => {
     if (!feeVault || !sh) return;
@@ -130,7 +150,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const sesPer = doublesFor(target) ? per * 2 : per;
   const sesMax = Math.max(sesPer, Number(ses?.maxTradeUsdt ?? 0), vault?.maxTradeUsdt !== undefined ? Number(vault.maxTradeUsdt) : 0);
   const need = walletSteps(vault, { coin, per: sesPer, budgetUsd: budget, budgetWas: target.kind === 'edit' ? start.budgetUsd : undefined });
-  const saveSession = need.session, saveBudget = need.budget;
+  const saveSession = !onCex && need.session, saveBudget = !onCex && need.budget;
   const [sesUntil] = useState(() => Math.floor(Date.now() / 1000) + 90 * 86_400);
   const pfee = vault?.platformFeeBps ?? 0;
   const steps = Number(saveSession) + Number(saveLimits) + Number(saveStop) + Number(saveFee) + Number(saveBudget);
@@ -148,11 +168,21 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const isAiRule = rule === 'aiPilot';
   const weighted = !!rule && (isWeightRule(rule) || isAiRule);
   // A weight agent has no per-buy amount (it is saved as its budget), so only its budget is checked.
-  const valid = per > 0 && (weighted || budget >= per) && (!auto || (real && dayOk && stopOk && !autoOff)) && !feeLoading && (!lab || labOk);
+  // On the exchange: the wallet's switch is on, the server runs agents, and the amounts fit the wallet's exchange limits.
+  const cexMine = cex?.mine;
+  const cexOverDay = !!cexMine && budget > cexMine.maxDayUsd, cexOverOrder = !!cexMine && !weighted && per > cexMine.maxOrderUsd;
+  const cexOk = !!cexMine?.on && cex?.trading === 'on' && runs === true && !cexOverDay && !cexOverOrder && !autoOff;
+  // A new hire opens inside those limits (an edit keeps what it had, and says so when that is over them).
+  useEffect(() => {
+    if (!cexMine || target.kind === 'edit') return;
+    setBudget((b) => Math.min(b, cexMine.maxDayUsd));
+    setPer((p) => Math.min(p, cexMine.maxOrderUsd, cexMine.maxDayUsd));
+  }, [cexMine?.maxDayUsd, cexMine?.maxOrderUsd]); // eslint-disable-line react-hooks/exhaustive-deps
+  const valid = per > 0 && (weighted || budget >= per) && (onCex ? cexOk : !auto || (real && dayOk && stopOk && !autoOff)) && !feeLoading && (!lab || labOk);
   // The agent's past results rescored at the budget chosen (price impact grows with size on a thin pool).
   const [atSize, setAtSize] = useState<{ usd: number; edge: number } | null>(null);
   useEffect(() => {
-    if (target.kind !== 'agent' || target.agent.kind !== 'position' || target.agent.ai) return;
+    if (onCex || target.kind !== 'agent' || target.agent.kind !== 'position' || target.agent.ai) return;   // the rescoring is the pool's price impact
     let alive = true;
     const usd = budget;
     const id = setTimeout(() => { void rescoreAt(target.agent, usd).then((x) => alive && x && setAtSize({ usd, edge: x.total - x.hold }), () => undefined); }, 300);
@@ -209,7 +239,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
       setBusy(0);
       onReloadVault();
     }
-    onConfirm({ perBuyUsd: weighted ? budget : per, budgetUsd: budget, mode, id: hiredId });
+    onConfirm({ perBuyUsd: weighted ? budget : per, budgetUsd: budget, mode, id: hiredId, ...(onCex ? { venue: 'cex' as const } : {}) });
   };
 
   return (
@@ -219,7 +249,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
         {busy ? <><WaitDots />{t.hsStep(busy, steps)}</> : editing ? t.hsSave : steps ? t.hsHireSave : t.hsHire}
       </button>
     </>}>
-      <div className="hire">
+      <div className="hire" data-venue={onCex ? 'cex' : 'dex'}>
         {rule && !isAiRule && (
           <div className="hire-who">
             <Face rule={rule} base={base} size="lg" />
@@ -238,12 +268,13 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
               <span className="hire-maker-ic" aria-hidden><Icon name="user" size={18} /></span>
               <span className="hire-maker-who"><small>{t.shWho}</small><b>{whoText(lang, sh)}</b></span>
             </div>
-            <span className="sh-label"><Icon name="info" size={14} />{t.shLabel}</span>
+            <span className="sh-label"><Icon name="info" size={14} />{sharedLabel(t, sh)}</span>
             <p className="hire-maker-fee">
               <b>{fee ? t.shFee(feeText(fee)) : t.shFeeNone}</b>
               {fee > 0 && <span>{t.shFeeLine(feeText(fee))} · {t.shFeeExample(money(per), money(feeOn(per, fee)))}</span>}
             </p>
-            {fee > 0 && (
+            {fee > 0 && onCex && <p className="hire-maker-st">{t.hsCexNoFee}</p>}
+            {fee > 0 && !onCex && (
               <p className={`hire-maker-st${real && !feeVault ? ' warn' : ''}`}>
                 {!real ? t.shFeeDemo : !feeVault ? t.shFeeOld : feeLoading ? t.shFeeChecking : saveFee ? t.shFeeAsk(feeText(fee)) : t.shFeeHave(feeText(typeof approved === 'number' ? approved : fee))}
                 {feeVault && <small>{t.shFeeLimit}</small>}
@@ -251,7 +282,18 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
             )}
           </section>
         )}
-        {reads && <p className="hire-reads"><Icon name="info" size={14} /><span>{t.hsReads[reads]} · {t.hsTradesOn}</span></p>}
+        {reads && <p className="hire-reads"><Icon name="info" size={14} /><span>{t.hsReads[reads]} · {onCex ? t.hsOnCex : t.hsTradesOn}</span></p>}
+        {onCex && (
+          <section className="hire-cex" role="note" data-ready={cexOk}>
+            <b><span className="cex-tag">{t.cexTag}</span>{t.hsCexBeta}</b>
+            <p>{cexMine ? t.hsCexCaps(money(cexMine.maxOrderUsd), money(cexMine.maxDayUsd)) : cex === undefined ? '…' : t.hsCexUnread}</p>
+            <p>{t.hsCexAuto}</p>
+            {cex !== undefined && cexMine && !(cexMine.on && cex?.trading === 'on') && <p className="warn" role="alert">{t.hsCexOff}</p>}
+            {runs === false && <p className="warn" role="alert">{t.hsCexNoRunner}</p>}
+            {cexOverDay && <p className="warn" role="alert">{t.hsCexOverDay(money(cexMine!.maxDayUsd))}</p>}
+            {cexOverOrder && <p className="warn" role="alert">{t.hsCexOverOrder(money(cexMine!.maxOrderUsd))}</p>}
+          </section>
+        )}
         <div className={weighted ? 'hire-one' : 'hire-two'}>
           {!weighted && <label className="field" htmlFor="hire-per">
             <span>{t.hsPer}</span>
@@ -268,7 +310,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
         {doubles && <p className="hire-sub">{t.hsDouble(money(Math.min(per * 2, maxTrade)))}</p>}
         {editing && <p className="hire-sub">{t.hsSpent(money(book(target.hired).spent))}</p>}
 
-        <div className="field">
+        {!onCex && <div className="field">
           <span>{t.hsMode}</span>
           <div className="hire-modes" role="radiogroup" aria-label={t.hsMode}>
             {(['ask', 'auto'] as Mode[]).map((m) => (
@@ -279,9 +321,10 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
           </div>
           {auto && !real && why !== 'wait' && <p className="hire-sub warn">{t.hsAutoLogin}</p>}
           {isAiRule && autoOff && <p className="hire-sub warn">{t.aiHireOff}</p>}
-        </div>
+        </div>}
+        {onCex && isAiRule && autoOff && <p className="hire-sub warn">{t.aiHireOff}</p>}
 
-        {auto && real && (
+        {auto && real && !onCex && (
           <section className="hire-safe">
             <header><b>{t.hsSafety}</b><small>{t.hsSafetySub}</small></header>
             <div className="hire-safe-row">
@@ -309,19 +352,19 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
           </div>
         )}
         {error && <p className="hire-sub warn">{error}</p>}
-        {real && (vault?.version ?? 0) >= 3 && (
+        {real && !onCex && (vault?.version ?? 0) >= 3 && (
           <p className="hire-sub">{saveSession ? t.hsSessionNew(new Date(sesUntil * 1000).toLocaleDateString(lang === 'ko' ? 'ko-KR' : 'en-US'), money(sesMax)) : ses ? t.hsSessionOk(new Date(ses.until * 1000).toLocaleDateString(lang === 'ko' ? 'ko-KR' : 'en-US')) : ''}</p>
         )}
-        {pfee > 0 && <p className="hire-sub">{t.hsPlatformFee(feeText(pfee), money(feeOn(per, pfee)))}</p>}
+        {pfee > 0 && !onCex && <p className="hire-sub">{t.hsPlatformFee(feeText(pfee), money(feeOn(per, pfee)))}</p>}
         {lab && (
           <label className="hire-lab">
-            <span className="hire-lab-warn">{t.tierLabWarn}</span>
+            <span className="hire-lab-warn">{target.kind === 'agent' && unproven(target.agent) ? t.sxUnproven : t.tierLabWarn}</span>
             <span className="hire-lab-ok"><input type="checkbox" checked={labOk} onChange={(e) => setLabOk(e.target.checked)} />{t.tierLabConfirm}</span>
           </label>
         )}
-        <ul className="hire-checks">{t.hsChecks.map((c) => <li key={c}><Icon name="check" size={16} />{c}</li>)}</ul>
+        <ul className="hire-checks">{(onCex ? t.hsCexChecks : t.hsChecks).map((c) => <li key={c}><Icon name="check" size={16} />{c}</li>)}</ul>
         <p className="hire-trust"><a href="?trust" target="_blank" rel="noreferrer">{t.navTrust} ↗</a></p>
-        {(why === 'login' || why === 'off') && <p className="hire-note demo">{why === 'login' ? t.hsLogin : t.hsDemo}</p>}
+        {!onCex && (why === 'login' || why === 'off') && <p className="hire-note demo">{why === 'login' ? t.hsLogin : t.hsDemo}</p>}
       </div>
     </Modal>
   );

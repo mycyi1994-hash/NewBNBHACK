@@ -2,6 +2,7 @@
 // buttons step through, and which changes on the vault (each one confirmation in the owner's wallet) an agent's
 // amounts need. The sheet uses these itself; Moa's chat reads them to know whether a change of amounts can be saved
 // at once or has to go through the sheet, where the wallet is asked.
+import { isWeightRule, type RuleId } from './agents.ts';
 import type { VaultInfo } from './parts.tsx';
 import type { Amounts, HiredAgent } from './runner.ts';
 
@@ -37,4 +38,14 @@ export const mayDouble = (rule?: string) => rule === 'smart' || rule === 'rsiDca
 export function editSteps(vault: VaultInfo | null, h: Pick<HiredAgent, 'asset' | 'budgetUsd' | 'source'>, to: Amounts, now = Date.now()): WalletSteps {
   const twice = h.source.type === 'market' && mayDouble(h.source.rule);
   return walletSteps(vault, { coin: h.asset, per: twice ? to.perBuyUsd * 2 : to.perBuyUsd, budgetUsd: to.budgetUsd, budgetWas: h.budgetUsd }, now);
+}
+
+/**
+ * The amounts a new hire starts with for a budget, as the hire sheet saves them: an agent that holds a share of its
+ * budget (a weight rule, Moa AI) has no per-buy amount, so it is saved as the budget; the others buy $10 at a time,
+ * or less when the budget or the vault's per-trade limit is smaller.
+ */
+export function startAmounts(rule: RuleId, budgetUsd: number, maxTradeUsd = Infinity): Amounts {
+  const weighted = isWeightRule(rule) || rule === 'aiPilot';
+  return { perBuyUsd: weighted ? budgetUsd : Math.min(10, maxTradeUsd, budgetUsd), budgetUsd };
 }

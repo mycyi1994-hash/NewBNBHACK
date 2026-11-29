@@ -5,10 +5,12 @@
 // It also carries out any stop-loss that is due on a vault it knows about; the vault decides whether one applies.
 // A daily spending limit and a stop-loss on the vault are recommended in the hire sheet and are the owner's choice:
 // the agent's own budget is the only cap this runner applies by itself.
+// An agent hired on the exchange (`venue: 'cex'`) is decided the same way, but its order goes to HashKey Global with
+// its owner's own key, through the bounded orders of server/cexTrade.ts, and only while that is switched on.
 import { agentById, ruleInterval, scoreMadeLive, SIGNAL_MARKETS } from '../src/agents.ts';
 import { intervalOf } from '../src/spec.ts';
 import { loadQuotes, type Quote } from '../src/market.ts';
-import { agentSignal, book, chainNote, decide, newId, settle, type HiredAgent, type Order, type Signal, type SkipWhy } from '../src/runner.ts';
+import { agentSignal, book, chainNote, decide, newId, settle, type HiredAgent, type Order, type Outcome, type Signal, type SkipWhy } from '../src/runner.ts';
 import type { Asset } from '../src/intent.ts';
 import type { Address } from 'viem';
 import { executeTrade, forOwner, stopOut, vaultLook, type CreatorRef, type ExecConfig, type TradeResult } from './executor.ts';
@@ -24,6 +26,15 @@ export interface Deps {
   signal(h: HiredAgent): Promise<Signal | undefined>;
   trade(owner: string, req: { asset: Asset; side: 'buy' | 'sell'; amount: number; note: string; creator?: CreatorRef; agent?: string }): Promise<TradeResult>;
   stop(owner: string, asset: Asset): Promise<{ ok: true; txHash: string; explorerUrl: string; amountOut: string } | { ok: false; reason: string }>;
+  /**
+   * The exchange, for agents hired there (`venue: 'cex'`): why this wallet cannot trade there now (or nothing), the
+   * most one order may be, and the order itself (server/cexTrade.ts). Without it such agents are skipped.
+   */
+  cex?: {
+    off(owner: string): string | undefined;
+    maxOrderUsd(owner: string): number;
+    trade(owner: string, req: { asset: Asset; side: 'buy' | 'sell'; amount: number; agent?: string }): Promise<Outcome & { unknown?: true }>;
+  };
 }
 
 /**
@@ -33,6 +44,8 @@ export interface Deps {
  */
 export type AgentCheck =
   | { at: number; k: 'paused'; why?: 'moved' }
+  /** An agent hired on the exchange that cannot trade there now; `cex` says why (the server's or the wallet's switch is off, no key). */
+  | { at: number; k: 'paused'; why: 'cex'; cex: string }
   | { at: number; k: 'vaultPaused' | 'noRule' }
   | { at: number; k: 'noSignal'; error: string }
   | { at: number; k: 'idle'; signal: Signal }
@@ -61,7 +74,7 @@ export function autoBlock(v: { configured: boolean }): 'noVault' | undefined {
  * owner had already paused are left alone. Returns the ids it paused.
  */
 export function pauseForMove(store: AutoStore, owner: string, now = Date.now()): string[] {
-  const mine = store.list(owner).filter((h) => h.mode === 'auto' && !h.paused);
+  const mine = store.list(owner).filter((h) => h.mode === 'auto' && !h.paused && h.venue !== 'cex');
   for (const h of mine) store.put(owner, { ...h, paused: true, pausedWhy: 'moved', log: [...h.log, { at: now, k: 'paused' }] });
   return mine.map((h) => h.id);
 }
@@ -89,8 +102,10 @@ export async function tick(store: AutoStore, deps: Deps, now = Date.now(), state
     const look = looks[i];
     if ('error' in look) { out.push(`${owner}: vault not readable (${look.error})`); state?.owners.set(owner.toLowerCase(), { at: now, error: `vault not readable: ${look.error}` }); continue; }
     const v = look.v;
-    state?.owners.set(owner.toLowerCase(), { at: now, ...(v.configured ? {} : { error: 'no vault' }) });
-    if (!v.configured) continue;
+    // A wallet with no vault is still looked at when it has agents on the exchange: those need none.
+    const cexOnly = !v.configured && store.list(owner).some((h) => h.venue === 'cex');
+    state?.owners.set(owner.toLowerCase(), { at: now, ...(v.configured || cexOnly ? {} : { error: 'no vault' }) });
+    if (!v.configured && !cexOnly) continue;
 
     // A stop-loss that is due, on any coin this vault holds. The sale takes the whole holding, so every auto agent
     // on that coin gets its share of it on its books.
@@ -100,7 +115,7 @@ export async function tick(store: AutoStore, deps: Deps, now = Date.now(), state
       const r = await deps.stop(owner, asset);
       out.push(`${owner}: stop-loss on ${held.symbol}: ${r.ok ? r.txHash : r.reason}`);
       if (!r.ok) continue;
-      const mine = store.list(owner).filter((h) => h.asset === asset && book(h).qty > 0);
+      const mine = store.list(owner).filter((h) => h.asset === asset && h.venue !== 'cex' && book(h).qty > 0);
       const total = mine.reduce((sum, h) => sum + book(h).qty, 0);
       for (const h of mine) {
         const qty = book(h).qty;
@@ -117,25 +132,34 @@ export async function tick(store: AutoStore, deps: Deps, now = Date.now(), state
     for (const h of store.list(owner)) {
       if (h.mode !== 'auto') continue;
       if (h.paused) { seen(h.id, { at: now, k: 'paused', ...(h.pausedWhy ? { why: h.pausedWhy } : {}) }); continue; }
-      if (v.paused) { seen(h.id, { at: now, k: 'vaultPaused' }); continue; }
+      // An agent hired on the exchange trades there with its owner's key, never in the vault. While it cannot (the
+      // server's switch or the wallet's is off, no key), it is skipped and the status says why.
+      const cex = h.venue === 'cex' ? deps.cex : undefined;
+      if (h.venue === 'cex') { const off = cex ? cex.off(owner) : 'serverOff'; if (off) { seen(h.id, { at: now, k: 'paused', why: 'cex', cex: off }); continue; } }
+      else if (!v.configured) continue;
+      else if (v.paused) { seen(h.id, { at: now, k: 'vaultPaused' }); continue; }
       let s: Signal | undefined;
       try { s = await deps.signal(h); } catch (e) { out.push(`${owner}/${h.id}: no signal (${msg(e)})`); seen(h.id, { at: now, k: 'noSignal', error: msg(e) }); continue; }
       if (!s) { seen(h.id, { at: now, k: 'noRule' }); continue; }
-      const d = decide({ ...h, pending: undefined }, s, now, { maxTradeUsd: v.maxTradeUsdt !== undefined ? Number(v.maxTradeUsdt) : undefined });
+      const d = decide({ ...h, pending: undefined }, s, now, { maxTradeUsd: cex ? cex.maxOrderUsd(owner) : v.maxTradeUsdt !== undefined ? Number(v.maxTradeUsdt) : undefined });
       if (d.type === 'skip') { seen(h.id, { at: now, k: 'skip', signal: s, why: d.why }); store.put(owner, { ...h, lastRunAt: now, log: [...h.log, { at: now, k: 'skipped', why: d.why }] }); continue; }
       if (d.type === 'idle') { seen(h.id, { at: now, k: 'idle', signal: s }); if (d.clearDeclined) store.put(owner, { ...h, declined: undefined }); continue; }
       if (d.type !== 'order') continue;
       const o: Order = { ...d.order, id: newId(), at: now };
       // Never ask the vault to sell more of a coin than it holds (the owner may have withdrawn some).
       const inVault = Number((v.holdings ?? []).find((x) => ASSET_OF[x.symbol] === h.asset)?.amount ?? 0);
-      const amount = o.side === 'buy' ? o.usd ?? 0 : Math.min(o.qty ?? 0, inVault);
+      const amount = o.side === 'buy' ? o.usd ?? 0 : cex ? o.qty ?? 0 : Math.min(o.qty ?? 0, inVault);
       const asked: HiredAgent = { ...h, log: [...h.log, { at: now, k: 'asked', order: o }] };
       // A shared agent names its creator (set by the server from its own record when the agent was put on auto).
       const creator = h.shared ? { address: h.shared.creator as Address, feeBps: h.shared.feeBps } : undefined;
-      const r: TradeResult = amount > 0 ? await deps.trade(owner, { asset: h.asset, side: o.side, amount, note: chainNote(nameOf(h), o.why, 'auto', o.journal?.hash), creator, agent: h.id }) : { ok: false, reason: 'The vault holds none of this coin.' };
+      const r: Outcome & { unknown?: true } = !(amount > 0) ? { ok: false, reason: 'The vault holds none of this coin.' }
+        : cex ? await cex.trade(owner, { asset: h.asset, side: o.side, amount, agent: h.id })
+          : await deps.trade(owner, { asset: h.asset, side: o.side, amount, note: chainNote(nameOf(h), o.why, 'auto', o.journal?.hash), creator, agent: h.id });
       seen(h.id, { at: now, k: 'order', signal: s, side: o.side, amount, ok: r.ok, ...(r.ok ? { tx: r.txHash } : { error: r.reason }) });
-      store.put(owner, settle(asked, o, r, now));
-      out.push(`${owner}/${h.id}: ${o.side} ${amount} ${h.asset}: ${r.ok ? r.txHash : r.reason}`);
+      const after = settle(asked, o, r, now);
+      // An exchange order whose outcome is not known: the agent's books may be wrong, so it stops until its owner has looked.
+      store.put(owner, !r.ok && r.unknown ? { ...after, paused: true, log: [...after.log, { at: now, k: 'paused' }] } : after);
+      out.push(`${owner}/${h.id}: ${o.side} ${amount} ${h.asset}${cex ? ' on the exchange' : ''}: ${r.ok ? r.txHash ?? 'filled' : r.reason}`);
     }
   }
   // Not one vault could be read: the chain is not answering, and the pass says so instead of looking fine.
@@ -174,7 +198,10 @@ async function liveSignal(h: HiredAgent): Promise<Signal | undefined> {
     return { kind: 'custom', price: q?.pool };
   }
   const id = h.spec ? `made:${JSON.stringify([h.spec.market, intervalOf(h.spec), h.spec.buy, h.spec.sell])}` : h.source.agentId;
-  const hit = cache.get(id);
+  // The spread hunter reads this server's own gap record (no network), which moves every five minutes, and its
+  // answer depends on when this one was hired (it never joins a hold half-way): read each time, never from the cache.
+  const hunter = h.source.rule === 'spread';
+  const hit = hunter ? undefined : cache.get(id);
   if (hit && Date.now() - hit.at < signalTtl(h)) return hit.signal;
   let a;
   if (h.spec) {
@@ -186,9 +213,9 @@ async function liveSignal(h: HiredAgent): Promise<Signal | undefined> {
   if (!a) return undefined;
   // Moa AI is followed only while the server's AI is on and has set a target; otherwise its agents do nothing.
   if (a.ai && a.target === undefined) return undefined;
-  const signal: Signal = agentSignal(a);
+  const signal: Signal = agentSignal(a, h);
   // Moa AI's target is read from this server's own record each time (no network), so a new decision is seen at once.
-  if (!a.ai) cache.set(id, { at: Date.now(), signal });
+  if (!a.ai && !hunter) cache.set(id, { at: Date.now(), signal });
   return signal;
 }
 

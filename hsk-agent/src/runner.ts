@@ -31,7 +31,8 @@ export interface Fill { at: number; side: Side; usd: number; qty: number; txHash
 export interface Amounts { perBuyUsd: number; budgetUsd: number }
 /** What the hire sheet hands back: the amounts and how the agent should work. */
 /** `id`: the hired agent's id, chosen before hiring so the vault's per-agent settings (budget, creator) can name it. */
-export interface HireChoice extends Amounts { mode: Mode; id?: string }
+/** `venue`: 'cex' when the hire sheet was opened for the exchange (then the mode is always 'auto'). */
+export interface HireChoice extends Amounts { mode: Mode; id?: string; venue?: 'cex' }
 export type LogEvent =
   | { at: number; k: 'hired'; to: Amounts }
   | { at: number; k: 'asked'; order: Order }
@@ -56,6 +57,11 @@ export interface HiredAgent extends Amounts {
   source: Source;
   asset: Asset;
   mode: Mode;
+  /**
+   * Where it trades. Absent: on HSKSwap, from the owner's vault (every agent until now). 'cex': on HashKey Global,
+   * with the owner's own exchange key, through the server's bounded orders (server/cexTrade.ts); only on auto.
+   */
+  venue?: 'cex';
   /** The rule of an agent the user made, carried along so the server can run it without the browser. */
   spec?: MadeSpec;
   /** Someone else made it and shared it: who, and the fee they ask (paid by the vault only if its owner approved it). */
@@ -199,10 +205,23 @@ function decideWeight(h: HiredAgent, s: Extract<Signal, { kind: 'weight' }>, b: 
 }
 
 /** What an agent's backtest says to do now, as the runner reads it: a weight, in or out, or today's collect multiple. */
-export function agentSignal(a: Pick<Agent, 'kind' | 'live' | 'mult' | 'target' | 'band' | 'price' | 'decision'>): Signal {
+export function agentSignal(a: Pick<Agent, 'kind' | 'live' | 'mult' | 'target' | 'band' | 'price' | 'decision'> & Partial<Pick<Agent, 'rule' | 'marks'>>, h?: Pick<HiredAgent, 'createdAt' | 'fills'>): Signal {
   if (a.kind === 'collect') return { kind: 'collect', mult: a.mult };
   const journaled = a.decision ? { decision: a.decision, price: a.price } : {};
-  return a.target !== undefined ? { kind: 'weight', target: a.target, band: a.band ?? 0.1, price: a.price, ...journaled } : { kind: 'position', live: a.live, ...journaled };
+  if (a.target !== undefined) return { kind: 'weight', target: a.target, band: a.band ?? 0.1, price: a.price, ...journaled };
+  return { kind: 'position', live: a.rule === 'spread' && h ? hunterIn(a, h) : a.live, ...journaled };
+}
+
+/**
+ * The spread hunter for one hire: in the coin only on a buy its record made after it was hired. A rule that follows a
+ * trend may join a trend that is already running; a discount that was bought an hour ago may be mostly gone, so the
+ * hunter never joins a hold half-way: it waits for the record's next buy. Once it holds, it sells when the record sells.
+ */
+export function hunterIn(a: Pick<Agent, 'live'> & Partial<Pick<Agent, 'marks'>>, h: Pick<HiredAgent, 'createdAt' | 'fills'>): boolean {
+  if (!a.live) return false;
+  if (book(h).qty > 0) return true;
+  const last = a.marks?.[a.marks.length - 1];
+  return !!last && last.side === 'buy' && last.time >= Math.floor(h.createdAt / 1000);
 }
 
 export type Status = 'paused' | 'confirm' | 'done' | 'working' | 'waiting';

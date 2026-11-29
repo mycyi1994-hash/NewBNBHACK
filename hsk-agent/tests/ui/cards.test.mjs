@@ -30,13 +30,21 @@ describe('cards and lists', () => {
     await done();
   });
 
-  test('the market groups agents by tier, says holding on every card, and shows no ranks', async () => {
+  test('the marketplace lists agents in tier order with the tier on each card, says holding on every card, and shows no ranks', async () => {
     const { page, errors, done } = await open('desktop');
     await go(page, 'agents');
     await page.locator('.mp-grid .mc:not(.mp-skel)').first().waitFor({ timeout: 90_000 });
-    const tiers = await page.locator('.mp-sec[data-tier]').evaluateAll((xs) => xs.map((x) => x.dataset.tier));
-    assert.ok(tiers.length >= 2, `tiers: ${tiers.join(', ')}`);
-    assert.deepEqual(tiers, ['ahead', 'calmer', 'classic', 'lab'].filter((x) => tiers.includes(x)), 'in Moa\'s order');
+    // (changed on purpose: the tiers are no longer sections of one page; the marketplace tab lists every agent in
+    // Moa's order, each card wearing its tier)
+    await page.locator('.mp-tabs [data-tab="market"]').click();
+    await page.locator('.mp-list .mc[data-agent]').first().waitFor({ timeout: 90_000 });
+    await page.selectOption('#mp-tier', 'all');
+    for (let i = 0; i < 40 && await page.locator('.mp-more').count(); i++) await page.locator('.mp-more').click();
+    const tiers = await page.locator('.mp-list .mc[data-agent] .mc-tag[data-tier]').evaluateAll((xs) => xs.map((x) => x.dataset.tier));
+    const seen = [...new Set(tiers)];
+    assert.ok(seen.length >= 2, `tiers: ${seen.join(', ')}`);
+    const ORDER = ['default', 'ahead', 'calmer', 'classic', 'lab'];
+    assert.deepEqual(tiers, [...tiers].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)), 'in Moa\'s order');
     const cards = page.locator('.mc[data-agent]');
     const n = await cards.count();
     assert.ok(n >= 3);
@@ -50,7 +58,7 @@ describe('cards and lists', () => {
   test('the detail view: three period cells, extra numbers closed under "More"', async () => {
     const { page, errors, done } = await open('desktop');
     await page.waitForSelector('.chart-card', { timeout: 30_000 });
-    const row = page.locator('.tk-agents .tk-tier .ar-open:not([disabled])').first();
+    const row = page.locator('.hz-col[data-horizon="long"] .hz-row[data-agent] .hz-open').first();
     await row.waitFor({ timeout: 90_000 });
     await row.click();
     await page.waitForSelector('.bt.v2', { timeout: 30_000 });

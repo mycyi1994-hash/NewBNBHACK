@@ -1,11 +1,10 @@
 // The panel under the chart. One screen does the whole job:
 //  - "Agents": first the switch between DEX strategies (everything Moa has: they trade on HSKSwap from the vault)
-//    and CEX strategies (the exchange: a card to connect an API key, and what does not work yet), with the period
-//    switch beside it. On the DEX side, top to bottom: Moa AI, Moa's default, the tiers (the classics and the lab
-//    folded), then the strategies that work on the pool itself (the spread hunter, the liquidity strategies).
-//    Every agent is one card of the same shape: mark, name, one line, its money, how that compares with holding,
-//    Hire. Same numbers as the agent market and Moa's cards. Picking one does not move money; it opens its
-//    backtest right here.
+//    and CEX strategies (the same catalog as it would run on the exchange; the key is asked for when one is
+//    started), with the period switch and what just holding would be beside it. Under that, four columns
+//    (src/Horizons.tsx): 장기, 중기, 단기 and the recommended mix. A column shows a few rows and ends with
+//    "더 보러가기", so the panel does not scroll on. Same numbers as the agent market and Moa's cards. Picking a
+//    row does not move money; it opens its backtest right here.
 //  - "Backtest": what that agent would have done: the result against just holding, its curve among the others,
 //    and every buy and sell (the chart above shows the same buys and sells on the candles). One year by default,
 //    so agents compare like for like; "All history" reruns it over everything the exchange has.
@@ -16,7 +15,7 @@ import type { Asset } from './intent.ts';
 import type * as cex from './cex.ts';
 import { SENSITIVITY_USD } from './fills.ts';
 import { marketAgents } from './agentsClient.ts';
-import { holdoutDays, POSITION_RULES, isRetired, pickDays, byMerit, byVenue, tradesOn, DEMOTED, rescoreAt, rescore, PROOF, type Agent, type Mark, type Venue } from './agents.ts';
+import { holdoutDays, isDefault, pickDays, rescoreAt, rescore, PROOF, type Agent, type Mark, type Venue } from './agents.ts';
 import { TEMPLATES } from './spec.ts';
 import { useMade } from './madeStore.ts';
 import { agentName, condText, drop, pct, ruleLines, statePill, Face } from './AgentCard.tsx';
@@ -26,12 +25,14 @@ import { useT } from './i18n.ts';
 import { Icon, Spark } from './Icons.tsx';
 import { CountTo, go, MorphPaths, Reveal, SlidePill } from './motion.tsx';
 import type { Pt } from './tween.ts';
-import { StateBox } from './ui.tsx';
 import SpreadPanel from './SpreadPanel.tsx';
-import { AiRow } from './AiRow.tsx';
-import { AgentRow, AsOf, byTier, FOLDED, HoldLine, HoldRow, PERIODS, PeriodSwitch, periodResult, stakeOf, usePeriod, verdictOf, VERDICT_MARK, won, type ListTier, type PeriodDays } from './Perf.tsx';
-import { CexSide, PoolGroup, VenueSwitch } from './Venues.tsx';
+import { AsOf, PERIODS, PeriodSwitch, periodResult, stakeOf, usePeriod, verdictOf, VERDICT_MARK, won, type PeriodDays } from './Perf.tsx';
+import { VenueSwitch } from './Venues.tsx';
+import { useCexOn } from './cexTrade.ts';
+import HorizonBoard from './Horizons.tsx';
+import { byHorizon, HORIZONS, listedOn } from './horizons.ts';
 import OnchainPanel from './OnchainPanel.tsx';
+import { MineHostContext } from './MineDock.tsx';
 import { ASSETS } from './intent.ts';
 import { feeText } from './share.ts';
 import { whoText } from './Shared.tsx';
@@ -422,20 +423,6 @@ type Tab = 'mine' | 'top' | 'spread' | 'chain' | 'bt' | 'swaps';
 /** A person taking hold of a list: after any of these it is theirs to scroll. */
 const HANDS = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 
-/** While the list is worked out: the market's rules as real rows (name, one line), only the number shimmering. */
-function PendingRows({ coin, period }: { coin: string; period: PeriodDays }) {
-  const { t } = useT();
-  const rules = POSITION_RULES.filter((r) => !isRetired({ rule: r.id, base: coin }) && !DEMOTED.has(r.id)).slice(0, 6);
-  const [slow, setSlow] = useState(false);
-  useEffect(() => { const x = setTimeout(() => setSlow(true), 10_000); return () => clearTimeout(x); }, []);
-  return (
-    <>
-      <p className="tk-calc" role="status"><span className="spin" aria-hidden />{t.pfCalc(0, rules.length)}{slow && <em>{t.pfSlow}</em>}</p>
-      <ol className="tk-list">{rules.map((r) => <AgentRow key={r.id} a={{ rule: r.id, base: coin, live: false, kind: 'position' }} period={period} pending />)}</ol>
-    </>
-  );
-}
-
 export default function Dock({ venue, coin, list, failed, sel, shown, period, cursor = null, onRetry, onBuild, onSelect, onHire, onAsk, swaps, mine, mineCount = 0, mineAsks = 0, onLp, at }: {
   /** When the list was scored (ms, from the server's cache), for "5분 전 기준". */
   at?: number | null;
@@ -445,12 +432,14 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
   /** The replay's day, when one is open: the backtest then shows only what had happened by then. */
   cursor?: number | null;
   onSelect: (a: Agent | null) => void; onHire: (a: Agent) => void; onAsk: (a: Agent) => void; swaps?: ReactNode;
-  /** The user's hired agents as a table, how many there are, and how many wait for an answer. */
+  /** The user's hired agents (the tab draws its own screen when there are none), how many there are, and how many wait for an answer. */
   mine?: ReactNode; mineCount?: number; mineAsks?: number;
-  /** Open the liquidity studio (on the HSKSwap side) with a ready-made strategy. Missing for a coin with no pool. */
-  onLp?: (s: LpStrategy) => void;
+  /** Open the liquidity studio (on the HSKSwap side), with a ready-made strategy when one is given. Missing for a coin with no pool. */
+  onLp?: (s?: LpStrategy) => void;
 }) {
   const { t, lang } = useT();
+  // The line under the CEX side follows the server's switch for exchange orders (read once for the page).
+  const cexOn = useCexOn();
   // DEX strategies or CEX strategies: where an agent trades (agents.ts `tradesOn`). DEX first: it is the side that works.
   const [side, setSide] = useState<Venue>('dex');
   // Someone with agents sees how they are doing first; everyone else sees what the market offers.
@@ -464,36 +453,23 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
   // Picking an agent opens its backtest; closing it goes back to the list.
   useEffect(() => { setTab((cur) => (sel ? 'bt' : cur === 'bt' ? 'top' : cur)); }, [sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // One list, in Moa's order (agents.ts byMerit), by tier for the period on screen (src/Perf.tsx); the classics
-  // and the lab stay folded. The detail view steps through it in the same order.
-  const sides = useMemo(() => byVenue(list ?? []), [list]);
-  const all = useMemo(() => [...sides.dex].sort(byMerit), [sides]);
+  // What the side lists, column by column (horizons.ts): the detail view steps through it in the same order.
+  const all = useMemo(() => listedOn(side, list ?? []), [side, list]);
   const seamDay = shown?.seam ? new Date(shown.seam * 1000).toISOString().slice(0, 10) : '';
   const [pPeriod, setPPeriod] = usePeriod();
-  const tiered = useMemo(() => byTier(all), [all]);
-  const ranked = tiered.flatMap((g) => g.agents);
-  // Moa's default leads, beside Moa AI; the other tiers follow under the line that says how to read them.
-  const lead = tiered[0]?.tier === 'default' ? tiered[0] : null;
-  const rest = lead ? tiered.slice(1) : tiered;
-  const holdAgent = all.find((a) => periodResult(a, pPeriod));
+  const ranked = useMemo(() => { const cols = byHorizon(all); return HORIZONS.flatMap((h) => cols[h]); }, [all]);
+  // Just holding the coin over the period, said once, beside the period it is for.
+  const held = all.map((a) => periodResult(a, pPeriod)).find((r) => !!r);
   // Tabs fade through (motion.tsx go). Opening an agent carries its mark from its row to the detail view's title,
   // and closing carries it back to that row, with the list scrolled where it was.
   const body = useRef<HTMLDivElement>(null);
   const listAt = useRef(0);
-  // The folded tiers the user opened, for this market: they are still open when the detail view closes.
-  const [unfolded, setUnfolded] = useState<{ key: string; tiers: ListTier[] }>({ key: '', tiers: [] });
-  const marketKey = `${venue}-${coin}`;
-  const isOpen = (tier: ListTier) => unfolded.key === marketKey && unfolded.tiers.includes(tier);
-  const fold = (tier: ListTier, open: boolean) => setUnfolded((cur) => {
-    const had = cur.key === marketKey ? cur.tiers : [];
-    return had.includes(tier) === open ? cur : { key: marketKey, tiers: open ? [...had, tier] : had.filter((x) => x !== tier) };
-  });
   const pick = (next: Tab) => { if (next !== tab) go(() => setTab(next), { scope: 'dock' }); };
-  const rowOf = (id: string) => body.current?.querySelector(`[data-agent="${CSS.escape(id)}"] .ar-open .face`) ?? null;
+  const rowOf = (id: string) => body.current?.querySelector(`[data-agent="${CSS.escape(id)}"] .hz-open .face`) ?? null;
   const title = () => body.current?.querySelector('.dt-who .face') ?? null;
   const openAgent = (a: Agent) => { listAt.current = body.current?.scrollTop ?? 0; go(() => { onSelect(a); setTab('bt'); }, { scope: 'dock', from: rowOf(a.id), to: title }); };
   /**
-   * Put the list back where it was. Its top rows can still change height for a moment (Moa AI's row reads its feed
+   * Put the list back where it was. Its rows can still change height for a moment (Moa AI's row reads its feed
    * again), so the place is held until the list stops changing or the person scrolls it themselves.
    */
   const restoreList = () => {
@@ -513,20 +489,6 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
     go(() => { onSelect(null); setTab('top'); }, { scope: 'dock', from: tab === 'bt' ? title() : null, to: () => { restoreList(); return id ? rowOf(id) : null; } });
   };
   const note = tab === 'bt' && shown ? `${seamDay ? `${t.btSeam(seamDay)} ` : ''}${t.acFoot(`${(shown.fee * 100).toFixed(1)}%`, shown.days, shown.interval)}` : '';
-
-  /** One tier: its heading and one line, then its agents as cards, just holding last. The classics and the lab are folded. */
-  const tierBlock = (g: { tier: ListTier; agents: Agent[] }) => {
-    const rows = (
-      <ol className="tk-list stagger">
-        {g.agents.map((a) => <AgentRow key={a.id} a={a} period={pPeriod} scope={`dock-${venue}`} venue={tradesOn(a)} onOpen={() => openAgent(a)} hire={a.runnable ? <button className="btn-primary sm tk-hire" onClick={() => onHire(a)}>{t.acHire}</button> : <span className="tk-only">{t.wzSignalOnly}</span>} />)}
-        <HoldRow coin={coin} a={holdAgent} period={pPeriod} note={t.vnHoldNote} />
-      </ol>
-    );
-    const head = <><b data-tip={t.tierWhy[g.tier]}>{t.tierName[g.tier]}</b><small>{t.pfTierSub[g.tier]}</small></>;
-    return FOLDED.has(g.tier)
-      ? <details key={g.tier} className="tk-tier" open={isOpen(g.tier)} onToggle={(e) => fold(g.tier, e.currentTarget.open)}><summary className="tk-head">{head}<Icon name="down" size={14} /></summary>{rows}</details>
-      : <div key={g.tier} className="tk-tier"><header className="tk-head">{head}</header>{rows}</div>;
-  };
 
   return (
     <section className={`tdock venue-${venue}`} aria-label={t.mkTitle}>
@@ -553,40 +515,24 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
       </header>
 
       <div className="tdock-body" ref={body}>
-        {tab === 'mine' && (mineCount > 0 ? mine : (
-          <div className="md-empty">
-            <b>{t.mineEmpty}</b>
-            <p>{t.mdEmptySub}</p>
-            <button className="btn sm" onClick={() => pick('top')}>{t.mdSee}</button>
-          </div>
-        ))}
+        {/* My agents draws itself with agents and with none (MineDock.tsx); it is told the coin on screen, Moa's default for it and the way to the list. */}
+        {tab === 'mine' && mine && <MineHostContext.Provider value={{ coin, start: list ? list.find((a) => isDefault(a) && a.runnable) ?? null : failed ? null : undefined, onHire, onList: () => pick('top') }}>{mine}</MineHostContext.Provider>}
         {tab === 'top' && (
           <div className="tk" key={`top-${venue}-${coin}`} data-venue={side}>
-            {/* First the side, then the period the amounts are for: both stay in view while the list scrolls. */}
+            {/* First the side, then the period the amounts are for and what just holding would be: said once, for every row. */}
             <div className="vn-bar">
               <VenueSwitch value={side} onChange={setSide} />
-              {side === 'dex' && <div className="vn-period"><PeriodSwitch value={pPeriod} onChange={setPPeriod} /><span>{t.vnIf(won(lang, stakeOf(lang)))}</span><AsOf at={at} t={t} /></div>}
+              <div className="vn-period">
+                <PeriodSwitch value={pPeriod} onChange={setPPeriod} />
+                <span>{t.vnIf(won(lang, stakeOf(lang)))}</span>
+                {held && <span className="vn-hold">{t.pfHoldName(coin)} <b>{won(lang, stakeOf(lang) * (1 + held.hold))}</b></span>}
+                {side === 'cex' && <span className="vn-cost">{t.hzCexCost}</span>}
+                <AsOf at={at} t={t} />
+              </div>
+              <p className="vn-line" data-trading={side === 'cex' && cexOn ? 'on' : undefined}>{side === 'cex' && cexOn ? t.vnLineCexOn : t.vnLine[side]}</p>
             </div>
-            <p className="vn-line">{t.vnLine[side]}</p>
-            {side === 'cex' && <CexSide onDex={() => setSide('dex')} />}
-            {side === 'dex' && (
-              <section className="tk-agents" aria-label={t.dkTopTab}>
-                {failed && <StateBox compact title={t.errAgents} text={t.agFailed} retry={t.retry} onRetry={onRetry} />}
-                {/* Where to start: the AI that decides inside limits (no backtest, so apart from the tiers), then Moa's default.
-                    One above the other, and side by side where the panel is wide. */}
-                <div className="tk-lead">
-                  <AiRow coin={coin} onHire={onHire} />
-                  {lead && tierBlock(lead)}
-                </div>
-                {!list && !failed && <PendingRows coin={coin} period={pPeriod} />}
-                {list && !failed && !all.length && <p className="tk-none">{t.mpNone}</p>}
-                {/* How to read the badges under it, and why the default above it: one line between the two. */}
-                {list && !failed && <HoldLine groups={tiered} period={pPeriod} className="tk-none" />}
-                {rest.map(tierBlock)}
-                {/* The pool's own strategies close the DEX side: they are run from the Spread tab and the liquidity studio. */}
-                <PoolGroup coin={coin} onSpread={() => pick('spread')} onLp={onLp} />
-              </section>
-            )}
+            <HorizonBoard side={side} coin={coin} chart={venue} list={list} failed={failed} period={pPeriod} onRetry={onRetry} onOpen={openAgent} onHire={onHire}
+              onSpread={(ASSETS as string[]).includes(coin) ? () => pick('spread') : undefined} onLp={onLp ? () => onLp() : undefined} />
           </div>
         )}
         {tab === 'bt' && sel && shown && <Backtest a={shown} year={sel} ranked={ranked} period={period} cursor={cursor} onSelect={onSelect} onHire={onHire} onAsk={onAsk} />}

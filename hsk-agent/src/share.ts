@@ -9,15 +9,48 @@ import { MAX_CONDS, SPEC_INTERVALS, TEMPLATE_IDS, TERM_KINDS, problems, type Con
 export interface SharedRef { id: string; creator: string; nick?: string; feeBps: number }
 /** What a shared agent's card shows beside its backtest. */
 export interface SharedTag extends SharedRef { hires?: number; removedAt?: number }
-/** A shared agent as the server lists it. `hires` is counted by the server: one per wallet that hired it, the creator not included. */
+/** Text in the two languages the app speaks. */
+export interface TwoLang { en: string; ko: string }
+/**
+ * A shared agent as the server lists it. `hires` and `likes` are counted by the server: one per wallet that hired or
+ * liked it, the creator not included. Neither is ever set by hand, and nothing in the app adds to them.
+ */
 export interface SharedAgent extends SharedRef {
   spec: MadeSpec;
   createdAt: number;
   /** Set when the creator stopped sharing it. Those who hired it keep their copy. */
   removedAt?: number;
   hires: number;
+  likes: number;
+  /** Only when the request carried a login: this wallet likes it. */
+  liked?: boolean;
+  /**
+   * Only on the built-in examples written by the Moa team (src/sharedSeeds.ts): the name and the one line in both
+   * languages. An agent with this is labelled as an example, never as a person's.
+   */
+  seed?: { name: TwoLang; line: TwoLang };
   /** Only in the creator's own list: the id of the made agent it was shared from. */
   sourceId?: string;
+}
+
+/* ---------- the ranking of shared agents (the "Made by people" tab) ---------- */
+
+/** What the ranking can be ordered by. Every one is something the app computed (the backtest) or counted (the server). */
+export type RankSort = 'result' | 'likes' | 'hires' | 'new';
+export const RANK_SORTS: RankSort[] = ['result', 'likes', 'hires', 'new'];
+/** One row to rank: the server's record, and the backtest's return over the page's period when there is one. */
+export interface RankRow { s: Pick<SharedAgent, 'id' | 'likes' | 'hires' | 'createdAt'>; total?: number }
+/**
+ * The ranking, best first. By result: the return over the period, an agent with no result for it last. By likes or
+ * hires: the server's count. Ties go to the better result, then the newer agent, then the id, so the order is the
+ * same for everyone. Examples and people's agents are ranked by the same rule; nothing is pinned or boosted.
+ */
+export function rankShared<T extends RankRow>(rows: T[], sort: RankSort): T[] {
+  const res = (x: T) => (x.total === undefined || !Number.isFinite(x.total) ? -Infinity : x.total);
+  const byResult = (a: T, b: T) => (res(b) === res(a) ? 0 : res(b) > res(a) ? 1 : -1);
+  const last = (a: T, b: T) => b.s.createdAt - a.s.createdAt || a.s.id.localeCompare(b.s.id);
+  const first = (a: T, b: T) => (sort === 'likes' ? b.s.likes - a.s.likes : sort === 'hires' ? b.s.hires - a.s.hires : 0);
+  return [...rows].sort((a, b) => (sort === 'new' ? last(a, b) : first(a, b) || byResult(a, b) || last(a, b)));
 }
 
 /** The contract's cap: 100 basis points = 1% of a trade. */

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { autoBlock, MIN_REST_MS, newRunnerState, nextPassAt, signalTtl, startRunner, tick, TICK_MS, withDeadline, type Deps } from './autoRunner.ts';
+import { autoBlock, MIN_REST_MS, newRunnerState, nextPassAt, pauseForMove, signalTtl, startRunner, tick, TICK_MS, withDeadline, type Deps } from './autoRunner.ts';
 import { openStore } from './autoStore.ts';
 import { book, type HiredAgent, type Signal } from '../src/runner.ts';
 
@@ -236,4 +236,99 @@ test('a signal that never comes back costs its deadline, not the pass: the agent
   assert.ok(Date.now() - t0 < 1_000);
   assert.deepEqual(state.agents.get('stuck'), { at: NOW, k: 'noSignal', error: 'market data timed out' });
   assert.equal(state.agents.get('fine')?.k, 'order');
+});
+
+test('the spread hunter on auto: the runner reads this server’s gap record, buys on the record’s buy and sells on its sell', async () => {
+  const { liveDeps } = await import('./autoRunner.ts');
+  const { setGapSource, hunterRun } = await import('../src/spread.ts');
+  // 5-minute records against an exchange at 100: a 2% dip that closes (the proof), then a second dip from `dipAt`
+  // that is still open at `hours`, or has closed by then when `closeAt` is given.
+  const H = 3_600_000, T0 = NOW - 40 * H;
+  const rec = (hours: number, dipAt: number, closeAt = Infinity) => Array.from({ length: hours * 12 + 1 }, (_, k) => {
+    const h = k / 12;
+    return { t: T0 + h * H, pool: 100 * ((h >= 10 && h < 11) || (h >= dipAt && h < closeAt) ? 0.98 : 1), hk: 100, buy: 0.001, sell: 0.001 };
+  });
+  let record = rec(30, 99);
+  let reads = 0;
+  // exactly what server/api.ts does with its store: the hunter's records come from this server, not from the network
+  setGapSource(async (asset) => { reads++; return asset === 'BTC' ? record : []; });
+  const cfg = { rpcUrl: 'http://127.0.0.1:9', chainId: 177, explorer: '', minOutBufferBps: 100, maxVaultsPerDay: 5 } as Parameters<typeof liveDeps>[0];
+  const signal = liveDeps(cfg).signal;
+  const w = world({ kind: 'position', live: false });
+  // the stand-in vault books every fill as WETH: here the coin is BTC
+  const deps: Deps = { ...w.deps, signal, trade: async (o, req) => { const r = await w.deps.trade(o, req); w.state.vault.holdings = w.state.vault.holdings.map((x) => ({ ...x, symbol: 'WBTC' })); return r; } };
+  const store = openStore();
+  const hunter = agent({ id: 'h1', asset: 'BTC', createdAt: T0 + 29 * H, source: { type: 'market', agentId: 'spread-BTC', kind: 'position', rule: 'spread', base: 'BTC' } });
+  store.put(OWNER, hunter);
+  const state = newRunnerState();
+
+  // no discount in the record: nothing is sent
+  await tick(store, deps, T0 + 30 * H, state);
+  assert.equal(w.sent.length, 0);
+  assert.deepEqual(state.agents.get('h1'), { at: T0 + 30 * H, k: 'idle', signal: { kind: 'position', live: false } });
+
+  // the next record shows the discount (after the hire): the very next pass buys, with no ten-minute wait
+  record = rec(31, 30.5);
+  assert.equal(hunterRun(record).holding, true);
+  const before = reads;
+  await tick(store, deps, T0 + 31 * H, state);
+  assert.ok(reads > before, 'the record was read again, not answered from a cache');
+  assert.equal(w.sent.length, 1);
+  assert.equal(w.sent[0].side, 'buy');
+  assert.equal(w.sent[0].amount, 10);
+  assert.ok(book(store.list(OWNER)[0]).qty > 0);
+
+  // someone who hires while that discount is already held does not join it
+  store.put(OWNER, { ...hunter, id: 'h2', createdAt: T0 + 30.9 * H });
+  await tick(store, deps, T0 + 31 * H + 60_000, state);
+  assert.equal(w.sent.length, 1, 'the late hire bought nothing; the first one is not asked twice');
+  assert.equal(state.agents.get('h2')?.k, 'idle');
+
+  // the pool comes back to the exchange price: the record sells, and so does the vault
+  record = rec(33, 30.5, 32);
+  assert.equal(hunterRun(record).holding, false);
+  await tick(store, deps, T0 + 33 * H, state);
+  assert.equal(w.sent.length, 2);
+  assert.equal(w.sent[1].side, 'sell');
+  assert.equal(book(store.list(OWNER).find((a) => a.id === 'h1')!).qty, 0);
+  setGapSource(async () => []);
+});
+
+/* ---------- agents hired on the exchange (venue: 'cex'); the orders themselves are tested in cexTrade.test.ts ---------- */
+
+test('an agent hired on the exchange sends its order to the exchange side and never to the vault; a vault agent is unchanged', async () => {
+  const store = openStore();
+  store.put(OWNER, agent({ id: 'onDex' }));
+  store.put(OWNER, agent({ id: 'onCex', venue: 'cex', perBuyUsd: 40 }));
+  const w = world({ kind: 'position', live: true });
+  const asked: { owner: string; side: string; amount: number; agent?: string }[] = [];
+  const cex: NonNullable<Deps['cex']> = { off: () => undefined, maxOrderUsd: () => 25, trade: async (owner, req) => { asked.push({ owner, ...req }); return { ok: true, amountIn: '24.9', amountOut: '0.0083' }; } };
+  const state = newRunnerState();
+  await tick(store, { ...w.deps, cex }, NOW, state);
+  assert.deepEqual(asked, [{ owner: OWNER.toLowerCase(), asset: 'ETH', side: 'buy', amount: 25, agent: 'onCex' }], 'sized by the exchange side’s limit ($25), not the vault’s ($50)');
+  assert.deepEqual(w.sent.map((x) => x.amount), [10], 'the vault got only the vault agent’s order');
+  const byId = Object.fromEntries(store.list(OWNER).map((h) => [h.id, h]));
+  assert.deepEqual([byId.onCex.fills[0].usd, byId.onCex.fills[0].qty, byId.onCex.fills[0].txHash], [24.9, 0.0083, undefined]);
+  assert.equal(byId.onDex.fills[0].txHash, '0xabc');
+  // off: skipped with the reason, nothing asked of either side
+  const off = { ...cex, off: () => 'walletOff' };
+  store.put(OWNER, agent({ id: 'second', venue: 'cex' }));
+  await tick(store, { ...w.deps, cex: off }, NOW + 1, state);
+  assert.deepEqual(state.agents.get('second'), { at: NOW + 1, k: 'paused', why: 'cex', cex: 'walletOff' });
+  assert.equal(asked.length, 1);
+});
+
+test('a vault’s stop-loss and a move to a new vault leave the agents hired on the exchange alone', async () => {
+  const store = openStore();
+  const held = { fills: [{ at: NOW - DAY, side: 'buy' as const, usd: 10, qty: 0.005 }] };
+  store.put(OWNER, agent({ id: 'onDex', ...held }));
+  store.put(OWNER, agent({ id: 'onCex', venue: 'cex', ...held }));
+  const w = world({ kind: 'position', live: true }, { holdings: [{ symbol: 'WETH', amount: '0.005', stopDue: true }] });
+  await tick(store, { ...w.deps, cex: { off: () => 'serverOff', maxOrderUsd: () => 0, trade: async () => ({ ok: false, reason: 'not asked' }) } }, NOW);
+  const byId = Object.fromEntries(store.list(OWNER).map((h) => [h.id, h]));
+  assert.equal(w.stops.length, 1);
+  assert.equal(book(byId.onDex).qty, 0, 'the vault agent has the stop-loss sale on its books');
+  assert.deepEqual([book(byId.onCex).qty, byId.onCex.fills.length], [0.005, 1], 'the exchange agent’s coins are not in the vault: its books are untouched');
+  assert.deepEqual(pauseForMove(store, OWNER, NOW), ['onDex'], 'only the vault agent is paused for a move to a new vault');
+  assert.deepEqual([store.list(OWNER).find((h) => h.id === 'onCex')?.paused, store.list(OWNER).find((h) => h.id === 'onCex')?.pausedWhy], [false, undefined]);
 });

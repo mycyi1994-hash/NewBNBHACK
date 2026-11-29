@@ -4,7 +4,10 @@
 // that is in progress says it is waiting. The AI feed and the vault are answered here; they are test data only.
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { close, go, open, settled } from './helpers.mjs';
+import { close, firstRow, go, open, settled } from './helpers.mjs';
+
+/** A panel wide enough for four columns: Moa AI's row has room for its gauge there. */
+const WIDE = { viewport: { width: 2000, height: 1100 } };
 
 after(close);
 
@@ -35,12 +38,11 @@ const WATCH = () => {
 const counts = (page) => page.evaluate(() => window.__counts);
 /** The words of each matched element on one line, however they are laid out. */
 const words = (loc) => loc.evaluateAll((xs) => xs.map((x) => x.textContent.replace(/\s+/g, ' ').trim()));
-/** The rows of the list under the chart as a person reads them: name and the amount on screen. */
-const rows = (page) => page.evaluate(() => [...document.querySelectorAll('.tk-agents div.tk-tier .ar-row')].map((li) => {
-  const ct = li.querySelector('.ar-num .ct');
-  return { name: li.querySelector('.ar-main b')?.textContent ?? '', amount: !ct ? '' : ct.hasAttribute('data-counting') ? ct.querySelector('.ct-run')?.dataset.show ?? '' : ct.querySelector('.ct-v')?.textContent ?? '', counting: !!ct?.hasAttribute('data-counting') };
+/** The rows of the columns under the chart as a person reads them: name and the amount on screen. */
+const rows = (page) => page.evaluate(() => [...document.querySelectorAll('.hz-col .hz-row[data-agent]')].filter((li) => li.querySelector('.hz-money .ct') && !li.classList.contains('ai')).map((li) => {
+  const ct = li.querySelector('.hz-money .ct');
+  return { name: li.querySelector('.hz-name')?.textContent ?? '', amount: ct.hasAttribute('data-counting') ? ct.querySelector('.ct-run')?.dataset.show ?? '' : ct.querySelector('.ct-v')?.textContent ?? '', counting: ct.hasAttribute('data-counting') };
 }));
-const firstRow = (page) => page.locator('.tk-agents div.tk-tier .ar-row').first().waitFor({ timeout: 120_000 });
 
 const HASH = `0x${'0'.repeat(64)}`;
 const decision = (asset, over) => ({ at: Date.now() - 3_600_000, candle: Math.floor(Date.now() / 1000) - 18_000, asset, model: 'test', target: 0.25, proposed: 0.25, prev: null, reason: 'Price is above its averages, so holding a little more than before.', reasonKo: '가격이 평균 위에 있어 조금 더 들어요.', signals: [], price: 100, hash: HASH, ...over });
@@ -106,10 +108,12 @@ describe('amounts count up, and end on the exact figure', () => {
     await page.reload();
     await go(page, 'agents');
     await page.locator('.mp-grid .mc:not(.mp-skel)').first().waitFor({ timeout: 90_000 });
-    // The market is one page now: a tier shows its first rows, the classics are folded. Open both for a long page.
-    await page.locator('.mp-all').first().click();
-    await page.locator('.mp-fold[data-tier="classic"] > summary').click();
-    await page.locator('.mp-fold[data-tier="classic"] .mc').first().waitFor({ timeout: 10_000 });
+    // (changed on purpose: the long list is the marketplace tab now.) Every list, two pages of cards: a long page.
+    await page.locator('.mp-tabs [data-tab="market"]').click();
+    await page.locator('.mp-list .mc[data-agent]').first().waitFor({ timeout: 90_000 });
+    await page.selectOption('#mp-tier', 'all');
+    await page.locator('.mp-more').click();
+    await page.waitForFunction(() => document.querySelectorAll('.mp-list .mc[data-agent]').length >= 12, null, { timeout: 10_000 });
     await page.evaluate(() => scrollTo(0, 0));
     // Cards below the fold wait in their final state; they are not animating out of sight.
     const phases = await page.evaluate(() => [...document.querySelectorAll('.mc[data-m]')].map((el) => { const top = el.getBoundingClientRect().top; return { m: el.dataset.m, on: top < innerHeight - 60, below: top >= innerHeight }; }));
@@ -138,28 +142,28 @@ describe('amounts count up, and end on the exact figure', () => {
 
 describe('reduced motion', () => {
   test('final values at once: nothing counts, nothing waits to play, the gauge is full length from the start', async () => {
-    const { page, errors, done } = await open('desktop', '', {}, { reducedMotion: 'reduce' });
+    const { page, errors, done } = await open('desktop', '', {}, { reducedMotion: 'reduce', ...WIDE });
     await page.addInitScript(WATCH);
     await aiOn(page, (asset) => [decision(asset, { target: 0.5, proposed: 0.8, prev: 0.25, guard: { stepped: true }, limits: { band: 0.1, step: 0.25, cut: 0.5 } })]);
     await page.reload();
     await firstRow(page);
-    await page.locator('.tk-ai .sg').waitFor({ timeout: 30_000 });
+    await page.locator('.hz-row.ai .sg').waitFor({ timeout: 30_000 });
     // Read at once, without waiting for anything to settle.
     const now = await page.evaluate(() => ({
       counting: document.querySelectorAll('.ct[data-counting]').length,
       phases: [...new Set([...document.querySelectorAll('[data-m]')].map((el) => el.dataset.m))],
-      badge: [...document.querySelectorAll('.tk-agents .pf-vs')].map((el) => getComputedStyle(el).opacity),
+      badge: [...document.querySelectorAll('.hz .pf-vs')].map((el) => getComputedStyle(el).opacity),
     }));
     assert.equal(now.counting, 0, 'no amount is counting');
     assert.deepEqual(now.phases, ['done'], 'every card and row is in its final state');
     assert.ok(now.badge.length >= 1 && now.badge.every((o) => o === '1'), 'the badges are there');
-    assert.ok(Math.abs(await fillOf(page.locator('.tk-ai .sg')) - 0.5) < 0.02, 'the gauge is at the share');
-    assert.equal(await page.locator('.tk-ai .ar-num .ct-v').innerText(), '50%');
+    assert.ok(Math.abs(await fillOf(page.locator('.hz-row.ai .sg')) - 0.5) < 0.02, 'the gauge is at the share');
+    assert.equal(await page.locator('.hz-row.ai .hz-money .ct-v').innerText(), '50% now');
     // A period change swaps the figures: still nothing counts.
     await page.locator('.tdock .pf-switch button').first().click();
     assert.equal(await page.locator('.ct[data-counting]').count(), 0);
     // Opening a row shows the detail view with its bars at full length.
-    await page.locator('.tk-tier .ar-open:not([disabled])').first().click();
+    await page.locator('.hz-col[data-horizon="long"] .hz-open').first().click();
     await page.waitForSelector('.bt.v2', { timeout: 30_000 });
     const bars = await page.locator('.dt-bar i').evaluateAll((xs) => xs.map((x) => ({ w: x.getBoundingClientRect().width, t: getComputedStyle(x).transform })));
     assert.equal(bars.length, 2);
@@ -172,7 +176,7 @@ describe('reduced motion', () => {
 
 describe('Moa AI: the share as a gauge', () => {
   test('the gauge matches the share, shows what the model asked for behind it, and moves when a new decision arrives', async () => {
-    const { page, errors, done } = await open('desktop');
+    const { page, errors, done } = await open('desktop', '', {}, WIDE);
     const first = (asset) => decision(asset, { target: 0.5, proposed: 0.8, prev: 0.25, guard: { stepped: true }, limits: { band: 0.1, step: 0.25, cut: 0.5 }, hash: `0x${'1'.repeat(64)}` });
     const second = (asset) => decision(asset, { at: Date.now(), target: 0.75, proposed: 0.9, prev: 0.5, guard: { stepped: true }, limits: { band: 0.1, step: 0.25, cut: 0.5 }, hash: `0x${'2'.repeat(64)}`, reason: 'The trend held, so holding more again.' });
     let arrived = false;
@@ -181,10 +185,10 @@ describe('Moa AI: the share as a gauge', () => {
     await page.reload();
     await firstRow(page);
     // The row under the chart: number, gauge and its label say the same share.
-    const row = page.locator('.tk-ai .ar-row');
+    const row = page.locator('.hz-row.ai');
     await row.locator('.sg').waitFor({ timeout: 30_000 });
     await settled(page);
-    assert.equal(await row.locator('.ar-num .ct-v').innerText(), '50%');
+    assert.equal(await row.locator('.hz-money .ct-v').innerText(), '50% now');
     assert.equal(await row.locator('.sg').getAttribute('aria-valuenow'), '50');
     assert.ok(Math.abs(await fillOf(row.locator('.sg')) - 0.5) < 0.02, 'the fill ends at 50% of the track');
 
@@ -223,9 +227,9 @@ describe('Moa AI: the share as a gauge', () => {
     let ds = [real];
     await aiOn(page, () => ds);
     await page.reload();
-    const row = page.locator('.tk-ai .ar-row');
-    await row.locator('.sg').waitFor({ timeout: 60_000 });
-    await row.locator('.ar-open').click();
+    const row = page.locator('.hz-row.ai');
+    await row.locator('.hz-money .ct').waitFor({ timeout: 60_000 });
+    await row.locator('.hz-open').click();
     await page.locator('.aip-list li').first().waitFor({ timeout: 10_000 });
     await page.locator('.aip-hash .btn').first().click();
     await page.locator('.aip-hash .jr-ok').waitFor({ timeout: 5_000 });
@@ -238,8 +242,8 @@ describe('Moa AI: the share as a gauge', () => {
     ds = [{ ...real, target: 0.5 }];
     await aiOn(b.page, () => ds);
     await b.page.reload();
-    await b.page.locator('.tk-ai .ar-row .sg').waitFor({ timeout: 60_000 });
-    await b.page.locator('.tk-ai .ar-open').click();
+    await b.page.locator('.hz-row.ai .hz-money .ct').waitFor({ timeout: 60_000 });
+    await b.page.locator('.hz-row.ai .hz-open').click();
     await b.page.locator('.aip-hash .btn').first().click();
     await b.page.locator('.aip-hash .jr-bad').waitFor({ timeout: 5_000 });
     assert.equal(await b.page.locator('.aip-hash .tick').count(), 0, 'no tick on a hash that does not match');
@@ -254,7 +258,7 @@ describe('hiring', () => {
       const { page, errors, done } = await open(size);
       await firstRow(page);
       await settled(page);
-      await page.locator('.tk-tier .tk-hire').first().click();
+      await page.locator('.hz-col[data-horizon="long"] .hz-act').first().click();
       await page.waitForSelector('.modal #hire-budget', { timeout: 10_000 });
       await page.locator('.modal .btn-primary.hire').click();
       await page.locator('.m-fly').waitFor({ state: 'attached', timeout: 5_000 });
@@ -277,22 +281,23 @@ describe('moving between things', () => {
     const { page, errors, done } = await open('desktop');
     await firstRow(page);
     await settled(page);
-    await page.locator('.tk-agents .tk-ai .ar-skel').waitFor({ state: 'detached', timeout: 30_000 });   // the rows above have their final height
-    // A row inside a folded tier: the tier is opened first, and is still open on the way back.
-    for (const d of await page.locator('.tk-agents details.tk-tier > summary').all()) await d.click();
+    await page.locator('.hz-row.ai').waitFor({ timeout: 30_000 });   // the rows have their final height
+    // The panel scrolled part of the way down (toward the mix under the columns), and a row that is whole in view there.
     const body = page.locator('.tdock-body');
-    const target = page.locator('.tk-agents details.tk-tier .ar-row').last();
-    await target.scrollIntoViewIfNeeded();
+    await body.evaluate((el) => { el.scrollTop = 120; });
+    const target = page.locator('.hz-col[data-horizon="swing"] .hz-row[data-agent]').last();
+    const seen = await target.evaluate((el) => { const r = el.getBoundingClientRect(), bar = document.querySelector('.vn-bar').getBoundingClientRect(), box = document.querySelector('.tdock-body').getBoundingClientRect(); return r.top >= bar.bottom && r.bottom <= box.bottom; });
+    assert.ok(seen, 'the row is in view under the bar, so opening it does not scroll the panel');
     const id = await target.getAttribute('data-agent');
     const at = await body.evaluate((el) => el.scrollTop);
-    const parts = () => page.evaluate(() => [...document.querySelector('.tk-agents').children].map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().height)}`).join(' '));
+    const parts = () => page.evaluate(() => [...document.querySelector('.hz').children].map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().height)}`).join(' '));
     const was = await parts();
-    await target.locator('.ar-open').click();
+    await target.locator('.hz-open').click();
     await page.waitForSelector('.bt.v2', { timeout: 30_000 });
     await settled(page);
     assert.equal(await page.locator('.tdock-tabs [role=tab][aria-selected=true]').count(), 1);
     await page.locator('.tdock-head .icon-btn').last().click();
-    await page.waitForSelector(`.tk-agents [data-agent="${id}"]`, { timeout: 10_000 });
+    await page.waitForSelector(`.hz [data-agent="${id}"]`, { timeout: 10_000 });
     assert.equal(await page.locator('.bt.v2').count(), 0, 'the detail view is closed');
     // The list's top rows can change height for a moment after it comes back; its place is held through that
     // (and if the list itself came back shorter, it is as near to where it was as it can scroll).
@@ -301,7 +306,7 @@ describe('moving between things', () => {
     const now = await place();
     assert.ok(at > 0, 'the list was scrolled');
     assert.equal(now.top, now.want, `the list is where it was (its parts before: ${was}; after: ${await parts()})`);
-    assert.ok(await page.locator(`.tk-agents [data-agent="${id}"]`).isVisible(), 'and the row it opened from is on screen');
+    assert.ok(await page.locator(`.hz [data-agent="${id}"]`).isVisible(), 'and the row it opened from is on screen');
     // Nothing is left named for a transition, and the page answers clicks again.
     await page.waitForFunction(() => !document.documentElement.dataset.vt, null, { timeout: 5_000 });
     assert.equal(await page.evaluate(() => [...document.querySelectorAll('[style*="view-transition-name"]')].length), 0);

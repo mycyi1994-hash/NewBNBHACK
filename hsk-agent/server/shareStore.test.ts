@@ -12,6 +12,8 @@ import { issue } from './session.ts';
 import { tick, type Deps } from './autoRunner.ts';
 import { fromTemplate } from '../src/spec.ts';
 import { MAX_EVER_PER_WALLET, MAX_LIVE_PER_WALLET } from '../src/share.ts';
+import { SEED_CREATOR, seedAgents } from '../src/sharedSeeds.ts';
+import { readFileSync, writeFileSync } from 'node:fs';
 import type { HiredAgent } from '../src/runner.ts';
 
 const MARKETS = ['BTCUSDT-PERPETUAL', 'ETHUSDT-PERPETUAL', 'HSKUSDT'];
@@ -148,7 +150,119 @@ test('over HTTP: login needed to share, creator from the session, hires counted,
     assert.equal((await call('/api/shared/fees')).status, 401);
     assert.equal((mine.json.agents as unknown[]).length, 1);
     assert.equal((await call('/api/shared/unpublish', ANN, { id: agent.id })).status, 200);
-    assert.deepEqual((await call('/api/shared')).json.agents, []);
+    // (changed on purpose: the list now always carries the built-in examples, so "nothing shared" is "only examples")
+    assert.deepEqual(((await call('/api/shared')).json.agents as { seed?: unknown }[]).filter((a) => !a.seed), []);
     assert.equal((await call('/api/shared/nothing')).status, 404);
+  } finally { close(); }
+});
+
+/* ---------- likes: one per wallet, counted by the server, never more than the wallets that liked ---------- */
+
+const DAVE = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
+
+test('a like is one per wallet and toggles; the count is the number of wallets that like it, never more', () => {
+  const s = openShares(undefined, MARKETS);
+  const r = s.publish(ANN, { spec: spec(), feeBps: 0 });
+  assert.ok(r.ok);
+  const id = r.agent.id;
+  assert.equal(r.agent.likes, 0, 'a new share starts at zero');
+  assert.deepEqual([s.like(id, BOB)?.likes, s.like(id, BOB)?.liked], [1, false], 'the second press takes it back');
+  assert.equal(s.get(id)?.likes, 0);
+  // `on` sets it: pressing "like" again and again is still one like
+  for (let i = 0; i < 5; i++) assert.equal(s.like(id, BOB, true)?.likes, 1);
+  assert.equal(s.like(id, BOB.toLowerCase(), true)?.likes, 1, 'the same wallet in another case is the same wallet');
+  assert.equal(s.like(id, CAROL, true)?.likes, 2);
+  assert.equal(s.like(id, ANN, true)?.likes, 2, 'the creator liking their own agent does not count');
+  assert.equal(s.like(id, DAVE, false)?.likes, 2, 'taking back a like that was never given changes nothing');
+  // whatever anyone does, the count never passes the number of different wallets that asked for a like
+  const liked = new Set<string>([BOB.toLowerCase(), CAROL.toLowerCase()]);
+  const wallets = [BOB, CAROL, DAVE, ANN];
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  for (let i = 0; i < 400; i++) {
+    const w = wallets[Math.floor(rnd() * wallets.length)], on = rnd() < 0.5 ? undefined : rnd() < 0.6;
+    const before = liked.has(w.toLowerCase()), want = on ?? !before;
+    if (w !== ANN) { if (want) liked.add(w.toLowerCase()); else liked.delete(w.toLowerCase()); }
+    const a = s.like(id, w, on);
+    assert.equal(a?.likes, liked.size, `step ${i}`);
+    assert.equal(a?.liked, w === ANN ? false : want);
+    assert.ok(a!.likes <= wallets.length - 1);
+  }
+  // the list says who likes it only to that wallet
+  s.like(id, BOB, true);
+  assert.equal(s.list()[0].liked, undefined, 'no login, no "liked"');
+  assert.equal(s.list(BOB)[0].liked, true);
+  assert.equal(s.list(DAVE)[0].liked, liked.has(DAVE.toLowerCase()));
+  assert.equal(s.like('nope', BOB), undefined);
+  // once stopped: no new like, but a like can still be taken back
+  s.like(id, CAROL, false); s.like(id, DAVE, false);
+  s.unpublish(ANN, id);
+  assert.equal(s.like(id, CAROL, true)?.likes, 1);
+  assert.equal(s.like(id, BOB, false)?.likes, 0);
+});
+
+test('likes survive a restart, and a count in the file that is not a list of wallets counts for nothing', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'moa-like-')), 'shared.json');
+  const a = openShares(file, MARKETS, seedAgents());
+  const r = a.publish(ANN, { spec: spec(), feeBps: 0 });
+  assert.ok(r.ok);
+  a.like(r.agent.id, BOB); a.like('moaex01', BOB); a.like('moaex01', CAROL); a.hire('moaex02', BOB);
+  const b = openShares(file, MARKETS, seedAgents());
+  assert.equal(b.get(r.agent.id)?.likes, 1);
+  assert.deepEqual([b.get('moaex01')?.likes, b.get('moaex02')?.hires, b.get('moaex03')?.likes], [2, 1, 0]);
+  // someone edits the file by hand: numbers, repeats and junk do not become likes or hires
+  const raw = JSON.parse(readFileSync(file, 'utf8'));
+  raw.agents[0].likers = [BOB.toLowerCase(), BOB.toLowerCase(), BOB, 12, null];
+  raw.seeds = { moaex01: { likers: 9999, hirers: [CAROL, CAROL.toLowerCase(), {}] }, moaex02: { likes: 500, hires: 500 }, moaex03: 77 };
+  writeFileSync(file, JSON.stringify(raw));
+  const c = openShares(file, MARKETS, seedAgents());
+  assert.equal(c.get(r.agent.id)?.likes, 1, 'one wallet, one like');
+  assert.deepEqual([c.get('moaex01')?.likes, c.get('moaex01')?.hires], [0, 1]);
+  assert.deepEqual([c.get('moaex02')?.likes, c.get('moaex02')?.hires, c.get('moaex03')?.likes, c.get('moaex03')?.hires], [0, 0, 0, 0]);
+});
+
+/* ---------- the built-in examples: served beside what people shared, with real counts from zero ---------- */
+
+test('the examples are listed after what people shared, start at zero, and nobody can stop sharing them', () => {
+  const seeds = seedAgents();
+  const s = openShares(undefined, MARKETS, seeds);
+  assert.deepEqual(s.list().map((a) => a.id), seeds.map((a) => a.id));
+  for (const a of s.list()) assert.deepEqual([a.hires, a.likes, a.feeBps, a.creator, a.nick, !!a.seed], [0, 0, 0, SEED_CREATOR, undefined, true]);
+  const r = s.publish(ANN, { spec: spec(), feeBps: 0 });
+  assert.ok(r.ok);
+  assert.deepEqual(s.list().map((a) => a.id), [r.agent.id, ...seeds.map((a) => a.id)], 'a person\'s share comes first, the examples stay');
+  assert.equal(s.mine(ANN).length, 1, 'an example is nobody\'s own');
+  assert.equal(s.mine(SEED_CREATOR).length, 0);
+  for (const who of [ANN, BOB, SEED_CREATOR]) assert.equal(s.unpublish(who, 'moaex01'), undefined);
+  assert.equal(s.get('moaex01')?.removedAt, undefined);
+  assert.equal(s.list().length, seeds.length + 1);
+  // hired and liked like any shared agent: one per wallet
+  assert.equal(s.hire('moaex01', BOB)?.hires, 1);
+  assert.equal(s.hire('moaex01', BOB)?.hires, 1);
+  assert.equal(s.hire('moaex01', CAROL)?.hires, 2);
+  assert.deepEqual([s.like('moaex01', BOB)?.likes, s.like('moaex01', CAROL)?.likes, s.like('moaex01', BOB)?.likes], [1, 2, 1]);
+  assert.deepEqual([s.get('moaex01', CAROL)?.liked, s.get('moaex01', BOB)?.liked, s.get('moaex02')?.likes], [true, false, 0]);
+  // an auto agent hired from an example carries no creator to pay
+  const hired = cleanAgent({ id: 'h1', asset: 'BTC', perBuyUsd: 10, budgetUsd: 50, source: { type: 'market', agentId: 'shared:moaex01', kind: 'position', rule: 'made', base: 'BTC' }, spec: seeds[0].spec, shared: { id: 'moaex01', creator: BOB, feeBps: 100 } }, s);
+  assert.deepEqual(hired?.shared, { id: 'moaex01', creator: SEED_CREATOR, feeBps: 0 });
+});
+
+test('over HTTP: the examples are on every server, a like needs a login, and the list tells a wallet its own likes', async () => {
+  const { call, close } = await serve();
+  try {
+    const list = (await call('/api/shared')).json.agents as { id: string; likes: number; hires: number; liked?: boolean; seed?: unknown }[];
+    assert.equal(list.length, 10);
+    assert.ok(list.every((a) => a.seed && a.likes === 0 && a.hires === 0 && a.liked === undefined));
+    assert.equal((await call('/api/shared/like', undefined, { id: 'moaex01' })).status, 401);
+    const liked = await call('/api/shared/like', BOB, { id: 'moaex01', on: true });
+    assert.deepEqual([liked.status, (liked.json.agent as { likes: number }).likes, (liked.json.agent as { liked: boolean }).liked], [200, 1, true]);
+    await call('/api/shared/like', BOB, { id: 'moaex01', on: true });
+    const after = (await call('/api/shared', BOB)).json.agents as typeof list;
+    assert.deepEqual(after.filter((a) => a.liked).map((a) => [a.id, a.likes]), [['moaex01', 1]]);
+    assert.equal(((await call('/api/shared', CAROL)).json.agents as typeof list).find((a) => a.id === 'moaex01')?.liked, false);
+    assert.equal((await call('/api/shared/like', BOB, { id: 'nope' })).status, 404);
+    assert.equal((await call('/api/shared/unpublish', BOB, { id: 'moaex01' })).status, 404);
+    const toggled = await call('/api/shared/like', BOB, { id: 'moaex01' });
+    assert.equal((toggled.json.agent as { likes: number }).likes, 0, 'without "on" the like is toggled');
   } finally { close(); }
 });

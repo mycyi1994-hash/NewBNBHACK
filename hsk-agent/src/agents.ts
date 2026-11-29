@@ -1042,8 +1042,13 @@ export function tierOf(a: Agent): ListTier {
   if (a.kind === 'position' && a.trades > 0 && (a.exposure ?? a.inMarket) >= MIN_OOS_EXPOSURE && a.maxDd < holdDrop(a)) return 'calmer';
   return 'classic';
 }
-/** A lab agent can be hired only after the user says so in the hire sheet ("실험용이에요, 그래도 맡길게요"). */
-export const needsLabConfirm = (a: Agent) => !a.ai && tierOf(a) === 'lab';   // Moa AI has its own notice in the hire sheet
+/**
+ * A lab agent can be hired only after the user says so in the hire sheet ("실험용이에요, 그래도 맡길게요"). The same
+ * tick is asked for the spread hunter while its record holds no buy: it has no past result to be judged by yet.
+ */
+export const needsLabConfirm = (a: Agent) => !a.ai && (tierOf(a) === 'lab' || unproven(a));   // Moa AI has its own notice in the hire sheet
+/** The spread hunter before its first recorded buy: hireable, with nothing yet to show for itself. */
+export const unproven = (a: Pick<Agent, 'rule' | 'trades'>) => a.rule === 'spread' && a.trades === 0;
 
 /* ---------- where an agent trades (DEX or CEX), and what it reads to decide ---------- */
 
@@ -1086,6 +1091,15 @@ export function tradesOn(a: Pick<Agent, 'rule'>): Venue {
   if (!v) throw new Error(`no answer for where the rule "${a.rule}" trades: add it to ruleInput (agents.ts)`);
   return v;
 }
+/**
+ * Whether an agent can exist on an exchange account: false for the spread hunter, which buys from the HSKSwap pool
+ * (and for anything that only supplies liquidity), true otherwise. It says what the "CEX strategies" side may list;
+ * it is NOT where anything trades: `tradesOn` stays 'dex' for every agent.
+ */
+export const onCex = (a: Pick<Agent, 'rule'>): boolean => a.rule !== 'spread';
+/** The two strategies that exist only on an exchange account. They are not agents: the arbitrage tab owns them. */
+export const CEX_ONLY = ['arb2', 'carry'] as const;
+export type CexOnly = typeof CEX_ONLY[number];
 /** A list cut in two by where its agents trade; every agent lands in exactly one part. */
 export function byVenue<T extends Pick<Agent, 'rule'>>(list: T[]): Record<Venue, T[]> {
   const out: Record<Venue, T[]> = { dex: [], cex: [] };

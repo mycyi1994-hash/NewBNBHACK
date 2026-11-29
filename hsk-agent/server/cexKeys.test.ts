@@ -22,6 +22,9 @@ const SECRET = 'MoaTestSecretZZZZ9999yyyy8888XXXX7777wwww6666VVVV5555uuuu4444TTT
 const record = (over: Partial<KeyRecord> = {}): KeyRecord => ({ key: KEY, secret: SECRET, connectedAt: 1000, checkedAt: 2000, balances: [{ asset: 'USDT', total: '1250.75' }], ...over });
 const tmp = () => mkdtempSync(join(tmpdir(), 'moa-cex-'));
 /** Every way the text could sit in a file in the clear: as it is, and in the encodings the store uses. */
+// What the status adds since exchange trading exists (server/cexTrade.ts): on this server it is off, and it has never
+// been run against the real exchange. Trading itself has its own tests (server/cexTrade.test.ts).
+const TRADING = { trading: 'off', tradingVerified: false, tradingVerifiedWhy: 'never run against the real exchange', futures: 'off', mine: { on: false, maxOrderUsd: 50, maxDayUsd: 100, usedTodayUsd: 0 }, hardMax: { orderUsd: 200, dayUsd: 500 }, bound: 0.005 };
 const forms = (s: string) => [s, Buffer.from(s).toString('base64'), Buffer.from(s).toString('base64url'), Buffer.from(s).toString('hex')];
 
 /* ---------- the sealed store ---------- */
@@ -136,7 +139,7 @@ async function logged(f: () => Promise<void>): Promise<string> {
 test('connect checks the key with the exchange, keeps it sealed, and tells the browser only the masked key, the time and the balances', async () => {
   const { call, sent, state, file, close } = await serve();
   try {
-    assert.deepEqual((await call('/api/cex/status', ANN)).json, { connected: false, canStore: true });
+    assert.deepEqual((await call('/api/cex/status', ANN)).json, { connected: false, canStore: true, ...TRADING });
     let r!: Awaited<ReturnType<typeof call>>;
     const log = await logged(async () => { r = await call('/api/cex/connect', ANN, { key: `  ${KEY}\n`, secret: SECRET }); });
     assert.equal(r.status, 200);
@@ -147,7 +150,7 @@ test('connect checks the key with the exchange, keeps it sealed, and tells the b
     const status = await call('/api/cex/status', ANN);
     for (const text of [r.text, status.text, log, readFileSync(file, 'utf8')]) for (const x of [KEY, SECRET, SECRET.slice(0, 10)]) assert.ok(!text.includes(x), `leaked: ${text.slice(0, 200)}`);
     assert.match(log, /exchange key for 0xf39F\S+: checked and kept/);
-    assert.deepEqual(status.json, { connected: true, canStore: true, key: 'MoaT…7777', connectedAt: state.clock, checkedAt: state.clock, balances: [{ asset: 'USDT', total: '1250.75' }, { asset: 'HSK', total: '300' }] });
+    assert.deepEqual(status.json, { connected: true, canStore: true, key: 'MoaT…7777', connectedAt: state.clock, checkedAt: state.clock, balances: [{ asset: 'USDT', total: '1250.75' }, { asset: 'HSK', total: '300' }], ...TRADING });
     assert.equal(sent.length, 1, 'status does not ask the exchange');
   } finally { close(); }
 });
@@ -156,9 +159,9 @@ test('another wallet’s session cannot read, check or delete it; its own can', 
   const { call, sent, file, close } = await serve();
   try {
     await call('/api/cex/connect', ANN, { key: KEY, secret: SECRET });
-    assert.deepEqual((await call('/api/cex/status', BOB)).json, { connected: false, canStore: true });
+    assert.deepEqual((await call('/api/cex/status', BOB)).json, { connected: false, canStore: true, ...TRADING });
     // a wallet named in the address or the body changes nothing: the session decides whose record it is
-    assert.deepEqual((await call(`/api/cex/status?owner=${ANN}`, BOB)).json, { connected: false, canStore: true });
+    assert.deepEqual((await call(`/api/cex/status?owner=${ANN}`, BOB)).json, { connected: false, canStore: true, ...TRADING });
     const refresh = await call('/api/cex/refresh', BOB, { owner: ANN, wallet: ANN });
     assert.deepEqual([refresh.status, refresh.json], [404, { ok: false, why: 'none' }]);
     const gone = await call('/api/cex/disconnect', BOB, { owner: ANN, wallet: ANN });
@@ -178,7 +181,7 @@ test('another wallet’s session cannot read, check or delete it; its own can', 
     const mine = await call('/api/cex/disconnect', ANN, {});
     assert.deepEqual(mine.json, { ok: true, deleted: true, connected: false, canStore: true });
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { v: 1, keys: {} });
-    assert.deepEqual((await call('/api/cex/status', ANN)).json, { connected: false, canStore: true });
+    assert.deepEqual((await call('/api/cex/status', ANN)).json, { connected: false, canStore: true, ...TRADING });
   } finally { close(); }
 });
 
@@ -205,7 +208,7 @@ test('a key the exchange refuses is not kept, and each reason reaches the browse
       assert.match(log, new RegExp(`not kept \\(${String(json.why)}`));
     }
     assert.equal(existsSync(file), false, 'nothing was written');
-    assert.deepEqual((await call('/api/cex/status', ANN)).json, { connected: false, canStore: true });
+    assert.deepEqual((await call('/api/cex/status', ANN)).json, { connected: false, canStore: true, ...TRADING });
   } finally { close(); }
 });
 
@@ -222,7 +225,7 @@ test('checking again updates the time and the balances; a check that fails keeps
     state.answer = { status: 400, body: { code: '0202', msg: 'Invalid IP' } };
     const failed = await call('/api/cex/refresh', ANN, {});
     assert.deepEqual([failed.status, failed.json], [409, { ok: false, why: 'ip', code: '0202' }]);
-    assert.deepEqual((await call('/api/cex/status', ANN)).json, { connected: true, canStore: true, key: 'MoaT…7777', connectedAt: t0, checkedAt: t0 + 60_000, balances: [{ asset: 'USDT', total: '900' }] });
+    assert.deepEqual((await call('/api/cex/status', ANN)).json, { connected: true, canStore: true, key: 'MoaT…7777', connectedAt: t0, checkedAt: t0 + 60_000, balances: [{ asset: 'USDT', total: '900' }], ...TRADING });
   } finally { close(); }
 });
 
@@ -238,7 +241,7 @@ test('a server without a lasting secret keeps nothing and sends nothing to the e
     await c.handle({ url: '/api/cex/status', method: 'GET' } as never, ctx({}));
     await c.handle({ url: '/api/cex/refresh', method: 'POST' } as never, ctx({}));
     await c.handle({ url: '/api/cex/disconnect', method: 'POST' } as never, ctx({}));
-    assert.deepEqual(answers, [[503, { ok: false, why: 'noStore' }], [200, { connected: false, canStore: false }], [404, { ok: false, why: 'none' }], [200, { ok: true, deleted: false, connected: false, canStore: false }]]);
+    assert.deepEqual(answers, [[503, { ok: false, why: 'noStore' }], [200, { connected: false, canStore: false, trading: 'off', tradingVerified: false, tradingVerifiedWhy: 'never run against the real exchange' }], [404, { ok: false, why: 'none' }], [200, { ok: true, deleted: false, connected: false, canStore: false }]]);
     // and over HTTP nobody is logged in on such a server with a token from elsewhere
     assert.equal((await call('/api/cex/status', ANN)).status, 401);
     assert.equal(sent.length, 0);

@@ -8,7 +8,8 @@ import { CopyAddress } from './ui.tsx';
 import MoveVault from './MoveVault.tsx';
 
 const num = (s?: string) => { const v = Number(s); return Number.isFinite(v) ? v : 0; };
-const usd = (v: number) => (Math.round(v * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+/** Dollars as the vault card prints them (also the vault's USDT on the My agents tab under the chart, so the two read the same). */
+export const usd = (v: number) => (Math.round(v * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 /** Today's limit: how much is used and how much is left. `none` when the owner set no daily limit. */
 export function vaultUse(v: VaultInfo) {

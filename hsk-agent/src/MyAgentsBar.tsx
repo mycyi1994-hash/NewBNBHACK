@@ -4,7 +4,7 @@
 import { useT } from './i18n.ts';
 import type { Quote } from './market.ts';
 import { statusOf, type HiredAgent } from './runner.ts';
-import { hiredName, moneyLine, statusText } from './hiredText.ts';
+import { hiredName, moneyLine, statusCore } from './hiredText.ts';
 import type { CSSProperties } from 'react';
 import { isRunning, Mark } from './AgentLive.tsx';
 import { agentColors, OTHER_COLOR } from './portfolio.ts';
@@ -32,8 +32,9 @@ export default function MyAgentsBar({ hired, quotes, now, sending, onOpen, onPau
             <button className="chip-main" onClick={() => onOpen(h.id)}>
               <span className={`chip-mark${isRunning(st) ? ' orbit' : ''}`}><Mark h={h} size="sm" /></span>
               <b>{hiredName(t, h)}</b>
+              {h.venue === 'cex' && <span className="cex-tag" title={t.cexTagTip}>{t.cexTag}</span>}
               {h.mode === 'auto' && <svg className="chip-auto" viewBox="0 0 12 12" role="img" aria-label={t.autoBadge}><title>{t.autoBadge}</title><path d="M6.8 1 2.5 7h3l-.8 4L9.5 5h-3z" fill="currentColor" /></svg>}
-              <span className="chip-st"><i className={`pf-dot ${st}`} aria-hidden />{busy ? t.stSending : statusText(t, h, now)}</span>
+              <span className="chip-st"><i className={`pf-dot ${st}`} aria-hidden />{busy ? t.stSending : statusCore(t, h, now)}</span>
               <span className={`chip-pl ${h.fills.length ? m.cls : 'none'}`}>{m.text}</span>
             </button>
             {st === 'confirm'

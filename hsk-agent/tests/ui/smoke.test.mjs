@@ -63,11 +63,11 @@ describe('key flows', () => {
     await done();
   });
 
-  test('the LP studio opens with a preset strategy', async () => {
+  test('the LP studio opens from the entry under the columns', async () => {
     const { page, errors, done } = await open('desktop');
     await page.waitForSelector('.chart-card', { timeout: 30_000 });
     await page.locator('.segmented.venue button').nth(1).click();
-    await page.locator('.tk-lp-tile').first().click({ timeout: 60_000 });
+    await page.locator('.hz-extra [data-entry="lp"]').click({ timeout: 60_000 });
     await page.waitForSelector('.lps', { timeout: 30_000 });
     assert.deepEqual(errors, []);
     await done();
@@ -86,10 +86,15 @@ describe('key flows', () => {
     await done();
   });
 
-  test('the market is one page: no sub-tabs, and the DEX | CEX switch changes sides', async () => {
+  test('the market has its three tabs again, and the DEX | CEX switch changes sides', async () => {
     const { page, errors, done } = await open('desktop');
     await go(page, 'agents');
-    assert.equal(await page.locator('.market-page .subnav').count(), 0, 'the three tabs are one page now');
+    // (changed on purpose: the three tabs are back, as a tablist under the heading)
+    assert.equal(await page.locator('.market-page .mp-tabs [role="tab"]').count(), 3);
+    for (const name of ['market', 'people', 'start']) {
+      await page.locator(`.mp-tabs [data-tab="${name}"]`).click();
+      await page.waitForFunction((n) => document.querySelector('.mp-tabs [aria-selected="true"]')?.dataset.tab === n && document.querySelector('.market-page')?.dataset.tab === n, name, { timeout: 5_000 });
+    }
     const sides = page.locator('.mp-venue button');
     assert.equal(await sides.count(), 2);
     for (const i of [1, 0]) {
@@ -124,14 +129,16 @@ describe('key flows', () => {
 });
 
 describe('agent list', () => {
-  test('the list under the chart opens with the default basket, and lab agents are not in it', async () => {
+  test('the columns under the chart open with the default basket, and no lab agent stands in the long or mid-term column', async () => {
     const { page, errors, done } = await open('desktop');
-    // The open tiers (default, ahead, calmer) are plain blocks; the classics and the lab are folded <details>.
-    const rows = page.locator('.tk-agents div.tk-tier .ar-row');
+    // 장기 and 중기 hold daily rules only; a lab agent can only be in 단기, after the others and wearing its mark.
+    const rows = page.locator('.hz-col:not(.hz-combo):not([data-horizon="short"]) .hz-row[data-agent]');
     await rows.first().waitFor({ timeout: 120_000 });
     assert.match(await rows.first().innerText(), /Steady Basket/);
     const all = await rows.allInnerTexts();
     assert.ok(!all.some((x) => /1h|4h|Tempo/.test(x)), 'no lab agent in the picks');
+    assert.equal(await page.locator('.hz-col:not([data-horizon="short"]) .hz-row.lab').count(), 0);
+    for (const row of await page.locator('.hz-col[data-horizon="short"] .hz-row.lab').all()) assert.equal(await row.locator('.hz-lab').count(), 1, 'a lab row wears the lab mark');
     assert.deepEqual(errors, []);
     await done();
   });

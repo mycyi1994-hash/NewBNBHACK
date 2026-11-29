@@ -1,35 +1,27 @@
-// The area under the chart: the DEX / CEX switch (two sides in both languages, at 1440 and 390, every agent on
-// exactly one side), the order of the DEX side, cards that keep their parts together on a very wide window, the
-// honest CEX side, the pool group's entries, the hire sheet's line, and "My agents" (total first, the warning with
-// what to do, delete with one confirmation that says what happens to the money).
+// The area under the chart: the DEX / CEX switch (two sides in both languages, at 1440 and 390, every agent once and
+// all of them trading on the DEX; the CEX side lists the same strategies with "Start" and asks for no key), the
+// spread hunter's row and the liquidity entry, the hire sheet's line, and "My agents" (total first, the warning with
+// what to do, delete with one confirmation that says what happens to the money). The four columns themselves, the
+// recommended mix and the start flow on the exchange are in board.test.mjs. The My agents tab's layout, numbers, feed and empty
+// screens are in mine-dock.test.mjs.
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BASE, close, go, launch, noOverflow, open, settled } from './helpers.mjs';
+import { aiOn, close, firstRow, go, noGaps, noOverflow, open } from './helpers.mjs';
 
 after(close);
 
 const WORDS = {
-  en: { dex: 'DEX strategies', cex: 'CEX strategies', notYet: /Not yet: sending orders/, works: /Works now/, dexLine: /trade on HSKSwap.*your vault.*No money is needed on the exchange/, cexLine: /No orders are sent there yet/ },
-  ko: { dex: 'DEX 전략', cex: 'CEX 전략', notYet: /아직 안 돼요: 거래소로 주문 보내기/, works: /돼요: API 키 연결/, dexLine: /HSKSwap에서, 내 금고 돈으로 거래해요.*거래소에는 돈이 없어도 돼요/, cexLine: /아직 주문은 보내지 않아요/ },
+  en: { dex: 'DEX strategies', cex: 'CEX strategies', hire: 'Hire', start: 'Start', dexLine: /trade on HSKSwap.*your vault.*No money is needed on the exchange/, cexLine: /HashKey exchange.*No orders are sent there yet/ },
+  ko: { dex: 'DEX 전략', cex: 'CEX 전략', hire: '맡기기', start: '시작', dexLine: /HSKSwap에서, 내 금고 돈으로 거래해요.*거래소에는 돈이 없어도 돼요/, cexLine: /HashKey 거래소에서.*아직 주문은 보내지 않아요/ },
 };
 
-/** A Moa AI feed that is deciding and holds a quarter, for the coin asked about. */
-async function aiOn(page) {
-  await page.route('**/api/ai/decisions**', (route) => {
-    const asset = new URL(route.request().url()).searchParams.get('asset');
-    const d = { at: Date.now() - 3_600_000, candle: Math.floor(Date.now() / 1000) - 18_000, asset, model: 'test', target: 0.25, proposed: 0.25, prev: null, reason: 'Test reason.', reasonKo: '테스트 이유.', signals: [], price: 100, hash: `0x${'0'.repeat(64)}` };
-    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ asset, state: 'on', every: 14_400_000, model: 'test', decisions: [d], paper: null, count: 1 }) });
-  });
-}
-/** No gap records: the spread hunter is still recording. */
-const noGaps = (page) => page.route('**/api/spread**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ points: [] }) }));
-const firstRow = (page) => page.locator('.tk-agents div.tk-tier .ar-row').first().waitFor({ timeout: 120_000 });
 const side = (page, v) => page.locator(`.vn-switch button[data-venue="${v}"]`);
+const listed = (page) => page.evaluate(() => [...document.querySelectorAll('.tk [data-agent]')].map((el) => ({ id: el.getAttribute('data-agent'), venue: el.getAttribute('data-venue') })));
 
 describe('DEX strategies / CEX strategies under the chart', () => {
   for (const size of ['desktop', 'phone']) {
     for (const lang of ['en', 'ko']) {
-      test(`${size}, ${lang}: two sides, DEX first and open; every agent is on exactly one side; the CEX side does not look like it trades`, async () => {
+      test(`${size}, ${lang}: two sides, DEX first; every agent once and trading on the DEX; the CEX side lists strategies to start and asks for no key`, async () => {
         const w = WORDS[lang];
         const { page, errors, done } = await open(size, '', { 'moa.lang': lang });
         await aiOn(page); await noGaps(page);
@@ -39,111 +31,74 @@ describe('DEX strategies / CEX strategies under the chart', () => {
         assert.deepEqual(await page.locator('.vn-switch button').allInnerTexts(), [w.dex, w.cex]);
         assert.equal(await side(page, 'dex').getAttribute('aria-pressed'), 'true');
         assert.match(await page.locator('.vn-line').innerText(), w.dexLine);
-        // Every agent of the DEX side, folded tiers included: each once, each marked as trading on the DEX.
-        await page.locator('.tk-ai .ar-row').waitFor({ timeout: 30_000 });
-        const dex = await page.evaluate(() => [...document.querySelectorAll('.tk [data-agent]')].map((el) => ({ id: el.getAttribute('data-agent'), venue: el.getAttribute('data-venue') })));
-        assert.ok(dex.length >= 20, `the list is there (${dex.length})`);
+        // The DEX side: each agent once, each marked as trading on the DEX, Moa AI, the default and the hunter among them.
+        await page.locator('.hz-row.ai').waitFor({ timeout: 30_000 });
+        const dex = await listed(page);
+        assert.ok(dex.length >= 9, `the columns have their rows (${dex.length})`);
         assert.equal(new Set(dex.map((x) => x.id)).size, dex.length, 'no agent is listed twice');
         assert.deepEqual(dex.filter((x) => x.venue !== 'dex'), [], 'every agent on this side trades on the DEX');
         assert.ok(dex.some((x) => x.id.startsWith('aiPilot-')) && dex.some((x) => x.id.startsWith('basket-')) && dex.some((x) => x.id.startsWith('spread-')), 'Moa AI, the default and the spread hunter are all on the DEX side');
+        assert.deepEqual([...new Set(await page.locator('.hz-row .btn-primary.hz-act').allInnerTexts())], [w.hire]);
         assert.ok(await noOverflow(page), 'no sideways scroll on the DEX side');
-        // The CEX side: the connect card's slot, what works and what does not, and nothing to hire.
+        // The CEX side: the same strategies with "Start", the line that nothing is sent yet, and no key asked for.
         await side(page, 'cex').click();
-        await page.locator('.vn-cex').waitFor({ timeout: 10_000 });
+        await page.locator('.hz[data-side="cex"] .hz-row[data-agent]').first().waitFor({ timeout: 10_000 });
         assert.equal(await side(page, 'cex').getAttribute('aria-pressed'), 'true');
         assert.match(await page.locator('.vn-line').innerText(), w.cexLine);
-        assert.equal(await page.locator('.vn-cex > :first-child').getAttribute('class'), 'vn-cex-slot', 'the connect card comes first');
-        assert.ok(await page.locator('.vn-cex-slot > *').count() >= 1, 'the connect card is in its slot');
-        const now = await page.locator('.vn-cex-now').innerText();
-        assert.match(now, w.works); assert.match(now, w.notYet);
-        const cex = await page.locator('.tk [data-agent]').count();
-        assert.equal(cex, 0, 'no agent is listed on the CEX side');
-        assert.equal(await page.locator('.tk .tk-hire, .tk .pf-switch').count(), 0, 'nothing to hire, and no past results to pick a period for');
+        const cex = await listed(page);
+        assert.ok(cex.length >= 9, 'the CEX side shows strategies');
+        assert.equal(cex.some((x) => x.id.startsWith('spread-')), false, 'the pool-only spread hunter is not on the CEX side');
+        assert.deepEqual(dex.map((x) => x.id).filter((id) => !id.startsWith('spread-') && !cex.some((c) => c.id === id)), [], 'the same catalog: every other agent of the DEX side is here too');
+        assert.deepEqual(cex.filter((x) => x.venue !== 'dex'), [], 'listing an agent here does not say it trades on the exchange');
+        assert.deepEqual([...new Set(await page.locator('.hz-row .btn-primary.hz-act').allInnerTexts())], [w.start]);
+        assert.equal(await page.locator('.tk input, .tk .cex-card').count(), 0, 'no API key is asked for before a start');
+        assert.equal(await page.locator('.hz-extra [data-entry]').count(), 2, 'the two strategies that exist only on an exchange');
         assert.ok(await noOverflow(page), 'no sideways scroll on the CEX side');
-        // Together the two sides hold every agent once: none moved over, none went missing.
-        await page.locator('.vn-cex-now .btn').click();
-        await firstRow(page);
-        assert.equal(await page.locator('.tk [data-agent]').count(), dex.length);
+        // Back on the DEX side nothing moved over and nothing went missing.
+        await side(page, 'dex').click();
+        await page.locator('.hz[data-side="dex"] .hz-row[data-agent]').first().waitFor({ timeout: 10_000 });
+        assert.deepEqual((await listed(page)).map((x) => x.id), dex.map((x) => x.id));
         assert.deepEqual(errors, []);
         await done();
       });
     }
   }
 
-  test('the DEX side reads top to bottom: the switch, Moa AI, the default, the line, the tiers, the pool group', async () => {
+  test('the bar: the side, then the period beside it, and what just holding would be said once', async () => {
     const { page, errors, done } = await open('desktop');
     await aiOn(page); await noGaps(page);
     await page.reload();
     await firstRow(page);
-    await page.locator('.tk-ai .ar-row').waitFor({ timeout: 30_000 });
-    const y = async (sel) => (await page.locator(sel).first().boundingBox()).y;
-    const order = [await y('.vn-switch'), await y('.tk-ai .ar-row'), await y('.tk-lead div.tk-tier .ar-row'), await y('.tk-agents > .tk-none[data-kind]'), await y('.tk-agents > div.tk-tier .ar-row'), await y('.tk-pool')];
-    assert.deepEqual(order, [...order].sort((a, b) => a - b), `in order: ${order.map(Math.round).join(' ')}`);
-    // The period switch sits beside the side switch, not at the far end of the header.
     const [sw, pf] = await Promise.all([page.locator('.vn-switch').boundingBox(), page.locator('.vn-bar .pf-switch').boundingBox()]);
-    assert.ok(pf.x - (sw.x + sw.width) < 40, 'the period switch is next to the side switch');
+    assert.ok(sw.y <= pf.y + 2 && (pf.y > sw.y + sw.height || pf.x - (sw.x + sw.width) < 40), 'the period switch is next to (or right under) the side switch');
     assert.equal(await page.locator('.tdock-head .pf-switch').count(), 0);
+    assert.equal(await page.locator('.vn-hold').count(), 1);
+    assert.match((await page.locator('.vn-hold').innerText()).replace(/\s+/g, ' '), /^Just holding BTC \$[\d,]+$/);
+    assert.equal((await page.locator('.tk').innerText()).match(/Just holding BTC/g).length, 1, 'holding is the comparison once, not a row in every list');
+    // The line over the columns still says plainly that no agent has beaten holding for sure.
+    assert.match(await page.locator('.hz-line[data-kind]').innerText(), /holding|history/i);
     assert.deepEqual(errors, []);
     await done();
   });
 
-  for (const [name, viewport] of [['2000x1100', { width: 2000, height: 1100 }], ['2720x1100', { width: 2720, height: 1100 }]]) {
-    test(`${name}: every card keeps its parts together, the lead row is one row, and the panel is not a slot`, async () => {
-      const ctx = await (await launch()).newContext({ viewport });
-      const page = await ctx.newPage();
-      const errors = [];
-      page.on('pageerror', (e) => errors.push(e.message));
-      await aiOn(page); await noGaps(page);
-      await page.goto(BASE + '/');
-      await page.evaluate(() => { localStorage.clear(); localStorage.setItem('moa.lang', 'ko'); localStorage.setItem('moa.level', 'some'); });
-      await page.goto(BASE + '/');
-      await firstRow(page);
-      await page.locator('.tk-ai .ar-row').waitFor({ timeout: 30_000 });
-      await settled(page);
-      const cards = await page.evaluate(() => [...document.querySelectorAll('.tk-agents .ar-row, .tk-agents .pf-holdrow, .tk-agents .pl-lp')].filter((el) => el.getClientRects().length).map((el) => {
-        const r = el.getBoundingClientRect(), box = (sel) => el.querySelector(sel)?.getBoundingClientRect();
-        const name = box('.ar-main b, .pf-holdrow-name, .pl-main b'), amount = box('.ar-num > .ct, .pf-holdrow-v'), badge = box('.pf-vs, .ai-share, .pl-state, .pl-foot');
-        return { w: Math.round(r.width), amountIn: !amount || (amount.right <= r.right && amount.left >= name.left && Math.abs(amount.top - name.top) <= 12), badgeAt: badge && name ? Math.round(badge.left - name.left) : 0 };
-      }));
-      assert.ok(cards.length >= 10);
-      assert.ok(cards.every((c) => c.w >= 330 && c.w <= 560), `cards are 330 to 560 wide: ${[...new Set(cards.map((c) => c.w))].join(', ')}`);
-      assert.ok(cards.every((c) => c.amountIn), 'the amount is on the name\'s line, inside the card');
-      assert.ok(cards.every((c) => Math.abs(c.badgeAt) <= 4), 'the comparison with holding starts under the name, not across the row');
-      // Moa AI and the default share the first row here; the default's cards are level with Moa AI's.
-      const [ai, def] = await Promise.all([page.locator('.tk-ai .ar-row').boundingBox(), page.locator('.tk-lead div.tk-tier .ar-row').first().boundingBox()]);
-      assert.ok(Math.abs(ai.y - def.y) <= 2 && def.x > ai.x, `one row: Moa AI at ${Math.round(ai.x)},${Math.round(ai.y)}, the default at ${Math.round(def.x)},${Math.round(def.y)}`);
-      // On a window this tall the panel shows the lead row and at least a whole row of the next tier without scrolling.
-      const body = await page.locator('.tdock-body').boundingBox();
-      const next = await page.locator('.tk-agents > div.tk-tier .ar-row').first().boundingBox();
-      assert.ok(next.y + next.height <= body.y + body.height, 'a row of the next tier is whole on screen');
-      // The same on the HSKSwap chart, whose panel used to be 242px high here.
-      await page.locator('.segmented.venue button').nth(1).click();
-      await firstRow(page);
-      assert.ok((await page.locator('.tdock').boundingBox()).height >= 340, 'the panel under the HSKSwap chart has room');
-      assert.ok(await noOverflow(page));
-      assert.deepEqual(errors, []);
-      await ctx.close();
-    });
-  }
-
-  test('the pool group: the spread hunter says why it cannot be hired yet and leads to the Spread tab; a liquidity card opens the studio', async () => {
+  test('the spread hunter is a short-term row that leads to its own tab; one entry opens the liquidity studio', async () => {
     const { page, errors, done } = await open('desktop');
     await noGaps(page);
     await page.reload();
     await firstRow(page);
-    const hunter = page.locator('.tk-pool .pl-hunter');
-    await hunter.locator('.pl-state .ar-skel').waitFor({ state: 'detached', timeout: 30_000 });
+    const hunter = page.locator('.hz-col[data-horizon="short"] .hz-row[data-agent="spread-BTC"]');
     assert.match(await hunter.innerText(), /Spread Hunter/);
-    assert.match(await hunter.locator('.pl-state').innerText(), /Not for hire yet · .* recorded \(it needs a day\)/);
-    assert.equal(await hunter.locator('.pf-vs, .tk-hire').count(), 0, 'no past result and no Hire here: it has none yet');
-    assert.match(await page.locator('.tk-pool .pl-note').innerText(), /from your own wallet, not from the vault/);
-    assert.equal(await page.locator('.tk-pool .tk-lp-tile').count(), 6);
-    await hunter.locator('.pl-go').click();
-    await page.waitForSelector('.tdock-body .sx', { timeout: 15_000 });
-    assert.match(await page.locator('.tdock-tabs [role=tab][aria-selected=true]').innerText(), /Spread/);
-    // Back to the list: a liquidity strategy opens the studio, on the HSKSwap side.
+    assert.equal(await hunter.locator('.pf-vs, .btn-primary').count(), 0, 'no past result and no Hire on the row: both live in its tab');
+    const pool = page.locator('.hz-extra[data-only="dex"]');
+    assert.match(await pool.innerText(), /Only on the DEX/);
+    assert.match(await pool.locator('[data-entry="lp"]').innerText(), /6 liquidity strategies\s*Put in from your own wallet, not from the vault\./);
+    assert.equal(await page.locator('.tk .tk-lp-tile').count(), 0, 'the six strategies are not a pile under the list any more');
+    await hunter.locator('.hz-act').click();
+    await page.locator('.hz').waitFor({ state: 'detached', timeout: 15_000 });
+    assert.doesNotMatch(await page.locator('.tdock-tabs [role=tab][aria-selected=true]').innerText(), /^Agents$/, 'another tab is open: the hunter\'s own');
+    // Back to the list: the entry opens the studio, on the HSKSwap side.
     await page.locator('.tdock-tabs [role=tab]').filter({ hasText: /^Agents$/ }).click();
-    await page.locator('.tk-pool .tk-lp-tile').first().click({ timeout: 30_000 });
+    await page.locator('.hz-extra [data-entry="lp"]').click({ timeout: 30_000 });
     await page.waitForSelector('.lps', { timeout: 30_000 });
     assert.deepEqual(errors, []);
     await done();
@@ -152,7 +107,7 @@ describe('DEX strategies / CEX strategies under the chart', () => {
   test('the hire sheet says what the agent looks at and where it trades', async () => {
     const { page, errors, done } = await open('desktop');
     await firstRow(page);
-    await page.locator('.tk-lead div.tk-tier .tk-hire').first().click();
+    await page.locator('.hz-col[data-horizon="long"] .hz-act').first().click();
     await page.waitForSelector('.modal #hire-budget', { timeout: 10_000 });
     assert.equal(await page.locator('.modal .hire-reads').innerText(), 'Decides from exchange prices · trades on HSKSwap, from your vault');
     assert.deepEqual(errors, []);
@@ -192,12 +147,15 @@ async function withAgents(size, lang = 'en') {
 
 describe('My agents under the chart', () => {
   for (const size of ['desktop', 'phone']) {
-    test(`${size}: the total and the warning come first, the warning says what to do, and every agent is one compact card`, async () => {
+    test(`${size}: the portfolio and its warning come first, the warning says what to do, and every agent is one compact row`, async () => {
       const { page, errors, done } = await withAgents(size);
-      const [total, warn, first] = await Promise.all([page.locator('.md-foot').boundingBox(), page.locator('.md-warn').boundingBox(), page.locator('.md-row').first().boundingBox()]);
-      assert.ok(total.y < warn.y && warn.y < first.y, 'total, then the warning, then the agents');
-      const head = await page.locator('.md-foot').innerText();
-      assert.match(head, /Total · 3 agents/); assert.match(head, /\$20 \/ \$200/); assert.match(head, /\$29\s*USDT/);
+      // The portfolio zone holds the total; the warning is the first thing in it. On a phone the agents follow under
+      // it; on a desktop they are the column beside it.
+      const [total, warn, ring, first] = await Promise.all([page.locator('.md-sum').boundingBox(), page.locator('.md-sum .md-warn').boundingBox(), page.locator('.md-ring').boundingBox(), page.locator('.md-row').first().boundingBox()]);
+      assert.ok(total.y < warn.y && warn.y < ring.y, 'the portfolio: the warning, then the ring with the total');
+      assert.ok(size === 'phone' ? warn.y + warn.height <= first.y : total.x + total.width <= first.x + 1, 'the agents come after the portfolio');
+      const head = await page.locator('.md-sum').innerText();
+      assert.equal(await page.locator('.md-agents .md-count').innerText(), '3'); assert.match(head, /\$20\s*\/ \$200/); assert.match(head, /USDT in the vault\s*\$29/);
       // Budgets left: 100 + 30 + 50 = 180 against 29 in the vault.
       const w = await page.locator('.md-warn').innerText();
       assert.match(w, /The vault is \$151 short\./); assert.match(w, /Deposit, or lower a budget\./); assert.match(w, /Budgets left \$180 · vault holds \$29 USDT/);
@@ -208,8 +166,8 @@ describe('My agents under the chart', () => {
         assert.equal(await row.locator('.md-del').count(), 1, 'every agent can be deleted here');
       }
       // An agent that has not traded says so once; one that has shows what it holds.
-      assert.match(await page.locator('.md-row[data-hired="h-auto"] .md-facts').innerText(), /No trade yet/);
-      assert.match(await page.locator('.md-row[data-hired="h-held"] .md-facts').innerText(), /\$20 \/ \$50/);
+      assert.match(await page.locator('.md-row[data-hired="h-auto"] .md-nums').innerText(), /No trade yet/);
+      assert.match(await page.locator('.md-row[data-hired="h-held"] .md-nums').innerText(), /\$20\s*\/ \$50/);
       assert.ok(await noOverflow(page));
       assert.deepEqual(errors, []);
       await done();
@@ -236,7 +194,8 @@ describe('My agents under the chart', () => {
     await page.locator('.modal .rm-yes').click();
     await page.locator('.md-row[data-hired="h-auto"]').waitFor({ state: 'detached', timeout: 10_000 });
     assert.equal(await page.locator('.md-row').count(), 2);
-    assert.match(await page.locator('.md-foot').innerText(), /Total · 2 agents/, 'the total follows');
+    assert.equal(await page.locator('.md-agents .md-count').innerText(), '2', 'the count follows');
+    assert.match(await page.locator('.md-sum .md-spent').innerText(), /\$20\s*\/ \$100/, 'and so does the total');
     assert.match(await page.locator('.toast').last().innerText(), /deleted/);
     await page.waitForFunction(() => true);
     assert.deepEqual(told.filter((b) => b.op === 'remove'), [{ op: 'remove', id: 'h-auto' }], 'the server was told to drop the auto agent');

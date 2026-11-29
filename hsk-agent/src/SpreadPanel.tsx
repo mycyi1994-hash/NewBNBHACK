@@ -1,21 +1,46 @@
-// The spread panel under the chart (both CEX and HSKSwap views): the gap between HSKSwap and HashKey Global now,
-// what is left of it after costs at three sizes, the recorded gap history with the cost band shaded, and the spread
-// hunter, the one way a vault can act on it. Every number is read or recorded; nothing is filled in.
-import { useEffect, useMemo, useState } from 'react';
+// The Arbitrage tab under the chart (both CEX and HSKSwap views). Three strategies on the gap between HSKSwap and the
+// HashKey exchange, one card each, in the same shape (a name, one plain line, the number that matters now in money,
+// one action, its state):
+//  1. hunt:  buy on HSKSwap when it is cheaper, sell back there when the gap closes. Works today, from the vault:
+//            the spread hunter (src/spread.ts) is hired from this card.
+//  2. arb2:  buy on HSKSwap and sell on the exchange at the same moment. Needs exchange orders.
+//  3. carry: hold the coin and short its perpetual to be paid funding. Needs the exchange too.
+// Cards 2 and 3 hand over to the exchange start flow (src/cexStart.tsx). Their state line follows the server's switch
+// (one read for the page, src/cexTrade.ts): off, the default, it says plainly that no exchange order is sent yet; on,
+// that exchange orders are on in beta (and, on the carry, when the perpetual's own switch is off). Under the cards: the recorded gap against the cost band, and the last funding settlements per coin.
+// Every number is read or recorded; one that was not read says so.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Agent } from './agents.ts';
 import type { Asset } from './intent.ts';
 import { useT } from './i18n.ts';
-import { Face } from './AgentCard.tsx';
 import ReadStamp from './ReadStamp.tsx';
-import { costBand, gapHistory, gapOf, gapStats, hunterAgent, hunterRun, hunterState, KEEP_DAYS, lastOf, liveSpread, POOL_FEE, TAKER_FEE, type GapPoint, type Spread } from './spread.ts';
+import { authHeaders, useSession } from './account.ts';
+import { book, type HiredAgent } from './runner.ts';
+import { hiredNow } from './store.ts';
+import * as cex from './cex.ts';
+import { carryMoney, carryOf } from './carry.ts';
+import { startCex } from './cexStart.tsx';
+import { useCexSwitch } from './cexTrade.ts';
+import { costBand, gapHistory, gapOf, gapStats, hunterAgent, hunterRun, hunterState, KEEP_DAYS, lastOf, liveSpread, POOL_FEE, REF_USD, roundTrip, TAKER_FEE, tripAmounts, vaultTrip, type GapPoint, type Spread } from './spread.ts';
 
-const pc = (v: number, d = 2) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(d)}%`;
+/** The three strategies, in card order. `hunt` is the spread hunter (agent id `spread-<ASSET>`). */
+export const ARB_KINDS = ['hunt', 'arb2', 'carry'] as const;
+export type ArbKind = (typeof ARB_KINDS)[number];
+/** The position the carry card's money line is for. */
+export const CARRY_USD = 1000;
+/** The coins with a perpetual on HashKey Global: the funding strips under the cards. */
+const PERP_COINS = cex.MARKETS.filter((m) => m.kind === 'perp');
+
+/** A share as a signed percentage; one that rounds to nothing is a plain 0%. */
+const pc = (v: number, d = 2) => (Number(Math.abs(v * 100).toFixed(d)) === 0 ? '0%' : `${v > 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(d)}%`);
 const usd = (v: number) => (v >= 1_000_000 ? `$${(v / 1e6).toFixed(1)}M` : `$${Math.round(v).toLocaleString('en-US')}`);
+/** Money with its sign; under ten cents a third decimal, so a small amount does not round to nothing. */
+const money = (v: number) => { const a = Math.abs(v); return `${v > 0 ? '+' : v < 0 ? '−' : ''}$${a > 0 && a < 0.095 ? a.toFixed(3) : a.toFixed(2)}`; };
 
 /** The gap over time against the cost band: inside the band acting does not pay, outside it does (at $100). */
 function GapChart({ pts, from, to }: { pts: GapPoint[]; from: number; to: number }) {
   const { t } = useT();
-  const W = 600, H = 132, P = 6;
+  const W = 600, H = 150, P = 6;
   const rows = pts.map((p) => ({ t: p.t, g: gapOf(p)!, band: costBand(p) })).filter((r) => r.g !== undefined);
   if (rows.length < 2) return null;
   const lo = Math.min(...rows.map((r) => Math.min(r.g, r.band[0]))), hi = Math.max(...rows.map((r) => Math.max(r.g, r.band[1])));
@@ -40,8 +65,43 @@ function GapChart({ pts, from, to }: { pts: GapPoint[]; from: number; to: number
   );
 }
 
-export default function SpreadPanel({ asset, onHire }: { asset: Asset; onHire: (a: Agent) => void }) {
+/** One coin's last settlements as a step line around zero: above the line the short was paid, below it paid. */
+function FundStrip({ coin, xs }: { coin: string; xs: cex.Funding[] | 'error' | undefined }) {
   const { t } = useT();
+  const c = Array.isArray(xs) ? carryOf(xs) : null;
+  const W = 300, H = 60, P = 5;
+  let body = <div className="skel-block" style={{ height: H }} />;
+  if (xs === 'error' || (Array.isArray(xs) && !c)) body = <p className="sx-none">{t.sxFundErr}</p>;
+  else if (Array.isArray(xs) && c) {
+    const lo = Math.min(0, c.low), hi = Math.max(0, c.high), pad = (hi - lo) * 0.12 || 0.00002, y0 = lo - pad, y1 = hi + pad;
+    const x = (i: number) => (i / Math.max(1, xs.length)) * W;
+    const y = (v: number) => P + (1 - (v - y0) / (y1 - y0)) * (H - 2 * P);
+    const d = xs.map((p, i) => `${i ? 'V' : `M0,`}${y(p.rate).toFixed(1)}H${x(i + 1).toFixed(1)}`).join('');
+    body = (
+      <div className="sx-chart sx-fchart">
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`${coin} ${t.sxFunding}`}>
+          <line x1="0" x2={W} y1={y(0)} y2={y(0)} className="sx-zero" vectorEffect="non-scaling-stroke" />
+          <path d={d} className="sx-line" fill="none" vectorEffect="non-scaling-stroke" />
+        </svg>
+        <span className="sx-axis top">{pc(y1, 2)}</span>
+        <span className="sx-axis bottom">{pc(y0, 2)}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="sx-fund" data-coin={coin}>
+      <p className="sx-fund-head"><b>{coin}</b>{c && <span>{t.sxFundAvg(pc(c.per, 3))}</span>}</p>
+      {body}
+    </div>
+  );
+}
+
+export default function SpreadPanel({ asset, onHire, focus }: {
+  asset: Asset; onHire: (a: Agent) => void;
+  /** Bring one strategy's card into view (a link from elsewhere to "the carry card"). */
+  focus?: ArbKind;
+}) {
+  const { t, lang } = useT();
   const [now, setNow] = useState<Spread | null | 'loading'>('loading');
   const [hist, setHist] = useState<GapPoint[] | null | 'error'>(null);
   const [days, setDays] = useState<1 | 7>(1);
@@ -55,83 +115,217 @@ export default function SpreadPanel({ asset, onHire }: { asset: Asset; onHire: (
     return () => { alive = false; clearInterval(a); clearInterval(b); };
   }, [asset]);
 
+  // Funding: the last settlements of every perpetual (the strips), and this coin's rate now. Kept for five minutes in cex.ts.
+  const perp = cex.perpOf(asset);
+  const [fund, setFund] = useState<Record<string, cex.Funding[] | 'error'>>({});
+  const [fnow, setFnow] = useState<cex.FundingNow | null | 'error'>(null);
+  useEffect(() => {
+    let alive = true;
+    setFnow(null);
+    const load = () => {
+      for (const m of PERP_COINS) cex.fundingHistory(m).then((xs) => alive && setFund((cur) => ({ ...cur, [m.base]: xs })), () => alive && setFund((cur) => ({ ...cur, [m.base]: 'error' })));
+      if (perp) cex.fundingNow(perp).then((x) => alive && setFnow(x), () => alive && setFnow('error'));
+    };
+    load();
+    const id = setInterval(load, 10 * 60_000);
+    return () => { alive = false; clearInterval(id); };
+  }, [asset]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // What the logged-in wallet's vault allows per trade, read once: it caps the amounts on the first card.
+  const ses = useSession();
+  const [cap, setCap] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    setCap(undefined);
+    if (!ses) return;
+    let alive = true;
+    fetch('/api/vault', { headers: authHeaders(), signal: AbortSignal.timeout(10_000) }).then((r) => r.json())
+      .then((j: { configured?: boolean; maxTradeUsdt?: string }) => { if (alive && j.configured && j.maxTradeUsdt !== undefined && Number(j.maxTradeUsdt) > 0) setCap(Number(j.maxTradeUsdt)); }, () => undefined);
+    return () => { alive = false; };
+  }, [ses?.token]);
+  const amounts = tripAmounts(cap);
+  const [picked, setPicked] = useState<number>(REF_USD);
+  const amount = amounts.includes(picked) ? picked : amounts[amounts.length - 1];
+
   const all = Array.isArray(hist) ? hist : [];
   const shown = useMemo(() => lastOf(all, days * 86_400_000), [all, days]);
   const stats = useMemo(() => gapStats(shown), [shown]);
   const hunter = useMemo(() => hunterAgent(asset, all), [asset, all]);
   const run = useMemo(() => hunterRun(all), [all]);
   const hs = hunterState(all);
+
+  // The user's own hunter on this coin, if one is hired: read from what this browser saved (the app keeps it there).
+  const [mine, setMine] = useState<HiredAgent | undefined>(undefined);
+  useEffect(() => {
+    const read = () => setMine((had) => {
+      const h = hiredNow().find((x) => x.source.type === 'market' && x.source.agentId === `spread-${asset}`);
+      return had?.id === h?.id && had?.fills.length === h?.fills.length ? had : h;
+    });
+    read();
+    const id = setInterval(read, 5_000);
+    return () => clearInterval(id);
+  }, [asset, ses?.address]);
+
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (focus) root.current?.querySelector(`[data-kind="${focus}"]`)?.scrollIntoView({ block: 'nearest' }); }, [focus]);
+
   // The time axis covers what was recorded inside the window: with only an hour of records the hour fills the chart.
   const to = Date.now(), from = Math.max(to - days * 86_400_000, shown[0]?.t ?? 0);
   const span = (ms: number) => (ms >= 86_400_000 ? t.sxDaysN(Math.floor(ms / 86_400_000)) : ms >= 3_600_000 ? t.sxHoursN(Math.floor(ms / 3_600_000)) : t.sxMinsN(Math.max(0, Math.floor(ms / 60_000))));
+  const locale = lang === 'ko' ? 'ko-KR' : 'en-US';
+  const when = (ms: number) => new Date(ms).toLocaleString(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const day = (ms: number) => new Date(ms).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
   const s = now === 'loading' ? null : now;
-  // "Yes" only for a trade the vault can make: a discount bigger than a round trip, on a pool that has closed one before.
-  const vaultYes = !!s && s.vaultNet !== undefined && s.vaultNet > 0 && run.reverted;
+
+  /* ----- card 1: what a round trip from the vault costs and leaves, for the amount picked ----- */
+  const trip = s?.state ? vaultTrip(s, s.state, amount) : undefined;
+  // Why the hunter waits, from the record it decides on (the last recorded gap), not from the live read above.
+  const lastRec = run.pts[run.pts.length - 1];
+  const lastGap = lastRec ? gapOf(lastRec)! : 0;
+  const waitWhy = !lastRec || lastGap >= 0 ? t.sxWaitDear : lastGap >= -roundTrip(lastRec) ? t.sxWaitSmall : run.reverted ? t.sxWaitSmall : t.sxWaitRecord;
+  const mineBook = mine ? book(mine) : null;
+  const lastFill = mine?.fills[mine.fills.length - 1];
+  const lastBuy = mine ? [...mine.fills].reverse().find((f) => f.side === 'buy') : undefined;
+  const link = (f: { explorerUrl?: string } | undefined, text: string) => (f?.explorerUrl ? <a href={f.explorerUrl} target="_blank" rel="noreferrer">{text} ↗</a> : text);
+  const hunterLine = hist === null ? <span className="skel" style={{ display: 'inline-block', height: 14, width: '70%' }} />
+    : hist === 'error' ? t.sxHistErr
+    : hs.building ? t.sxHunterBuilding(span(hs.spanMs))
+    : mine && mineBook && mineBook.qty > 0 && lastBuy ? link(lastBuy, t.sxMineHolding(when(lastBuy.at)))
+    : mine && lastFill ? link(lastFill, t.sxMineLast(lastFill.side, when(lastFill.at)))
+    : mine ? t.sxMineWait(run.holding && run.since ? t.sxPaperHolding(when(run.since)) : waitWhy)
+    : run.holding && run.since ? t.sxPaperHolding(when(run.since))
+    : waitWhy;
+  const hunterState1 = hist === null || hist === 'error' ? 'none' : hs.building ? 'building' : mineBook && mineBook.qty > 0 ? 'holding' : mine ? 'hired' : run.holding ? 'paper' : 'waiting';
+
+  /* ----- card 2: what is left per $100 if the other side could be sold on the exchange right now ----- */
+  const net100 = s?.sizes.find((z) => z.usd === REF_USD)?.net;
+  const crossOk = net100 !== undefined && !Number.isNaN(net100) && Number.isFinite(net100);
+
+  /* ----- card 3: what the last settlements add up to ----- */
+  const fh = perp ? fund[asset] : undefined;
+  const carry = Array.isArray(fh) ? carryOf(fh) : null;
+  const cm = carry ? carryMoney(carry, CARRY_USD) : null;
+  const lastSettled = Array.isArray(fh) ? fh[fh.length - 1] : undefined;
+  const rateNow = fnow && fnow !== 'error' ? fnow.rate : undefined;
+
+  const more = (lines: string[]) => <details className="sx-more"><summary>{t.sxMore}</summary>{lines.map((x) => <p key={x}>{x}</p>)}</details>;
+  // What is true of exchange orders on this server. While it is not read, the cards say what they always said.
+  const sw = useCexSwitch();
+  const cexOn = sw?.trading === 'on';
+  const cexState = (futures = false) => (cexOn && !(futures && sw?.futures !== 'on')
+    ? <p className="sx-state" data-state="beta"><i aria-hidden />{t.sxCexOn}</p>
+    : <p className="sx-state" data-state="off"><i aria-hidden />{cexOn ? t.sxCexFuturesOff : t.sxNoCexOrders}</p>);
 
   return (
-    <div className="sx">
-      <section className="sx-now" aria-label={t.sxNow}>
-        <small>{t.sxNow}{s ? ` · ${t.sxVs(s.venue)}` : ''}</small>
-        {now === 'loading' ? <div className="skel" style={{ height: 40, width: '70%' }} /> : !s ? <p className="sx-none">{t.sxUnavailable}</p> : <>
-          <b className={s.gap < 0 ? 'cheap' : 'dear'}>{pc(s.gap)}</b>
-          <span className="sx-side">{s.gap < 0 ? t.sxCheap : t.sxDear}</span>
-          {/* What the vault itself can do: it trades only on HSKSwap. */}
-          <div className={`sx-vault${vaultYes ? ' yes' : ''}`}>
-            <span className="sx-net-head">{t.sxVault}</span>
-            {s.side === 'poolCheap' && s.vaultNet !== undefined ? <>
-              <span className="sx-vault-row"><em>{t.sxRoundTrip}</em><b>{pc(-(s.roundTrip ?? 0))}</b></span>
-              <span className="sx-vault-row"><em>{t.sxIfCloses}</em><b className={s.vaultNet > 0 ? 'pos' : 'neg'}>{pc(s.vaultNet)}</b></span>
-              <p>{vaultYes ? t.sxVaultYes : s.vaultNet <= 0 ? t.sxVaultSmall : t.sxVaultNoRecord}</p>
-            </> : <p>{s.side === 'poolDear' ? t.sxVaultDear : t.sxNoDepth}</p>}
+    <div className="sx" ref={root}>
+      <div className="sx-cards">
+        {/* 1. From the vault, today: the spread hunter. */}
+        <article className="sx-card" data-kind="hunt" data-asset={asset} data-rt={s?.roundTrip} data-net={s?.vaultNet} data-gross={s?.gross}>
+          <header>
+            <span className="sx-tag ok">{t.sxVaultTag}</span>
+            <h3>{t.sxKind.hunt.name}</h3>
+            <p>{t.sxKind.hunt.line}</p>
+          </header>
+          <div className="sx-num">
+            <div className="sx-now" aria-label={t.sxNow}>
+              <small>{t.sxNow}{s ? ` · ${t.sxVs(s.venue)}` : ''}</small>
+              {now === 'loading' ? <div className="skel" style={{ height: 30, width: '60%' }} /> : !s ? <p className="sx-none">{t.sxUnavailable}</p> : <>
+                <b className={s.gap < 0 ? 'cheap' : 'dear'}>{pc(s.gap)}</b>
+                <span className="sx-side">{s.gap < 0 ? t.sxCheap : t.sxDear}</span>
+              </>}
+              {/* the pool price above: the block it was read at (it rides on the read itself) and how long ago */}
+              {s?.at !== undefined && <ReadStamp block={s.block} at={s.at} />}
+            </div>
+            {s && (s.side === 'poolCheap' ? <>
+              <div className="sx-pick">
+                <span>{t.sxAmount}</span>
+                <div className="seg" role="group" aria-label={t.sxAmount}>
+                  {amounts.map((a) => <button key={a} className={amount === a ? 'on' : ''} aria-pressed={amount === a} data-amount={a} onClick={() => setPicked(a)}>${a}</button>)}
+                </div>
+                {cap !== undefined && <small className="sx-cap">{t.sxCap(String(cap))}</small>}
+              </div>
+              {trip ? (
+                <div className="sx-trip" data-amount={amount}>
+                  <small>{t.sxIfCloses}</small>
+                  <b className={`sx-left${trip.left > 0 ? ' pos' : ''}`} data-v={trip.left}>{money(trip.left * amount)}</b>
+                  {/* how that number comes about: the gap in money, less what the two swaps cost */}
+                  <span className="sx-cost" data-v={trip.cost} data-gross={s.gross}>{t.sxTripSum(money(s.gross * amount).replace('+', ''), money(trip.cost * amount).replace('+', ''))}</span>
+                </div>
+              ) : <p className="sx-none">{t.sxNoDepth}</p>}
+            </> : <p className="sx-flat">{t.sxNotCheaper}</p>)}
           </div>
-          <div className="sx-net">
-            <span className="sx-net-head">{t.sxNet}</span>
-            {s.sizes.map((z) => (
-              <span key={z.usd} className="sx-net-row">
-                <em>{usd(z.usd)}</em>
-                <b className={Number.isNaN(z.net) ? '' : z.net > 0 ? 'pos' : 'neg'}>{Number.isNaN(z.net) ? '—' : pc(z.net)}</b>
-              </span>
-            ))}
-          </div>
-          {/* A break-even under the smallest size on screen is no opportunity anyone can use: say so, not "worth it up to $2". */}
-          <p className="sx-verdict">{s.breakEven === undefined ? t.sxNoDepth : s.breakEven >= (s.sizes[0]?.usd ?? 0) ? t.sxBreak(usd(s.breakEven)) : s.breakEven > 0 ? t.sxTiny(usd(s.breakEven)) : t.sxNoBreak}</p>
-        </>}
-        {/* the pool price above: the block it was read at (it rides on the read itself) and how long ago */}
-        {s?.at !== undefined && <ReadStamp block={s.block} at={s.at} />}
-        <p className="sx-costs tip-tap" tabIndex={0} data-tip={t.sxNotCounted}>{t.sxCosts(`${(POOL_FEE * 100).toFixed(1)}%`, `${(TAKER_FEE * 100).toFixed(1)}%`)}<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M8 7.2v3.6M8 5.2v.01" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg></p>
-      </section>
+          <button className="btn-primary sx-go" disabled={!hunter.runnable} onClick={() => onHire(hunter)}>{t.sxHire}</button>
+          <p className="sx-state" data-state={hunterState1}><i aria-hidden /><span>{hunterLine}</span></p>
+          {Array.isArray(hist) && !hs.building && <p className="sx-rec">{hunter.trades === 0 ? t.sxNoBuysYet : t.sxPast(hunter.trades, span(hunter.days * 86_400_000), pc(hunter.total - hunter.hold, 1))}</p>}
+          {more([t.sxRuleIn, t.sxExit])}
+        </article>
 
-      <section className="sx-hist" aria-label={t.sxHistory}>
-        <header>
-          <b>{t.sxHistory}</b>
-          <span className="sx-legend"><i className="band" />{t.sxBand}</span>
-          <div className="seg" role="group" aria-label={t.sxHistory}>
-            {([1, 7] as const).map((d) => <button key={d} className={days === d ? 'on' : ''} aria-pressed={days === d} onClick={() => setDays(d)}>{d === 1 ? t.sxDay : t.sxWeek}</button>)}
+        {/* 2. Both venues at once: needs exchange orders (off unless the server's owner switched them on). */}
+        <article className="sx-card" data-kind="arb2" data-asset={asset}>
+          <header>
+            <span className="sx-tag">{t.sxNeedsCex}</span>
+            <h3>{t.sxKind.arb2.name}</h3>
+            <p>{s?.side === 'poolDear' ? t.sxArb2Dear : t.sxKind.arb2.line}</p>
+          </header>
+          <div className="sx-num">
+            <small>{t.sxPer100}</small>
+            {now === 'loading' ? <div className="skel" style={{ height: 30, width: '50%' }} />
+              : !s || !crossOk ? <b className="sx-big none">{t.sxNotRead}</b>
+              : <b className={`sx-big${net100! > 0 ? ' pos' : ''}`} data-v={net100}>{money(net100! * REF_USD)}</b>}
+            {/* A break-even under the smallest size is no opportunity anyone can use: say so, not "worth it up to $2". */}
+            {s && <p className="sx-sub">{s.breakEven === undefined ? t.sxNoDepth : s.breakEven >= (s.sizes[0]?.usd ?? 0) ? t.sxBreak(usd(s.breakEven)) : s.breakEven > 0 ? t.sxTiny(usd(s.breakEven)) : t.sxNoBreak}</p>}
           </div>
-        </header>
-        {hist === null ? <div className="skel-block" style={{ height: 132 }} />
-          : hist === 'error' ? <p className="sx-none">{t.sxHistErr}</p>
-          : shown.length < 2 ? <p className="sx-none">{shown.length ? t.sxFew(shown.length) : t.sxNoRecords}</p>
-          : <GapChart pts={shown} from={from} to={to} />}
-        {shown.length >= 2 && <p className="sx-hist-foot">{t.sxOutside(stats.outside, stats.n)} · {t.sxEvery}</p>}
-      </section>
+          <button className="btn sx-go" data-cex="arb2" onClick={() => startCex({ kind: 'arb2', asset })}>{t.sxStart}</button>
+          {cexState()}
+          {more([t.sxCosts(`${(POOL_FEE * 100).toFixed(1)}%`, `${(TAKER_FEE * 100).toFixed(1)}%`), t.sxNotCounted])}
+        </article>
 
-      <section className="sx-hunter" aria-label={t.agNick.spread}>
-        <div className="sx-hunter-who">
-          <Face rule="spread" base={asset} size="lg" />
-          <span><b>{asset} {t.agNick.spread}</b><small>{t.agPlain.spread}</small></span>
-        </div>
-        {hs.building
-          ? <p className="sx-building"><i aria-hidden />{t.sxBuilding(span(hs.spanMs))}</p>
-          : hunter.trades === 0
-            ? <p className="sx-building"><i aria-hidden />{t.sxNoBuys(span(hunter.days * 86_400_000))}</p>
-            : <p className="sx-result"><small>{t.mpVsHold} · {t.sxRecorded(span(hunter.days * 86_400_000))}</small><b className={hunter.total - hunter.hold >= 0 ? 'pos' : 'neg'}>{pc(hunter.total - hunter.hold, 1)}</b><span>{t.sxTrades(hunter.trades)}</span></p>}
-        {!hs.building && <p className="sx-state">{hunter.live ? t.frHolding : run.reverted ? t.sxWaiting : t.sxNoRevert}</p>}
-        <p className="sx-rules">{t.sxExit}</p>
-        {/* Hireable only once there is a past result to judge it by. */}
-        {hunter.runnable && <button className="btn-primary sx-hire" onClick={() => onHire(hunter)}>{t.acHire}</button>}
-        <p className="sx-act">{t.sxAct}</p>
-      </section>
+        {/* 3. Funding carry: needs perpetual orders and margin on the exchange. */}
+        <article className="sx-card" data-kind="carry" data-asset={asset}>
+          <header>
+            <span className="sx-tag">{t.sxNeedsCex}</span>
+            <h3>{t.sxKind.carry.name}</h3>
+            <p>{t.sxKind.carry.line}</p>
+          </header>
+          {!perp ? <div className="sx-num"><p className="sx-flat">{t.sxNoPerp(asset)}</p></div> : (
+            <div className="sx-num">
+              {fh === undefined ? <div className="skel" style={{ height: 30, width: '80%' }} />
+                : !carry || !cm ? <b className="sx-big none">{t.sxFundErr}</b>
+                : <b className={`sx-big words${cm.side === 'earn' ? ' pos' : cm.side === 'pay' ? ' pay' : ''}`} data-side={cm.side} data-day={carry.day}>{(cm.side === 'pay' ? t.sxCarryPay : t.sxCarryEarn)(CARRY_USD.toLocaleString('en-US'), cm.day.toFixed(2))}</b>}
+              <dl className="sx-rates">
+                <div data-k="now"><dt>{rateNow !== undefined || !lastSettled ? t.sxFundNow : t.sxFundLast}<small>{t.sxPer8h}</small></dt><dd>{rateNow !== undefined ? pc(rateNow, 3) : lastSettled ? pc(lastSettled.rate, 3) : t.sxNotRead}</dd></div>
+                <div data-k="day"><dt>{t.sxPerDay}</dt><dd>{carry ? pc(carry.day, 3) : t.sxNotRead}</dd></div>
+                <div data-k="year"><dt>{t.sxPerYear}</dt><dd>{carry ? pc(carry.year, 1) : t.sxNotRead}</dd></div>
+              </dl>
+              {carry && <p className="sx-sub sx-range">{t.sxFundRange(day(carry.from), day(carry.to), carry.n)}</p>}
+            </div>
+          )}
+          {perp && <button className="btn sx-go" data-cex="carry" onClick={() => startCex({ kind: 'carry', asset })}>{t.sxStart}</button>}
+          {cexState(true)}
+          <p className="sx-rec sx-left-out">{t.sxCarryLeftOut}</p>
+          {more([t.sxCarryNeg])}
+        </article>
+      </div>
+
+      <div className="sx-lower">
+        <section className="sx-hist" aria-label={t.sxHistory}>
+          <header>
+            <b>{t.sxHistory}</b>
+            <span className="sx-legend"><i className="band" />{t.sxBand}</span>
+            <div className="seg" role="group" aria-label={t.sxHistory}>
+              {([1, 7] as const).map((d) => <button key={d} className={days === d ? 'on' : ''} aria-pressed={days === d} onClick={() => setDays(d)}>{d === 1 ? t.sxDay : t.sxWeek}</button>)}
+            </div>
+          </header>
+          {hist === null ? <div className="skel-block" style={{ height: 150 }} />
+            : hist === 'error' ? <p className="sx-none">{t.sxHistErr}</p>
+            : shown.length < 2 ? <p className="sx-none">{shown.length ? t.sxFew(shown.length) : t.sxNoRecords}</p>
+            : <GapChart pts={shown} from={from} to={to} />}
+          {shown.length >= 2 && <p className="sx-hist-foot">{t.sxOutside(stats.outside, stats.n)} · {t.sxEvery}</p>}
+        </section>
+        <section className="sx-funds" aria-label={t.sxFunding}>
+          <header><b>{t.sxFunding}</b><span className="sx-legend">{t.sxFundEvery}</span></header>
+          <div className="sx-funds-row">{PERP_COINS.map((m) => <FundStrip key={m.base} coin={m.base} xs={fund[m.base]} />)}</div>
+        </section>
+      </div>
     </div>
   );
 }

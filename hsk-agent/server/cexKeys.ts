@@ -2,8 +2,10 @@
 // disconnect. The routes are /api/cex/…; server/api.ts hands them here with one line. Every one needs the wallet
 // session, and the key belongs to that wallet: no request can name another wallet.
 //
-// What the key is used for: reading the account's balances (server/cexExchange.ts, GET only). Nothing in Moa sends
-// an order, a transfer or a withdrawal to the exchange.
+// What the key is used for: reading the account's balances (server/cexExchange.ts, GET only), and, only on a
+// server whose owner turned it on and for a wallet that turned it on, trading (server/cexTrade.ts, which gets the
+// key from `creds` below and keeps its own switches, limits and record). Nothing in Moa sends a transfer or a
+// withdrawal to the exchange, and nothing in this file sends anything but that one read.
 //
 // How it is kept: one JSON file in MOA_DATA_DIR (written to a temporary file, then renamed, like the other stores),
 // one record per wallet, each sealed with AES-256-GCM. The sealing key is derived (HKDF-SHA256, label
@@ -106,6 +108,18 @@ export type CexView =
 const KEY = /^[A-Za-z0-9_-]{16,128}$/, SECRET = /^[\x21-\x7e]{16,256}$/;
 const pasted = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
+/* ---------- the trading side ---------- */
+
+/**
+ * What server/cexTrade.ts adds to this file's answers: its part of the status (the switches, this wallet's limits,
+ * that trading is not verified), and what it forgets when a key is disconnected. Registered per server; without it
+ * the status says what is true of a server with no trading side: off, and never verified.
+ */
+export interface TradingSide { status(who: string): Record<string, unknown>; forget(who: string): void }
+export const TRADING_NOT_VERIFIED = 'never run against the real exchange';
+const sides = new WeakMap<Env, TradingSide>();
+export const setTradingSide = (env: Env, side: TradingSide) => { sides.set(env, side); };
+
 /* ---------- the routes ---------- */
 
 export interface CexCtx {
@@ -142,7 +156,8 @@ export function createCex(env: Env, deps: CexDeps = {}) {
 
     if (path === '/api/cex/status' && req.method === 'GET') {
       if (!who) return fail('login');
-      return send(200, view(who));
+      // `trading` is the server's switch; `tradingVerified` is false until someone has run it against the exchange.
+      return send(200, { ...view(who), ...(sides.get(env)?.status(who) ?? { trading: 'off', tradingVerified: false, tradingVerifiedWhy: TRADING_NOT_VERIFIED }) });
     }
     if (path === '/api/cex/connect' && req.method === 'POST') {
       const b = await body();
@@ -176,13 +191,24 @@ export function createCex(env: Env, deps: CexDeps = {}) {
       if (!(await body())) return;
       if (!who) return fail('login');
       const deleted = store?.remove(who) ?? false;
+      // Without its key a wallet trades nothing: its trading switch goes off and its limits are forgotten.
+      sides.get(env)?.forget(who);
       if (deleted) console.log(`[moa] exchange key for ${who}: deleted`);
       return send(200, { ok: true, deleted, ...view(who) });
     }
     return send(404, { error: 'not found' });
   }
 
-  return { handle, view, canStore: !!store };
+  /**
+   * The wallet's key and secret, for the trading side only: in memory, for the length of one call. Null when there
+   * is none or it cannot be read. Never sent to a browser, logged or put in an error.
+   */
+  const creds = (who: string): { key: string; secret: string } | null => {
+    const s = store?.get(who);
+    return s?.state === 'ok' ? { key: s.record.key, secret: s.record.secret } : null;
+  };
+
+  return { handle, view, creds, canStore: !!store };
 }
 
 // One per server (per environment object): api.ts calls cexRoute and needs nothing else.

@@ -56,3 +56,28 @@ export const noOverflow = (page) => page.evaluate(() => document.documentElement
  * of carrying to new values (src/motion.tsx: data-counting, data-m). Read numbers after this, as a person would.
  */
 export const settled = (page, timeout = 15_000) => page.waitForFunction(() => !document.querySelector('.ct[data-counting], [data-m="run"], [data-m="carry"]'), null, { timeout });
+
+/** A Moa AI feed that is deciding and holds a quarter, for the coin asked about. */
+export async function aiOn(page) {
+  await page.route('**/api/ai/decisions**', (route) => {
+    const asset = new URL(route.request().url()).searchParams.get('asset');
+    const d = { at: Date.now() - 3_600_000, candle: Math.floor(Date.now() / 1000) - 18_000, asset, model: 'test', target: 0.25, proposed: 0.25, prev: null, reason: 'Test reason.', reasonKo: '테스트 이유.', signals: [], price: 100, hash: `0x${'0'.repeat(64)}` };
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ asset, state: 'on', every: 14_400_000, model: 'test', decisions: [d], paper: null, count: 1 }) });
+  });
+}
+/** No gap records: the spread hunter is still recording. */
+export const noGaps = (page) => page.route('**/api/spread**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ points: [] }) }));
+/** The columns under the chart have their rows: the list is scored. */
+export const firstRow = (page) => page.locator('.hz-col[data-horizon="long"] .hz-row[data-agent]').first().waitFor({ timeout: 120_000 });
+/** A page at any window size, in a language, with Moa AI deciding and no gap records. */
+export async function openAt(viewport, lang = 'en', storage = {}) {
+  const ctx = await (await launch()).newContext({ viewport });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await aiOn(page); await noGaps(page);
+  await page.goto(BASE + '/');
+  await page.evaluate((s) => { localStorage.clear(); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }, { 'moa.lang': lang, 'moa.level': 'some', ...storage });
+  await page.goto(BASE + '/');
+  return { page, errors, done: () => ctx.close() };
+}

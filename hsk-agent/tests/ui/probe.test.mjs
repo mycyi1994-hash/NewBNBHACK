@@ -186,8 +186,8 @@ describe('when and at which block numbers were read', () => {
     return o;
   }
 
-  test('the spread tab: the block of the pool read (the real chain) and its age', async () => {
-    const { page, errors, done } = await dock('Spread');
+  test('the arbitrage tab (the gap between HSKSwap and the exchange): the block of the pool read (the real chain) and its age', async () => {
+    const { page, errors, done } = await dock('Arbitrage');
     await page.waitForSelector('.sx-now > b, .sx-now .sx-none', { timeout: 60_000 });
     if (await page.locator('.sx-now > b').count()) {
       const text = await page.locator('.sx-now .rs').innerText();

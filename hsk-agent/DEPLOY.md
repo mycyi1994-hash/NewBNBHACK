@@ -34,6 +34,12 @@ Environment variables:
 Optional: `MOA_RPC_URL` (default `https://mainnet.hsk.xyz`), `MOA_MAX_VAULTS_PER_DAY` (default 20: how many
 vaults the agent wallet will pay to create per day).
 
+Optional, and off by default: `MOA_CEX_TRADING=on` lets a wallet that has connected its own HashKey Global API key
+and turned trading on send bounded orders to the exchange (`MOA_CEX_FUTURES=on` adds the perpetual for the funding
+carry). The hard maxima a wallet may set its own limits to are `MOA_CEX_MAX_ORDER_USD` (default 200) and
+`MOA_CEX_MAX_DAY_USD` (default 500). **This has never been run against the real exchange**: read "Exchange orders"
+in `README.md` before setting it. Leave it unset and nothing changes.
+
 Optional, and off by default: `MOA_AI_ANCHOR=on` records each round of Moa AI's decisions on HSK Chain, one
 transaction per 4-hour candle paid by the agent wallet (about 0.013 HSK each at 500 gwei, 0.08 HSK a day). It stops
 by itself under `MOA_AI_ANCHOR_FLOOR_HSK` (default 2), sends at most `MOA_AI_ANCHOR_PER_DAY` (default 8) a day and

@@ -88,3 +88,53 @@ export async function markAndIndex(mk: Market = DEFAULT_MARKET): Promise<{ mark:
   ]);
   return { mark: +m.price, index: +i.index[ix] };
 }
+
+/* ---------- funding (perpetuals only) ---------- */
+
+/** One funding settlement: when (ms) and the rate paid by longs to shorts for the 8 hours before it (0.0001 = 0.01%). */
+export interface Funding { t: number; rate: number }
+/** The rate that will be paid at the next settlement, and when that is (ms). */
+export interface FundingNow { rate: number; next: number }
+/** The perpetual of a coin, when HashKey Global lists one (BTC and ETH; HSK has none). */
+export const perpOf = (base: string): Market | undefined => MARKETS.find((m) => m.kind === 'perp' && m.base === base);
+/** HashKey Global settles funding every 8 hours. */
+export const FUNDING_EVERY_MS = 8 * 3_600_000;
+/** The most settlements one request returns (a larger limit is refused). */
+export const FUNDING_MAX = 100;
+
+const FUNDING_TTL = 5 * 60_000;
+const fundingCache = new Map<string, { at: number; p: Promise<unknown> }>();
+/** One answer per key for five minutes: funding moves once in 8 hours. A failed read is not kept. */
+function kept<T>(key: string, read: () => Promise<T>, now = Date.now()): Promise<T> {
+  const hit = fundingCache.get(key);
+  if (hit && now - hit.at < FUNDING_TTL) return hit.p as Promise<T>;
+  const p = read();
+  fundingCache.set(key, { at: now, p });
+  p.catch(() => { if (fundingCache.get(key)?.p === p) fundingCache.delete(key); });
+  return p;
+}
+/** Forget what was read (tests). */
+export const clearFunding = () => fundingCache.clear();
+
+/** The last settlements of a perpetual, oldest first (at most FUNDING_MAX). A row that is not a number is left out. */
+export function fundingHistory(m: Market, limit = FUNDING_MAX): Promise<Funding[]> {
+  if (m.kind !== 'perp') return Promise.reject(new Error(`${m.symbol} is not a perpetual: no funding`));
+  const n = Math.max(1, Math.min(FUNDING_MAX, Math.floor(limit)));
+  return kept(`h:${m.symbol}:${n}`, async () => {
+    const xs = await get<{ settleTime: string; settleRate: string }[] | { msg?: string }>(`/api/v1/futures/historyFundingRate?symbol=${m.symbol}&limit=${n}`);
+    if (!Array.isArray(xs)) throw new Error(`HashKey Global funding: ${xs.msg ?? 'no data'}`);
+    return xs.map((x) => ({ t: Number(x.settleTime), rate: Number(x.settleRate) })).filter((x) => x.t > 0 && Number.isFinite(x.rate)).sort((a, b) => a.t - b.t);
+  });
+}
+
+/** The rate now (what the next settlement will pay) and when it settles. */
+export function fundingNow(m: Market): Promise<FundingNow> {
+  if (m.kind !== 'perp') return Promise.reject(new Error(`${m.symbol} is not a perpetual: no funding`));
+  return kept(`n:${m.symbol}`, async () => {
+    const xs = await get<{ symbol: string; rate: string; nextSettleTime: string }[] | { msg?: string }>(`/api/v1/futures/fundingRate?symbol=${m.symbol}&timestamp=${Date.now()}`);
+    const x = Array.isArray(xs) ? xs.find((r) => r.symbol === m.symbol) : undefined;
+    const rate = Number(x?.rate), next = Number(x?.nextSettleTime);
+    if (!x || !Number.isFinite(rate) || !(next > 0)) throw new Error(`HashKey Global funding: ${Array.isArray(xs) ? 'no rate' : xs.msg ?? 'no data'}`);
+    return { rate, next };
+  });
+}

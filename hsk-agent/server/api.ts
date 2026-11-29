@@ -8,7 +8,7 @@ import { openStore, storeFile, type AutoStore } from './autoStore.ts';
 import { gzipSync } from 'node:zlib';
 import { agentCacheFile, DEFAULT_KEYS, isKey, openAgentCache, type AgentCache, type SetKey } from './agentCache.ts';
 import { RUNNABLE } from '../src/agents.ts';
-import { autoBlock, newRunnerState, pauseForMove, runnerEvery, startRunner, undoMovePause, type RunnerState } from './autoRunner.ts';
+import { autoBlock, liveDeps, newRunnerState, pauseForMove, runnerEvery, startRunner, undoMovePause, type RunnerState } from './autoRunner.ts';
 import { frameCheck } from './nanoFrame.ts';
 import { cleanHistory, cleanOrder, issueTicket, MOA_LIMITS, rateLimiter, ticketBook } from './guard.ts';
 import type { HiredAgent } from '../src/runner.ts';
@@ -28,7 +28,9 @@ import { MODEL } from './moaAgent.ts';
 import { isRunnable, SIGNAL_MARKETS } from '../src/agents.ts';
 import type { Address } from 'viem';
 import type { SharedRef } from '../src/share.ts';
+import { seedAgents } from '../src/sharedSeeds.ts';
 import { cexRoute } from './cexKeys.ts';
+import { openCexTrade, type VaultSide } from './cexTrade.ts';
 
 /** Shared agents may read only the markets a vault can trade. */
 const SHARE_MARKETS = SIGNAL_MARKETS.filter((m) => isRunnable(m.base)).map((m) => m.symbol);
@@ -49,7 +51,7 @@ export function cleanAgent(x: unknown, shares?: ShareStore): HiredAgent | null {
   if (a.source.type === 'market' ? typeof a.source.agentId !== 'string' : a.source.type !== 'custom') return null;
   return {
     id: a.id.slice(0, 40), createdAt: Number(a.createdAt) || Date.now(), source: a.source, asset: a.asset!, perBuyUsd: per, budgetUsd: budget,
-    mode: 'auto', spec: a.spec, ...sharedOf(a.shared, shares), paused: !!a.paused, lastRunAt: a.lastRunAt, declined: a.declined,
+    mode: 'auto', ...(a.venue === 'cex' ? { venue: 'cex' as const } : {}), spec: a.spec, ...sharedOf(a.shared, shares), paused: !!a.paused, lastRunAt: a.lastRunAt, declined: a.declined,
     fired: Array.isArray(a.fired) ? a.fired.slice(0, 50) : [], fills: Array.isArray(a.fills) ? a.fills.slice(-500) : [], log: Array.isArray(a.log) ? a.log.slice(-500) : [],
   };
 }
@@ -80,7 +82,8 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
   const asSet = execConfigFromEnv(env);
   const secret = session.sessionSecret(env);
   const store = opts.store ?? openStore(storeFile(env));
-  const shares = opts.shares ?? openShares(sharesFile(env), SHARE_MARKETS);
+  // What people shared, and the ten examples the Moa team wrote, which exist on every server (a demo too).
+  const shares = opts.shares ?? openShares(sharesFile(env), SHARE_MARKETS, seedAgents());
   // The recorded HSKSwap vs exchange gaps: read by the spread hunter here, and served to the page below.
   const spreads = opts.spreads ?? openSpreads(spreadsFile(env));
   setGapSource(async (asset, days) => spreads.read(asset, days));
@@ -101,6 +104,10 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
   const anchorNow = (now = Date.now()) => anchorStatus(anchorCfg, ai.anchors(), { hasKey: hasAgentKey(asSet), local: localChain(asSet), explorer: asSet.explorer }, now);
   // Trades Moa proposes run only from their Confirm button's single-use ticket; Moa's answers are rationed.
   const tickets = ticketBook(secret);
+  // Orders on the exchange with a user's own key (server/cexTrade.ts; off unless MOA_CEX_TRADING=on), and the vault's
+  // side of its two-legged actions, through the same executor every vault trade uses.
+  const cexTrade = openCexTrade(env);
+  const cexVault: VaultSide = { trade: async (o, r) => executeTrade(await forOwner(base, o as Address), r), status: async (o) => vaultStatus(await forOwner(base, o as Address)) };
   // The scored agent lists, kept and refreshed here so the browser gets a market's list in one request.
   const agentSets = opts.agents ?? openAgentCache(agentCacheFile(env));
   // The auto runner's last looks, for /api/auto/status; set when the runner starts (only where the server can trade).
@@ -151,6 +158,8 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
       const host = String(req.headers.host ?? '');
       // Who is asking: the wallet that logged in, or nobody.
       const who = session.fromHeader(secret, req.headers.authorization);
+      // Trading on the exchange with that key (switches, limits, tickets, the record): server/cexTrade.ts.
+      if (cexTrade.owns(req.url)) return await cexTrade.handle(req, { who, send, posted, vault: cexVault });
       // A user's HashKey Global API key (connect, status, check again, disconnect): server/cexKeys.ts.
       if (req.url.startsWith('/api/cex/')) return await cexRoute(env, req, { who, send, posted });
       if (req.url === '/api/login/challenge' && req.method === 'POST') {
@@ -223,7 +232,9 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         if (!agent) return send(400, { error: 'Invalid agent.' });
         // Moa AI runs on auto only while this server's AI is deciding (a key, and not switched off).
         if (agent.source.type === 'market' && agent.source.rule === 'aiPilot' && aiOn !== 'on' && !agent.paused) return send(409, { ok: false, why: 'aiOff' });
-        const block = autoBlock(await vaultStatus(await forOwner(base, who)));
+        // An agent hired on the exchange needs no vault; the runner skips it, and says why, while trading there is off.
+        // Where an agent trades is fixed when it is first put on auto (its books are that place's).
+        const block = (store.list(who).find((a) => a.id === agent.id) ?? agent).venue === 'cex' ? undefined : autoBlock(await vaultStatus(await forOwner(base, who)));
         if (block) return send(409, { ok: false, why: block });
         // Amounts, pause and the rule come from the owner; what the agent already did stays as the server has it.
         const had = store.list(who).find((a) => a.id === agent.id);
@@ -257,7 +268,8 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         const days = Math.min(14, Math.max(1, Number(q.get('days')) || 1));
         return send(200, { asset, every: Math.max(60_000, Number(env.MOA_SPREAD_MS) || RECORD_EVERY_MS), points: spreads.read(asset as 'HSK' | 'ETH' | 'BTC', days) });
       }
-      if (path === '/api/shared' && req.method === 'GET') return send(200, { agents: shares.list() });
+      // With a login, each agent also says whether this wallet likes it.
+      if (path === '/api/shared' && req.method === 'GET') return send(200, { agents: shares.list(who ?? undefined) });
       if (path === '/api/shared/mine' && req.method === 'GET') {
         if (!who) return send(401, { error: 'Log in first.' });
         return send(200, { agents: shares.mine(who) });
@@ -268,7 +280,7 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         return send(200, { fees: await feesReceived(base, who) });
       }
       if (path.startsWith('/api/shared/') && req.method === 'GET') {
-        const r = shares.get(decodeURIComponent(path.slice('/api/shared/'.length)));
+        const r = shares.get(decodeURIComponent(path.slice('/api/shared/'.length)), who ?? undefined);
         return r ? send(200, { agent: r }) : send(404, { error: 'No such shared agent.' });
       }
       if (path === '/api/shared' && req.method === 'POST') {
@@ -281,12 +293,13 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         if (r.ok) console.log(`[moa] ${who} shared ${r.agent.id}${r.again ? ' (again)' : ''} at ${r.agent.feeBps} bps`);
         return send(r.ok ? 200 : 400, r);
       }
-      if ((path === '/api/shared/unpublish' || path === '/api/shared/hire') && req.method === 'POST') {
+      // A like is one logged-in wallet's, kept by the server: `on` sets it, and without `on` it is toggled.
+      if ((path === '/api/shared/unpublish' || path === '/api/shared/hire' || path === '/api/shared/like') && req.method === 'POST') {
         const body = await posted();
         if (!body) return;
         if (!who) return send(401, { error: 'Log in first.' });
         const id = String(body.id ?? '');
-        const r = path.endsWith('hire') ? shares.hire(id, who) : shares.unpublish(who, id);
+        const r = path.endsWith('hire') ? shares.hire(id, who) : path.endsWith('like') ? shares.like(id, who, typeof body.on === 'boolean' ? body.on : undefined) : shares.unpublish(who, id);
         return r ? send(200, { ok: true, agent: r }) : send(404, { error: 'No such shared agent of yours.' });
       }
 
@@ -432,7 +445,7 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
       // each pool's swaps for the fill models) share a ration of 30 a minute (MOA_LOGS_PER_MINUTE changes it).
       setLogPace(Number(env.MOA_LOGS_PER_MINUTE) || 30);
       let stop = () => {};
-      void settle.then(() => { if (serviceOn(base)) { runner = newRunnerState(runnerEvery()); stop = startRunner(base, store, runner); } });
+      void settle.then(() => { if (serviceOn(base)) { runner = newRunnerState(runnerEvery()); stop = startRunner(base, store, runner, { ...liveDeps(base), cex: cexTrade.runner }); } });
       // The gap recorder runs on every server, trading or not: MOA_SPREAD_MS shortens it for a local trial (one minute at least).
       const stopRec = startRecorder(spreads, Number(env.MOA_SPREAD_MS) || RECORD_EVERY_MS);
       const stopChain = startOnchain('HSK', onchain, Number(env.MOA_ONCHAIN_MS) || READ_EVERY_MS);
