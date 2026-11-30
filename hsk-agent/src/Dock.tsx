@@ -464,24 +464,27 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
   // and closing carries it back to that row, with the list scrolled where it was.
   const body = useRef<HTMLDivElement>(null);
   const listAt = useRef(0);
+  // On a short window the panel is not a box with its own scroll: the page scrolls (styles.css), so its place is kept too.
+  const pageAt = useRef(0);
   const pick = (next: Tab) => { if (next !== tab) go(() => setTab(next), { scope: 'dock' }); };
   const rowOf = (id: string) => body.current?.querySelector(`[data-agent="${CSS.escape(id)}"] .hz-open .face`) ?? null;
   const title = () => body.current?.querySelector('.dt-who .face') ?? null;
-  const openAgent = (a: Agent) => { listAt.current = body.current?.scrollTop ?? 0; go(() => { onSelect(a); setTab('bt'); }, { scope: 'dock', from: rowOf(a.id), to: title }); };
+  const openAgent = (a: Agent) => { listAt.current = body.current?.scrollTop ?? 0; pageAt.current = window.scrollY; go(() => { onSelect(a); setTab('bt'); }, { scope: 'dock', from: rowOf(a.id), to: title }); };
   /**
    * Put the list back where it was. Its rows can still change height for a moment (Moa AI's row reads its feed
    * again), so the place is held until the list stops changing or the person scrolls it themselves.
    */
   const restoreList = () => {
-    const el = body.current, want = listAt.current;
+    const el = body.current, want = listAt.current, page = pageAt.current;
     if (!el) return;
-    el.scrollTop = want;
+    const put = () => { if (el.scrollTop !== want) el.scrollTop = want; if (Math.abs(window.scrollY - page) > 1) window.scrollTo(0, page); };
+    put();
     const inner = el.firstElementChild;
     if (!inner || typeof ResizeObserver !== 'function') return;
-    const ro = new ResizeObserver(() => { if (el.scrollTop !== want) el.scrollTop = want; });
-    const stop = () => { ro.disconnect(); for (const k of HANDS) el.removeEventListener(k, stop); };
+    const ro = new ResizeObserver(put);
+    const stop = () => { ro.disconnect(); for (const k of HANDS) { el.removeEventListener(k, stop); window.removeEventListener(k, stop); } };
     ro.observe(inner);
-    for (const k of HANDS) el.addEventListener(k, stop, { passive: true });
+    for (const k of HANDS) { el.addEventListener(k, stop, { passive: true }); window.addEventListener(k, stop, { passive: true }); }
     setTimeout(stop, 1500);
   };
   const closeAgent = () => {

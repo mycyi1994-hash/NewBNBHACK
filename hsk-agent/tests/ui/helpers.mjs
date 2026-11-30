@@ -68,6 +68,14 @@ export async function aiOn(page) {
 /** No gap records: the spread hunter is still recording. */
 export const noGaps = (page) => page.route('**/api/spread**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ points: [] }) }));
 /** The columns under the chart have their rows: the list is scored. */
+/**
+ * On a short window the panel under the chart is down the page (the page scrolls; the panel is not a box): bring it
+ * to the top of the window, and give what plays "once in view" a moment to start.
+ */
+export async function showDock(page) {
+  await page.evaluate(() => document.querySelector('.tdock')?.scrollIntoView({ block: 'start' }));
+  await page.waitForTimeout(300);
+}
 export const firstRow = (page) => page.locator('.hz-col[data-horizon="long"] .hz-row[data-agent]').first().waitFor({ timeout: 120_000 });
 /** A page at any window size, in a language, with Moa AI deciding and no gap records. */
 export async function openAt(viewport, lang = 'en', storage = {}) {

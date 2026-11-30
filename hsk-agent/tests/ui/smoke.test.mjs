@@ -73,7 +73,7 @@ describe('key flows', () => {
     await done();
   });
 
-  test('on HSKSwap the chart keeps about 45% of the trade panel at 1440x900', async () => {
+  test('on HSKSwap at 1440x900 the chart keeps at least 44% of the window, and the panel under it stands whole down the page', async () => {
     const { page, done } = await open('desktop');
     await page.waitForSelector('.chart-card', { timeout: 30_000 });
     await page.locator('.segmented.venue button').nth(1).click();
@@ -81,8 +81,12 @@ describe('key flows', () => {
     // The pool's candles arrive a moment after its row (0.4 to 1.5 s measured): measure the chart once it is drawn.
     await page.waitForSelector('.chart-main', { timeout: 60_000 });
     await page.waitForTimeout(1000);
-    const share = await page.evaluate(() => document.querySelector('.chart-main').getBoundingClientRect().height / document.querySelector('.trade-main').getBoundingClientRect().height);
-    assert.ok(share >= 0.44, `chart share ${share.toFixed(2)}`);
+    const share = await page.evaluate(() => document.querySelector('.chart-main').getBoundingClientRect().height / window.innerHeight);
+    assert.ok(share >= 0.44, `chart share of the window ${share.toFixed(2)}`);
+    // A short window: the panel is not a box with its own scroll; the page scrolls instead.
+    const panel = await page.evaluate(() => { const b = document.querySelector('.tdock-body'); return { inner: b.scrollHeight - b.clientHeight, page: document.documentElement.scrollHeight - window.innerHeight }; });
+    assert.ok(panel.inner <= 1, `the panel does not scroll inside itself (${panel.inner})`);
+    assert.ok(panel.page > 100, `the page scrolls down to it (${panel.page})`);
     await done();
   });
 

@@ -4,7 +4,7 @@
 // that is in progress says it is waiting. The AI feed and the vault are answered here; they are test data only.
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { close, firstRow, go, open, settled } from './helpers.mjs';
+import { close, firstRow, go, open, settled, showDock } from './helpers.mjs';
 
 /** A panel wide enough for four columns: Moa AI's row has room for its gauge there. */
 const WIDE = { viewport: { width: 2000, height: 1100 } };
@@ -74,6 +74,7 @@ describe('amounts count up, and end on the exact figure', () => {
       await page.addInitScript(WATCH);
       await page.reload();
       await firstRow(page);
+      await showDock(page);   // at 900 high the list is below the chart: amounts count when it comes into view
       await settled(page);
       const seen = await counts(page);
       assert.ok(seen.length >= 1, 'at least one amount counted');
@@ -282,14 +283,20 @@ describe('moving between things', () => {
     await firstRow(page);
     await settled(page);
     await page.locator('.hz-row.ai').waitFor({ timeout: 30_000 });   // the rows have their final height
-    // The panel scrolled part of the way down (toward the mix under the columns), and a row that is whole in view there.
+    // Scrolled part of the way down, and a row that is whole in view there. On a tall window the panel scrolls; on
+    // a short one (this test's 1440x900) the panel stands at its full height and the page scrolls.
     const body = page.locator('.tdock-body');
-    await body.evaluate((el) => { el.scrollTop = 120; });
+    const inPanel = await body.evaluate((el) => el.scrollHeight - el.clientHeight > 100);
     const target = page.locator('.hz-col[data-horizon="swing"] .hz-row[data-agent]').last();
-    const seen = await target.evaluate((el) => { const r = el.getBoundingClientRect(), bar = document.querySelector('.vn-bar').getBoundingClientRect(), box = document.querySelector('.tdock-body').getBoundingClientRect(); return r.top >= bar.bottom && r.bottom <= box.bottom; });
-    assert.ok(seen, 'the row is in view under the bar, so opening it does not scroll the panel');
+    if (inPanel) await body.evaluate((el) => { el.scrollTop = 120; });
+    else await page.evaluate(() => { const bar = document.querySelector('.vn-bar').getBoundingClientRect(); window.scrollTo(0, window.scrollY + bar.top - 120); });
+    await page.waitForTimeout(200);
+    const seen = await target.evaluate((el) => { const r = el.getBoundingClientRect(), bar = document.querySelector('.vn-bar').getBoundingClientRect(); return r.top >= bar.bottom && r.bottom <= window.innerHeight; });
+    assert.ok(seen, 'the row is in view under the bar, so opening it does not scroll anything');
     const id = await target.getAttribute('data-agent');
-    const at = await body.evaluate((el) => el.scrollTop);
+    const where = () => (inPanel ? body.evaluate((el) => el.scrollTop) : page.evaluate(() => Math.round(window.scrollY)));
+    const most = () => (inPanel ? body.evaluate((el) => el.scrollHeight - el.clientHeight) : page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight));
+    const at = await where();
     const parts = () => page.evaluate(() => [...document.querySelector('.hz').children].map((c) => `${c.className}:${Math.round(c.getBoundingClientRect().height)}`).join(' '));
     const was = await parts();
     await target.locator('.hz-open').click();
@@ -301,11 +308,11 @@ describe('moving between things', () => {
     assert.equal(await page.locator('.bt.v2').count(), 0, 'the detail view is closed');
     // The list's top rows can change height for a moment after it comes back; its place is held through that
     // (and if the list itself came back shorter, it is as near to where it was as it can scroll).
-    const place = () => body.evaluate((el, want) => ({ top: el.scrollTop, want: Math.min(want, el.scrollHeight - el.clientHeight) }), at);
-    await page.waitForFunction((want) => { const el = document.querySelector('.tdock-body'); return el.scrollTop === Math.min(want, el.scrollHeight - el.clientHeight); }, at, { timeout: 4_000 }).catch(() => undefined);
+    const place = async () => ({ top: await where(), want: Math.min(at, await most()) });
+    for (let i = 0; i < 40; i++) { const p = await place(); if (Math.abs(p.top - p.want) <= 1) break; await page.waitForTimeout(100); }
     const now = await place();
     assert.ok(at > 0, 'the list was scrolled');
-    assert.equal(now.top, now.want, `the list is where it was (its parts before: ${was}; after: ${await parts()})`);
+    assert.ok(Math.abs(now.top - now.want) <= 1, `the list is where it was (${now.top} for ${now.want}; its parts before: ${was}; after: ${await parts()})`);
     assert.ok(await page.locator(`.hz [data-agent="${id}"]`).isVisible(), 'and the row it opened from is on screen');
     // Nothing is left named for a transition, and the page answers clicks again.
     await page.waitForFunction(() => !document.documentElement.dataset.vt, null, { timeout: 5_000 });

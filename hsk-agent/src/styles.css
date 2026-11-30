@@ -3168,8 +3168,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
   .tdock.venue-cex { height: clamp(360px, 46vh, 660px); }
   .tdock.venue-dex { height: clamp(300px, 32vh, 580px); }
 }
-/* Under the HSKSwap chart on a short window the panel is short (the chart keeps its share): the bar scrolls with the list there. */
-@media (max-height: 999px) { .tdock.venue-dex .vn-bar { position: static; } }
 
 /* the bar over the columns: which side; the period, the stake and what just holding it would be (said once, for
    every row under it); then one quiet line on what the side is */
@@ -3569,25 +3567,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
   @container mdagents (min-width: 640px) { .md-tab.roomy .md-row { padding-top: 10px; padding-bottom: 10px; } }
 }
 
-/* under the HSKSwap chart on a short window the panel is a slot: the ring sits beside the amounts, smaller */
-@media (max-height: 999px) and (min-width: 1001px) {
-  @container dock (min-width: 640px) {
-    .tdock.venue-dex .md-head { min-height: 36px; padding-top: 7px; padding-bottom: 3px; }
-    .tdock.venue-dex .md-sum { padding-bottom: 4px; }
-    .tdock.venue-dex .md-sum-body { grid-template-columns: auto minmax(0, 1fr); justify-items: stretch; gap: 12px; margin: 0; padding: 0 14px 0 16px; }
-    .tdock.venue-dex .md-ring { width: 104px; }
-    .tdock.venue-dex .md-ring .pf-center small, .tdock.venue-dex .md-price { display: none; }
-    .tdock.venue-dex .md-ring .pf-center > b { font-size: 16px; line-height: 20px; }
-    .tdock.venue-dex .md-empty { gap: 8px; padding: 8px 16px; }
-    .tdock.venue-dex .md-empty .md-art { width: 104px; height: 104px; }
-    .tdock.venue-dex .md-empty .md-safe { display: none; }
-    .tdock.venue-dex .md-empty h3 { font-size: 16px; line-height: 22px; }
-    .tdock.venue-dex .md-empty .md-empty-say { gap: 4px; }
-    .tdock.venue-dex .md-empty .md-empty-act { margin-top: 4px; }
-    .tdock.venue-dex .md-empty .md-empty-act .btn, .tdock.venue-dex .md-empty .md-empty-act .btn-primary { height: 34px; }
-  }
-}
-
 /* no agent yet: the empty ring with three marks waiting on it, one line, at most two buttons, three true things */
 .md-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 100%; padding: 22px 16px 24px; text-align: center; }
 .md-empty-main { display: flex; flex-direction: column; align-items: center; gap: 14px; min-width: 0; max-width: 100%; }
@@ -3716,4 +3695,24 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
   .cs-form { grid-template-columns: minmax(0, 1fr); }
   .cs-turn-on, .cs-go, .cs-preview, .cs-confirm { width: 100%; }
   .cs-pv-act { flex-direction: column-reverse; align-items: stretch; }
+}
+
+/* ==========================================================================================================
+   A short window (a laptop): the area under the chart is not a small box with its own scroll. The chart keeps a
+   good height, the panel under it stands at its full height, and the page scrolls with the window's own scrollbar.
+   On a tall window (1000px and up) the chart and the panel still share one screen, as before.
+   ========================================================================================================== */
+@media (max-height: 999px) and (min-width: 1001px) {
+  .main:has(> .trade-page) { height: auto; min-height: 0; }
+  .trade-page { display: block; }
+  .trade-main { overflow: visible; }
+  .chart-card { display: block; }
+  .chart-wrap, .chart-empty { height: clamp(380px, 58vh, 560px); flex: none; }
+  .nano-wrap { height: clamp(420px, 66vh, 640px); flex: none; }
+  .tdock, .tdock.venue-cex, .tdock.venue-dex, .trade-page .trade-main:has(.nano-wrap) .tdock { height: auto; }
+  .tdock-body { overflow: visible; min-height: 280px; }
+  /* the panel has no height of its own here: what used to fill it (the empty screens, the tab) takes the same floor */
+  .md-empty, .md-tab { min-height: 280px; }
+  /* the bar with the side and the period stays in reach while the page scrolls under the top bar */
+  .vn-bar { top: 60px; }
 }
