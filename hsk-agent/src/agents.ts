@@ -894,8 +894,9 @@ export type Exposure = boolean | number;
 const share = (x: Exposure | undefined) => (typeof x === 'number' ? Math.min(1, Math.max(0, Number.isFinite(x) ? x : 0)) : x ? 1 : 0);
 function run(who: { id: string; rule: RuleId; style: Style; risk: Risk }, pos: Exposure[], need: number, market: cex.Market, bars: Bar[], window: number, perDay = 1, model: FillModel = fillModel(market)): Agent | null {
   const { rule } = who, def = who;
-  // The window is in days; on intraday candles it covers that many days' worth of candles.
-  const span = window === Infinity ? Infinity : Math.round(window * perDay);
+  // The window is in days; on intraday candles it covers that many days' worth of candles, plus the hours of the day
+  // still running, so a period that ends at the last midnight (`dayEnd`) still has its full length.
+  const span = window === Infinity ? Infinity : Math.round(window * perDay) + (perDay > 1 ? perDay - 1 : 0);
   const start = Math.max(need, bars.length - 1 - span);
   if (bars.length - 1 - start < Math.min(perDay === 1 ? MIN_DAYS : MIN_INTRADAY_DAYS * perDay, span)) return null;
   const runnable = isRunnable(market.base);
@@ -949,7 +950,7 @@ function run(who: { id: string; rule: RuleId; style: Style; risk: Risk }, pos: E
   };
   const impactPct = model.source === 'exchange' ? 0 : impact(model.depth, model.amountUsd, 'buy');
   const fill = { source: model.source, fee: model.fee, slip: model.slip, basis: model.basis, samples: model.samples, impactPct, amountUsd: model.amountUsd, cost: model.fee + model.slip + impactPct };
-  const days = perDay === 1 ? steps : Math.round(steps / perDay);
+  const days = perDay === 1 ? steps : Math.floor(steps / perDay);
   const size = share(pos[bars.length - 1]), live = size > 0;
   const to = bars[bars.length - 1].time, holdDays = medianHoldDays({ marks, to, kind: 'position' });
   return {
@@ -1068,7 +1069,22 @@ export const active = (a: Agent, now = Date.now() / 1000) => a.live || (lastTrad
  * Missing `vs`: a position agent, compared with holding.
  */
 export interface Period { from: number; to: number; total: number; hold: number; vs?: 'none' | 'dca'; dca?: number }
-type Curves = Pick<Agent, 'equity' | 'bench'> & Partial<Pick<Agent, 'kind' | 'rule' | 'marks' | 'price' | 'fill'>>;
+type Curves = Pick<Agent, 'equity' | 'bench'> & Partial<Pick<Agent, 'kind' | 'rule' | 'marks' | 'price' | 'fill' | 'interval'>>;
+/**
+ * The index of the curve's last point for a period: for an hourly or 4-hour agent, the last candle that closed by the
+ * last UTC midnight the curve reached, which is where every daily agent's curve ends (its last closed day). Without it
+ * a 1-hour agent's year ended an hour ago and the daily agents' ended at midnight, so the one "just holding" amount on
+ * screen did not match its badge.
+ */
+function dayEnd(a: Curves): number {
+  const eq = a.equity, n = eq.length - 1;
+  const iv = a.interval ? INTERVAL_SECONDS[a.interval] : 86_400;
+  if (iv >= 86_400 || n < 1) return n;
+  const midnight = Math.floor((eq[n].time + iv) / 86_400) * 86_400;
+  let j = n;
+  while (j > 0 && eq[j].time + iv > midnight) j--;
+  return j;
+}
 /** The index of the first curve point at or after `t` (the last point when none is). */
 const atOrAfter = (xs: { time: number }[], t: number) => { let i = 0; while (i < xs.length - 1 && xs[i].time < t) i++; return i; };
 /**
@@ -1097,18 +1113,18 @@ const isDca = (a: Curves) => a.kind === 'collect' && !!a.marks && a.price !== un
 export function periodResult(a: Curves, days: number): Period | undefined {
   const eq = a.equity, bn = a.bench;
   if (eq.length < 2) return undefined;
-  const to = eq[eq.length - 1].time, from = to - days * 86_400;
+  const n = dayEnd(a), to = eq[n].time, from = to - days * 86_400;
   if (eq[0].time > from + 86_400) return undefined;
   const i = atOrAfter(eq, from);
-  if (isDca(a)) return dcaStretch(a, i, eq.length - 1);
-  return { from: eq[i].time, to, total: eq[eq.length - 1].value / eq[i].value - 1, hold: bn[bn.length - 1].value / bn[i].value - 1 };
+  if (isDca(a)) return dcaStretch(a, i, n);
+  return { from: eq[i].time, to, total: eq[n].value / eq[i].value - 1, hold: bn[n].value / bn[i].value - 1 };
 }
 /** The three twelve-month blocks of a three-year backtest, oldest first (fewer for a younger coin). DCA: fresh each block. */
 export function yearly(a: Curves): Period[] {
   const out: Period[] = [];
   const eq = a.equity, bn = a.bench;
   if (eq.length < 2) return out;
-  const end = eq[eq.length - 1].time;
+  const end = eq[dayEnd(a)].time;
   for (let k = 3; k >= 1; k--) {
     const from = end - k * 365 * 86_400, to = end - (k - 1) * 365 * 86_400;
     if (eq[0].time > from + 86_400) continue;

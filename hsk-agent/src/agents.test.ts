@@ -220,7 +220,7 @@ test('hourly candles feed the same decision code; the window and its days are co
   const a = scoreMade(spec, market('BTCUSDT-PERPETUAL'), b)!;
   assert.equal(a.interval, '1h');
   assert.equal(a.days, WINDOW_DAYS['1h'], 'ninety days of hourly candles');
-  assert.equal(a.equity.length, WINDOW_DAYS['1h'] * PER_DAY['1h'] + 1, 'one point per hour of the window');
+  assert.equal(a.equity.length, WINDOW_DAYS['1h'] * PER_DAY['1h'] + PER_DAY['1h'], 'one point per hour of the window, and the hours of the running day');
   assert.equal(a.live, sp(spec, b)[b.length - 1], 'live is the rule on the last candle given');
   // The same closes as daily candles give the same positions: the rule counts candles, whatever their length.
   assert.deepEqual(sp(spec, b), sp(spec, bars(wave(3000))));
@@ -661,4 +661,19 @@ test('every daily agent of a younger coin starts on the same day; agents that ne
   assert.match(src, /const gateDaily = \(a: Asset\) => collectHistory\(a\)\.then\(\(bars\) => closedOnly\(bars, '1d'\)\)/);
   assert.match(src, /filter\(\(a\): a is Agent => a !== null && \(withRetired \|\| !idle\(a\)\)\)/);
   assert.equal(PROOF.basket, 'none', 'the basket\'s parts are published, the mix is not');
+});
+
+test('an hourly agent\'s period ends at the same midnight as the daily agents\', so one holding amount fits every row', async () => {
+  const A = await import('./agents.ts');
+  const D = 86_400, H = 3_600, T0 = 1_700_006_400 - (1_700_006_400 % D);   // a UTC midnight
+  // Daily: closed days up to the one that opened at T0 + 400 D (it closed at T0 + 401 D).
+  const dPx = (t: number) => 100 + t / D;   // the close of the candle that closes at t
+  const daily = Array.from({ length: 401 }, (_, k) => ({ time: T0 + k * D, value: dPx(T0 + (k + 1) * D) }));
+  // Hourly: closed hours up to 13:00 of the next day, which moved the price on.
+  const hours = Array.from({ length: 401 * 24 + 14 }, (_, k) => ({ time: T0 + k * H, value: dPx(T0 + (k + 1) * H) + ((k + 1) % 24 ? 0.5 : 0) }));
+  const d = A.periodResult({ equity: daily, bench: daily }, 365)!;
+  const h = A.periodResult({ equity: hours, bench: hours, interval: '1h' }, 365)!;
+  assert.ok(Math.abs(h.hold - d.hold) < 1e-12, `the same holding: ${h.hold} vs ${d.hold}`);
+  assert.equal(h.to + H, d.to + D, 'both end on the close at the last midnight');
+  assert.equal(A.periodResult({ equity: hours, bench: hours }, 365)!.to, hours[hours.length - 1].time, 'a daily curve keeps its last point');
 });

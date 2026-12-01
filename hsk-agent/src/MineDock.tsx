@@ -261,7 +261,11 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
                     </>}
                   </dl>
                   <span className="md-ctl">
-                    {st === 'confirm' ? <button className="b-secondary b-sm md-ask" onClick={() => onOpen(h.id)} disabled={busy}>{t.stReview}</button> : <>
+                    {/* While it asks, the question leads; it can still be paused (pausing drops the question). */}
+                    {st === 'confirm' ? <>
+                      <button className="b-secondary b-sm md-ask" onClick={() => onOpen(h.id)} disabled={busy}>{t.stReview}</button>
+                      <button className="icon-btn md-pause" onClick={() => onPause(h.id)} disabled={busy} aria-label={t.stPause} data-tip={t.stPause}><Icon name="pause" size={16} /></button>
+                    </> : <>
                       {onChart && lastMark(h) && <button className="icon-btn md-chart" onClick={() => onChart(h.id)} aria-label={t.fmOpen} data-tip={t.fmOpen}><Icon name="chart" size={16} /></button>}
                       <button className="icon-btn md-edit" onClick={() => onEdit(h.id)} aria-label={t.scEdit} data-tip={t.scEdit}><Icon name="edit" size={16} /></button>
                       {h.paused

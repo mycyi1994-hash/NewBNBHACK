@@ -3213,8 +3213,9 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 /* before a row or the mix plays its entrance, the figures that will count stay out of sight (as on the market's cards) */
 .hz-row[data-m='off'] .hz-money, .mix[data-m='off'] .mix-money { animation: m-wait .2s step-end backwards; }
 .hz-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.hz-main > b { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; line-height: 19px; font-weight: 700; color: var(--ink-title); }
-.hz-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A long name (or a name with a Lab badge in a narrow column) takes a second line instead of losing its end. */
+.hz-main > b { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font-size: 14px; line-height: 19px; font-weight: 700; color: var(--ink-title); }
+.hz-name { min-width: 0; overflow-wrap: break-word; word-break: keep-all; }
 .hz-main > b > :not(.hz-name) { flex: none; }
 .hz-money { display: flex; align-items: center; gap: 6px; min-width: 0; height: 20px; font-size: 13.5px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hz-money > .ct, .hz-money > b { flex: none; font-weight: 800; color: var(--ink-title); }
@@ -3257,7 +3258,7 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .hz[data-layout='mid'] .hz-grid .hz-act { position: absolute; top: 3px; right: 6px; }
 .hz[data-layout='mid'] .hz-grid .hz-only { position: absolute; top: 10px; right: 8px; }
 /* the name's line is as tall as the button beside it, so the badge on the line under it is never under the button */
-.hz[data-layout='mid'] .hz-grid .hz-main > b { height: 30px; padding-right: 70px; }
+.hz[data-layout='mid'] .hz-grid .hz-main > b { min-height: 30px; padding-right: 70px; }
 :lang(en) .hz[data-layout='mid'] .hz-grid .hz-main > b { padding-right: 58px; }
 .hz[data-layout='mid'] .hz-grid .hz-row:has([data-preview]) .hz-main > b { padding-right: 86px; }
 .hz[data-layout='mid'] .hz-open { gap: 8px; }
