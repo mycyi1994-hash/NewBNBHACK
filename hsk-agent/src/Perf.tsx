@@ -160,12 +160,6 @@ export function byTier(list: Agent[]): { tier: ListTier; agents: Agent[] }[] {
   return LIST_TIERS.map((tier) => ({ tier, agents: list.filter((a) => tiers.get(a.id) === tier).sort(byMerit) })).filter((g) => g.agents.length);
 }
 
-/** "5분 전 기준": when the list on screen was scored (the server's cache), said quietly. */
-export function AsOf({ at, t }: { at?: number | null; t: Strings }) {
-  if (!at) return null;
-  return <span className="pf-asof">{t.listAsOf(Math.floor((Date.now() - at) / 60_000))}</span>;
-}
-
 /** How long a record is, in the words a person uses: "3년", "1년 10개월". */
 export function spanText(t: Strings, days: number): string {
   const months = Math.round(days / 30.44);

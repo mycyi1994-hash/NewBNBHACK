@@ -113,7 +113,7 @@ export default function RunnerPanel({ hired, owner, compact }: { hired: HiredAge
         <span className="rnr-ic" aria-hidden><Icon name="bot" size={18} /></span>
         <b>{t.rnTitle}</b>
         <span className={`st-pill ${state === 'on' ? 'on' : state === 'bad' ? 'ask' : 'off'}`}><i aria-hidden />{failed ? t.rnUnknown : !r ? '…' : !r.on ? (r.why === 'demo' ? t.rnDemo : t.rnStarting) : state === 'bad' ? t.rnTrouble : t.rnAlive}</span>
-        {r?.on && <span className="rnr-when">{r.lastPassAt ? t.rnLast(ago(t, at(r.lastPassAt))) : t.rnFirst}{r.nextAt ? ` · ${t.rnNext(inTime(t, r.nextAt - (tick - skew)))}` : ''} · {t.rnEvery(Math.round(r.every / 60_000))}</span>}
+        {r?.on && <span className="rnr-when">{r.lastPassAt ? t.rnLast(ago(t, at(r.lastPassAt))) : t.rnFirst}{r.nextAt ? ` · ${t.rnNext(inTime(t, r.nextAt - (tick - skew)))}` : ''}</span>}
       </header>
       {failed && <p className="rnr-line bad">{t.rnNoAnswer}</p>}
       {r && !r.on && <p className="rnr-line">{r.why === 'demo' ? t.rnDemoLine : t.rnStartingLine}</p>}

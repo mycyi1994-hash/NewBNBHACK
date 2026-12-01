@@ -140,7 +140,9 @@ describe('the chat and my agents', () => {
     await ask(page, 'lower the BTC Steady Basket budget to $50');
     await page.waitForSelector('.agx', { timeout: 30_000 });
     const card = await page.locator('.agx').innerText();
-    assert.match(card, /your wallet confirms it/);
+    // Copy sweep (changed on purpose): the card no longer narrates the wallet step; its button says where it goes.
+    assert.doesNotMatch(card, /your wallet confirms it/);
+    assert.match(card, /Open the sheet/);
     assert.doesNotMatch(card, /Demo/);
     await page.locator('.agx .btn-primary').filter({ hasText: 'Open the sheet' }).click();
     await page.waitForSelector('.modal #hire-budget', { timeout: 10_000 });

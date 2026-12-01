@@ -94,18 +94,14 @@ export function VaultCard({ vault, onReload }: { vault: VaultInfo | null; onRelo
           <div><dt>{t.lmDay}</dt>{u.none ? <dd>{t.lmNoLimit}</dd> : <>
             <dd>{t.vcUsed(usd(u.used), usd(u.max))}</dd>
             <Gauge frac={u.frac} label={t.vcUsed(usd(u.used), usd(u.max))} />
-            <small>{t.vcSide(usd(u.left))}</small>
           </>}</div>
           <div><dt>{t.lmTrade}</dt><dd>{vault!.maxTradeUsdt !== undefined ? `$${vault!.maxTradeUsdt}` : t.lmNoLimit}</dd></div>
         </dl>
       ) : <p className="vc-demo">{stateLine(t, vaultWhy(vault))}</p>}
       <ul className="vc-safe">
+        {/* the limits are the numbers above; a vault without any says so, as a warning */}
+        {on && vault!.maxTradeUsdt === undefined && vault!.maxDailyUsdt === undefined && <li className="vc-warn"><Icon name="shield" size={14} />{t.vcSafeNoLimit}</li>}
         <li><Icon name="check" size={14} />{t.vcSafe[0]}</li>
-        {/* "the vault enforces your limits" is only said when there are limits to enforce */}
-        {!on ? <li><Icon name="check" size={14} />{t.vcSafeNoVault}</li>
-          : vault!.maxTradeUsdt !== undefined || vault!.maxDailyUsdt !== undefined ? <li><Icon name="check" size={14} />{t.vcSafeLimits(limitsText(t, vault!))}</li>
-            : <li className="vc-warn"><Icon name="shield" size={14} />{t.vcSafeNoLimit}</li>}
-        <li><Icon name="check" size={14} />{t.vcSafe[1]}</li>
       </ul>
     </section>
   );

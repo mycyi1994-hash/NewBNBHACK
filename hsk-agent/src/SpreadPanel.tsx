@@ -359,7 +359,7 @@ export default function SpreadPanel({ asset, onHire, focus }: {
             : hist === 'error' ? <p className="sx-none">{t.sxHistErr}</p>
             : shown.length < 2 ? <p className="sx-none">{shown.length ? t.sxFew(shown.length) : t.sxNoRecords}</p>
             : <GapChart pts={shown} all={all} from={from} to={to} />}
-          {shown.length >= 2 && <p className="sx-hist-foot">{t.s10Outside(stats.beat, stats.n)} · {t.sxEvery}</p>}
+          {shown.length >= 2 && <p className="sx-hist-foot">{t.s10Outside(stats.beat, stats.n)}</p>}
         </section>
         <section className="sx-funds" aria-label={t.sxFunding}>
           <header><b>{t.sxFunding}</b><span className="sx-legend">{t.sxFundEvery}</span></header>

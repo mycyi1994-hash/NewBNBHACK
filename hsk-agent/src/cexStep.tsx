@@ -207,7 +207,6 @@ function Action({ kind, asset, maxUsd, onDone }: { kind: Kind; asset: CexAsset; 
       <div className="cs-pv" data-kind={kind}>
         <b className="cs-pv-head">{t.cwPvHead}</b>
         <PreviewLines kind={kind} asset={asset} usd={usd} p={stage.preview} />
-        <small className="cs-pv-five">{t.cwFiveMin}</small>
         <div className="cs-pv-act">
           <button type="button" className="btn-text cs-again" disabled={busy} onClick={() => setStage({ at: 'form' })}>{t.cwAgain}</button>
           <button type="button" className="btn-primary cs-confirm" disabled={busy} onClick={() => void confirm(stage.ticket, stage.preview)}>{busy ? <>{t.cwSending}<WaitDots /></> : t.cwConfirm}</button>

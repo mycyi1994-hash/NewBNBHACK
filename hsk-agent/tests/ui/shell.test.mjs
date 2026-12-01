@@ -7,7 +7,7 @@
 //  - the market's 자세히 → ✕ comes back to the market with its tab, filter and scroll;
 //  - the hire sheet does not hire on an empty or zero budget, says why, and says the budget in won;
 //  - pause, resume and new amounts each say so in a toast; the phone's More sheet; logging in without a wallet;
-//    the builder's saved agents can be hired and are said to be saved in this browser.
+//    the builder's saved agents can be hired (the save button no longer narrates where it is stored).
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BASE, close, go, launch, noOverflow, open } from './helpers.mjs';
@@ -282,7 +282,8 @@ describe('toasts and the shell', () => {
     await page.locator('.acct-login').click({ timeout: 30_000 });
     await page.waitForSelector('.acct-pop.note', { timeout: 10_000 });
     assert.equal(await page.locator('.acct-why small').innerText(), '로그인하면');
-    assert.deepEqual(await page.locator('.acct-why li').allInnerTexts(), ['내 금고가 생겨요', '실제로 거래해요', '한도와 손절은 금고가 지켜요']);
+    // Copy sweep (changed on purpose): two reasons; the third ("the vault keeps the limits") was stacked reassurance.
+    assert.deepEqual(await page.locator('.acct-why li').allInnerTexts(), ['내 금고가 생겨요', '실제로 거래해요']);
     await page.locator('.acct-demo').click();
     await page.waitForSelector('.acct-pop.note', { state: 'detached', timeout: 5_000 });
     assert.deepEqual(errors, []);

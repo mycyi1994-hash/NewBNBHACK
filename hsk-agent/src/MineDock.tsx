@@ -88,10 +88,10 @@ function feedLine(t: Strings, lang: Lang, h: HiredAgent, x: FeedItem): { text: s
   }
 }
 
-/** When the runner looks next, in one line. Agents that ask each time are looked at by the app itself while it is open. */
-function RunLine({ run, watching, anyAsk, now }: { run: RunnerRead; watching: boolean; anyAsk: boolean; now: number }) {
+/** When the runner looks next, in one line (only while an agent runs on its own). */
+function RunLine({ run, watching, now }: { run: RunnerRead; watching: boolean; now: number }) {
   const { t } = useT();
-  if (!watching) return anyAsk ? <p className="md-run">{t.mdRunAsk}</p> : null;
+  if (!watching) return null;
   const r = run.s?.runner;
   if (!r) return <p className="md-run"><span>{t.rnTitle}</span><span className="st-pill off"><i aria-hidden />{run.failed ? t.rnUnknown : '…'}</span></p>;
   if (!r.on) return <p className="md-run"><span>{t.rnTitle}</span><span className="st-pill off"><i aria-hidden />{r.why === 'demo' ? t.rnDemo : t.rnStarting}</span></p>;
@@ -282,7 +282,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
               <li className="md-add">
                 <button onClick={host.onList}>
                   <span className="md-add-ic" aria-hidden><Icon name="plus" size={16} /></span>
-                  <span><b>{t.slotAdd}</b><small>{t.slotAddSub}</small></span>
+                  <span><b>{t.slotAdd}</b></span>
                 </button>
               </li>
             )}
@@ -299,7 +299,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
         <section className="md-zone md-feed" aria-label={t.mdFeed}>
           <header className="md-head">
             <h3>{t.mdFeed}</h3>
-            <RunLine run={run} watching={watching} anyAsk={hired.some((h) => h.mode !== 'auto')} now={clock} />
+            <RunLine run={run} watching={watching} now={clock} />
           </header>
           {feed.items.length > 0 ? (
             <ol className="md-evs">
@@ -323,7 +323,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
               })}
             </ol>
           ) : (
-            <div className="md-evs-none"><b>{t.mdQuiet}</b><p>{t.mdQuietSub}</p></div>
+            <div className="md-evs-none"><b>{t.mdQuiet}</b></div>
           )}
           {/* The agents with nothing on record: said, never filled in. */}
           {feed.items.length > 0 && feed.quiet.length > 0 && (

@@ -242,7 +242,6 @@ function Shell() {
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [agentsFailed, setAgentsFailed] = useState(false);
   /** When the market's list was scored (the server's cache time), for "5분 전 기준". */
-  const [agentsAt, setAgentsAt] = useState<number | null>(null);
   const [extra, setExtra] = useState<Record<string, Agent>>({});
   const [tradeCtx, setTradeCtx] = useState<MoaContext>({ label: '' });
   const [inject, setInject] = useState<MoaInject | null>(null);
@@ -369,7 +368,7 @@ function Shell() {
   useEffect(() => {
     let alive = true;
     setAgentsFailed(false);
-    const load = () => allAgents().then((x) => { if (alive) { setAgents(x.agents); setAgentsAt(x.at); setAgentsFailed(false); } }, () => { if (alive) setAgentsFailed(true); });
+    const load = () => allAgents().then((x) => { if (alive) { setAgents(x.agents); setAgentsFailed(false); } }, () => { if (alive) setAgentsFailed(true); });
     load();
     const x = setInterval(load, 10 * 60_000);
     return () => { alive = false; clearInterval(x); };
@@ -725,7 +724,7 @@ function Shell() {
           back={back ? { id: back.id, go: backToMarket } : undefined} />}
         {/* While an agent the market opened is on the trade screen, the market stays mounted out of sight, as it was left. */}
         {(view === 'agents' || back) && <div className="screen-keep" hidden={view !== 'agents'}>
-          <Agents agents={agents} at={agentsAt} failed={agentsFailed && !agents} onRetry={() => setAgentsTry((n) => n + 1)} onHire={(a) => setSheet({ kind: 'agent', agent: a })} onOpen={openBacktest} onRecommend={() => tell({ kind: 'recommend' })} onBuild={() => openBuilder({})}
+          <Agents agents={agents} failed={agentsFailed && !agents} onRetry={() => setAgentsTry((n) => n + 1)} onHire={(a) => setSheet({ kind: 'agent', agent: a })} onOpen={openBacktest} onRecommend={() => tell({ kind: 'recommend' })} onBuild={() => openBuilder({})}
             {...marketStart} onArbitrage={() => go('trade')} />
         </div>}
         {view === 'build' && <Builder draft={build} onOpen={openBacktest} onHire={(a) => setSheet({ kind: 'agent', agent: a })} />}

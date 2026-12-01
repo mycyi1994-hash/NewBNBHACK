@@ -14,7 +14,6 @@ import { columnOf, groupByColumn } from './horizons.ts';
 import { fromCache } from './agentsClient.ts';
 import { MAX_CONDS, TEMPLATE_IDS, TERM_KINDS, TERM_N, fromTemplate, parse, problems, scaleOf, type Cond, type MadeSpec, type SpecInterval, type Term, type TermKind, SPEC_INTERVALS, WINDOW_DAYS, intervalOf } from './spec.ts';
 import { MADE_PREFIX, newMadeId, removeMade, saveMade, useMade } from './madeStore.ts';
-import { useSession } from './account.ts';
 import { useT, type Lang, type Strings } from './i18n.ts';
 import { Face, condText, drop, pct } from './AgentCard.tsx';
 import { moneyText } from './Dock.tsx';
@@ -205,7 +204,6 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
   const { t, lang } = useT();
   const toast = useToast();
   const mine = useMade();
-  const signedIn = !!useSession();
   const [d, setD] = useState<Draft>(() => blank(marketFor(draft?.coin).symbol));
   const [step, setStep] = useState<Step>(0);
   const [mode, setMode] = useState<Mode>('classic');
@@ -332,7 +330,7 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
       {step === 3 && (
         <div className="bd-nav-save">
           {savedNow && <button type="button" className="btn bd-share" onClick={() => setSharing(savedNow)}><Icon name="share" size={16} />{sharedNow(savedNow.id) ? t.shSharedTag : t.shShare}</button>}
-          <button type="button" className="btn-text" disabled={!!issues.length} onClick={() => save(false)} data-tip={signedIn ? t.wzAccountIn : t.wzAccountGuest}>{t.bqSaveOnly}</button>
+          <button type="button" className="btn-text" disabled={!!issues.length} onClick={() => save(false)}>{t.bqSaveOnly}</button>
           <button type="button" className="btn-primary" disabled={!!issues.length} onClick={() => save(!!result)}>{d.id ? t.buUpdate : t.bqSave}</button>
         </div>
       )}
@@ -361,7 +359,6 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
       <>
         {big(beat.hold, beat.hold, beat.days)}
         <Duo bench={beat.bench} lang={lang} />
-        <p className="bd-verdict beat">{t.bqBeatLine}</p>
       </>
     )
   ) : failed ? failBox : !ready ? busy : blocking.length ? <p className="bd-verdict warn">{t.buProblem[blocking[0]]}</p> : !result ? <p className="bd-verdict warn">{t.bqNoData}</p> : (

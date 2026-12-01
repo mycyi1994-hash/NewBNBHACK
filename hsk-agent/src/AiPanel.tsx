@@ -267,7 +267,7 @@ export function AiSection({ onHire, coin }: { onHire: (a: Agent) => void; coin: 
   if (feeds && !f) return null;
   return (
     <>
-      <div className="mp-sec-head aip-head"><h2 className="mp-h2">{t.aiSecTitle} <AiBadge sm /></h2><p className="mp-sub">{t.aiSecSub}</p></div>
+      <div className="mp-sec-head aip-head"><h2 className="mp-h2">{t.aiSecTitle} <AiBadge sm /></h2></div>
       {f ? <AiCard key={f.asset} f={f} open={open === coin} onHire={onHire} onLog={() => setOpen((o) => (o === coin ? null : coin))} /> : <CardSkel feat />}
       {open === coin && f && <AiLog f={f} onClose={() => setOpen(null)} />}
     </>

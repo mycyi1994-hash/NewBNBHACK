@@ -37,10 +37,9 @@ export function RemoveProvider({ hired, onRemove, children }: { hired: HiredAgen
           <button className="btn danger rm-yes" onClick={confirm}>{t.mineRemove}</button>
         </>}>
           <div className="rm-body">
-            <p><b>{hiredName(t, h)}</b> · {h.venue === 'cex' ? t.rmBodyCex : t.mineRemoveBody}</p>
+            <p><b>{hiredName(t, h)}</b></p>
             <ul>
-              <li>{t.rmSellsNothing}</li>
-              {held > 0 && <li className="rm-held">{(h.venue === 'cex' ? t.rmHeldCex : t.rmHeld)(`${qtyText(held)} ${h.asset}`)}</li>}
+              {held > 0 ? <li className="rm-held">{(h.venue === 'cex' ? t.rmHeldCex : t.rmHeld)(`${qtyText(held)} ${h.asset}`)}</li> : <li>{t.rmSellsNothing}</li>}
               {h.mode === 'auto' && <li className="rm-auto">{t.rmAuto}</li>}
             </ul>
           </div>

@@ -109,13 +109,13 @@ export function AgentChangeCard({ change, mine, hired, vault, onApply }: {
       <b>{title}{mine.demo && <span className="fork-badge">{t.offDemoTag}</span>}</b>
       {r.ok && <dl className="vcx-diff">{r.diffs.map((d) => <div key={`${d.id}${d.what}`}><dt>{label(d)}</dt><dd><s>{value(d, d.from)}</s> → <b>{value(d, d.to)}</b></dd></div>)}</dl>}
       {r.ok && step.at === 'open' && (act === 'remove' ? (
-        <ul className="agx-notes"><li>{removal}</li><li>{t.caRemove.gone}</li></ul>
+        <ul className="agx-notes"><li>{removal}</li></ul>
       ) : (
         <ul className="agx-notes">
           {r.notes.map((n) => (n === 'keepsCoins' || n === 'autoStops' ? null : <li key={n}>{n === 'spentOver' ? t.caNote.spentOver(money(agentOf(change.agent)?.spentUsd ?? 0)) : t.caNote[n]}</li>))}
           {/* The order waiting for an answer was sized on the old amounts: saving drops it (App.tsx applyEdit). */}
           {act === 'amounts' && h?.pending && <li>{t.r9aAskRedo}</li>}
-          <li>{wallet ? t.caWallet : mine.demo ? t.caDemoBody : t.caNoTrade}</li>
+          {!wallet && mine.demo && <li>{t.caDemoBody}</li>}
         </ul>
       ))}
       {step.at === 'done' ? <p className="vcx-ok"><Icon name="check" size={14} />{t.caDone[act]}</p>

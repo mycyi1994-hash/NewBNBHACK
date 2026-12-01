@@ -185,8 +185,10 @@ describe('My agents under the chart', () => {
     await page.locator('.md-row[data-hired="h-held"] .md-del').click();
     await page.waitForSelector('.modal .rm-body', { timeout: 10_000 });
     let text = await page.locator('.modal').innerText();
-    assert.match(text, /Deleting sells nothing\./);
-    assert.match(text, /0\.0004 BTC it bought stays in your vault\. Ask Moa to sell it, or withdraw it from the account menu\./);
+    // Copy sweep (changed on purpose): an agent that holds coins says once that they stay (no second "sells nothing",
+    // no how-to-sell tail); an agent that holds nothing says that deleting sells nothing.
+    assert.match(text, /0\.0004 BTC it bought stays in your vault\.$/m);
+    assert.doesNotMatch(text, /Deleting sells nothing/);
     assert.doesNotMatch(text, /on auto/);
     await page.locator('.modal .btn-text').click();   // cancel: nothing is removed
     assert.equal(await page.locator('.md-row').count(), 3);
@@ -196,6 +198,7 @@ describe('My agents under the chart', () => {
     text = await page.locator('.modal').innerText();
     assert.match(text, /It is on auto: it stops trading on its own\./);
     assert.doesNotMatch(text, /stays in your vault/, 'it bought nothing, so nothing is said to stay');
+    assert.match(text, /Deleting sells nothing\./);
     await page.locator('.modal .rm-yes').click();
     await page.locator('.md-row[data-hired="h-auto"]').waitFor({ state: 'detached', timeout: 10_000 });
     assert.equal(await page.locator('.md-row').count(), 2);
@@ -217,7 +220,8 @@ describe('My agents under the chart', () => {
     await page.locator('.mine-page .slot.mine .menu-trigger').click();
     await page.locator('.mine-page .slot.mine [role="menuitem"]', { hasText: 'Remove' }).click();
     await page.waitForSelector('.modal .rm-body', { timeout: 10_000 });
-    assert.match(await page.locator('.modal').innerText(), /Deleting sells nothing\./);
+    // Copy sweep (changed on purpose): the agent left here holds coins, so the confirmation says they stay.
+    assert.match(await page.locator('.modal').innerText(), /BTC it bought stays in your vault\./);
     await page.locator('.modal .rm-yes').click();
     await page.locator('.mine-page .slot.mine').waitFor({ state: 'detached', timeout: 10_000 });
     assert.deepEqual(errors, []);

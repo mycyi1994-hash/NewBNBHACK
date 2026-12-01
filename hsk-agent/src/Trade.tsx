@@ -1082,7 +1082,7 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
   const pickIv = (v: cex.Interval) => { setIv(v); save('moa.iv', v); };
   const { t, mi } = useCex(market);
   const [inds, toggleInd] = useStoredInds();
-  const { list, failed, at: listAt, retry: reloadAgents } = useMarketAgents('cex', market, asset);
+  const { list, failed, retry: reloadAgents } = useMarketAgents('cex', market, asset);
   const sel = list?.find((a) => a.id === selId) ?? null;
   const switchCoin = useRetarget(sel, selId, list, retarget);
   // A picked short-term agent decides on hourly or 4-hour candles: the chart loads the same history it was scored on.
@@ -1142,7 +1142,7 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
         {candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} study={study} fills={sel ? undefined : own.fills} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
       </section>
 
-      <Dock venue="cex" coin={market.base} onLp={lp && market.base === asset ? (x) => lp.setPlan(x ? { ...defaultPlan(asset), ...strategyPlan(x) } : defaultPlan(asset)) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} onBuild={() => onBuild(market.base)} list={list} at={listAt} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} />
+      <Dock venue="cex" coin={market.base} onLp={lp && market.base === asset ? (x) => lp.setPlan(x ? { ...defaultPlan(asset), ...strategyPlan(x) } : defaultPlan(asset)) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} onBuild={() => onBuild(market.base)} list={list} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} />
     </>
   );
 }
@@ -1175,7 +1175,7 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
   // The list is the coin on screen's: the exchange side's market only when it is this coin, else this coin's own market
   // (its perpetual, or HSK's spot pair), so switching the coin here never lists another coin's agents.
   const coinMarket = market.base === asset ? market : cex.marketBySymbol(DEX_MARKET[asset]);
-  const { list, failed, at: listAt, retry: reloadAgents } = useMarketAgents('dex', coinMarket, asset);
+  const { list, failed, retry: reloadAgents } = useMarketAgents('dex', coinMarket, asset);
   const sel = list?.find((a) => a.id === selId) ?? null;
   const switchCoin = useRetarget(sel, selId, list, retarget);
   useEffect(() => { if (sel) setIv(sel.interval ?? '1d'); }, [sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1281,7 +1281,7 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
         {poolOn && <PoolRange asset={asset} symbol={p.symbol} price={detail?.price} onLp={lp ? () => lp.setPlan(defaultPlan(asset)) : undefined} />}
         {candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} priceLine={priceLine} markers={study ? undefined : markers} markerTips={study ? undefined : swapMarks.tips} study={study} fills={sel ? undefined : own.fills} focus={sel ? undefined : chartFocus} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
       </section>
-      <Dock venue="dex" coin={asset} onLp={lp ? (x) => lp.setPlan(x ? { ...defaultPlan(asset), ...strategyPlan(x) } : defaultPlan(asset)) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} list={list} at={listAt} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} swaps={<RecentSwaps detail={detail} />} />
+      <Dock venue="dex" coin={asset} onLp={lp ? (x) => lp.setPlan(x ? { ...defaultPlan(asset), ...strategyPlan(x) } : defaultPlan(asset)) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} list={list} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} swaps={<RecentSwaps detail={detail} />} />
       </>}
     </>
   );

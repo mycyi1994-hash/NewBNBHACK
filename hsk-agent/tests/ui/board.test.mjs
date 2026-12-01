@@ -300,7 +300,8 @@ describe('the recommended mix', () => {
     await page.locator('.hz-combo .mix-go').click();
     await page.waitForSelector('.modal .mixs', { timeout: 10_000 });
     const n = expectedMix().length;
-    assert.match(await page.locator('.modal .mixs-seq').innerText(), new RegExp(`hired one at a time: ${n} sheets, each with its own wallet confirmation`));
+    // Copy sweep (changed on purpose): the line no longer narrates the wallet's confirmations, only the count of sheets.
+    assert.match(await page.locator('.modal .mixs-seq').innerText(), new RegExp(`hired one at a time: ${n} sheets\\.$`));
     assert.equal(await page.locator('.modal .mix-yes').innerText(), 'Hire one by one');
     await page.locator('.modal .mix-yes').click();
     // The ordinary hire sheet, for the first part, with its share filled in. Nothing is hired by opening it.

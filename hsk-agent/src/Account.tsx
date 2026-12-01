@@ -205,7 +205,6 @@ function Deposit({ vault, onClose, onDone }: { vault: VaultInfo; onClose: () => 
       <button className="btn-primary" disabled={!valid || tooMuch || busy} onClick={() => void go()}>{busy ? <><WaitDots />{t.txWaiting}</> : t.dpSend(valid ? money(amount) : '')}</button>
     </>}>
       <div className="fund">
-        <p className="fund-lead">{t.dpLead}</p>
         <div className="fund-to">
           <Qr value={vault.vault ?? ''} label={t.dpQr} />
           <div className="fund-to-text">
@@ -288,11 +287,11 @@ function Withdraw({ vault, owner, onClose, onDone }: { vault: VaultInfo; owner: 
 }
 
 /** One safety setting: a switch, what it is in a line, and its number when it is on. */
-function SafeRow({ id, title, hint, on, onToggle, value, onValue, unit, bad, quick }: { id: string; title: string; hint: string; on: boolean; onToggle: (on: boolean) => void; value: string; onValue: (v: string) => void; unit: string; bad: boolean; quick?: string[] }) {
+function SafeRow({ id, title, hint, on, onToggle, value, onValue, unit, bad, quick }: { id: string; title: string; hint?: string; on: boolean; onToggle: (on: boolean) => void; value: string; onValue: (v: string) => void; unit: string; bad: boolean; quick?: string[] }) {
   return (
     <div className="hire-safe-row">
       <button type="button" role="switch" aria-checked={on} className={`switch${on ? ' on' : ''}`} onClick={() => onToggle(!on)} aria-label={title}><i /></button>
-      <div className="hire-safe-text"><b>{title}</b><small>{hint}</small></div>
+      <div className="hire-safe-text"><b>{title}</b>{hint && <small>{hint}</small>}</div>
       {on && (
         <div className="fund-input sm">
           <input id={id} inputMode="decimal" value={value} onChange={(e) => onValue(e.target.value.trim())} aria-label={title} aria-invalid={bad} /><span>{unit}</span>
@@ -355,7 +354,7 @@ function Limits({ vault, onClose, onDone }: { vault: VaultInfo; onClose: () => v
         <details className="lim-more">
           <summary>{t.lmMore}<Icon name="down" size={14} /></summary>
           <section className="hire-safe">
-            <SafeRow id="lim-trade" title={t.lmTrade} hint={t.lmTradeNote} on={tradeOn} onToggle={setTradeOn} value={trade} onValue={setTrade} unit="USDT" bad={!good(trade)} />
+            <SafeRow id="lim-trade" title={t.lmTrade} on={tradeOn} onToggle={setTradeOn} value={trade} onValue={setTrade} unit="USDT" bad={!good(trade)} />
             <div className="hire-safe-row">
               <span className="switch-gap" aria-hidden />
               <div className="hire-safe-text"><b>{t.lmSlip}</b><small>{t.lmSlipNote}</small></div>
@@ -370,7 +369,7 @@ function Limits({ vault, onClose, onDone }: { vault: VaultInfo; onClose: () => v
           <button className="btn" disabled={!!busy} onClick={() => void run('lock', () => setPaused(vault.net!, vault.vault!, !vault.paused), vault.paused ? t.lmUnlocked : t.lmLocked)}>{busy === 'lock' ? <><WaitDots />{t.txWaiting}</> : vault.paused ? t.lmUnlock : t.lmLock}</button>
         </div>
         {error && <p className="fund-note warn">{error}</p>}
-        <p className="fund-note">{!limitsSame && !stopSame ? t.hsWallet(2) : t.dpGas}</p>
+        <p className="fund-note">{t.dpGas}</p>
       </div>
     </Modal>
   );

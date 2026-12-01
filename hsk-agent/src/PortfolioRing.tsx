@@ -122,8 +122,6 @@ export function Portfolio({ rows, hired, vault, quotes, priceOf, active, onActiv
           {centerSub}
         </Ring>
         <div className="pf-facts">
-          {/* no vault: the dock's demo line, beside the ring (leading the note when there is one), not as one more band */}
-          {demo && !(has || total > 0) && <p className="pf-demo" role="note">{t.mdDemoLine}</p>}
           {has && (
             <div className="pf-spent">
               <small>{t.thBudget}</small>
@@ -143,19 +141,9 @@ export function Portfolio({ rows, hired, vault, quotes, priceOf, active, onActiv
               ))}
             </ul>
           )}
-          {(has || total > 0) && <p className="pf-note">{demo && <><b className="pf-demo" role="note">{t.mdDemoLine}</b> </>}{mode === 'agent' ? t.pfNoteAgents : coins.source === 'vault' ? t.pfNoteVault : t.pfNoteBooks}</p>}
           <p className="pf-price">{time ? t.pfPriceAt(time) : t.pfPriceWait}</p>
         </div>
       </div>
-
-      {!has && (
-        <div className="pf-empty">
-          <h3>{t.pfEmptyTitle}</h3>
-          <ol className="pf-steps">
-            {t.pfSteps.map((s, i) => <li key={i} className={i === 0 ? 'on' : ''}><span aria-hidden>{i + 1}</span>{s}</li>)}
-          </ol>
-        </div>
-      )}
     </section>
   );
 }

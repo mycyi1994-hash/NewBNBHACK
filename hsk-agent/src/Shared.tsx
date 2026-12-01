@@ -213,7 +213,7 @@ export function PeopleBoard({ onHire, onBuild, coin, period, controls }: {
     <section className="mp-sec rk" aria-label={t.shHead}>
       <div className="mp-sec-head">
         <h2 className="mp-h2">{t.shHead}{rows.length > 0 && <small>{rows.length}</small>}</h2>
-        <p className={`mp-sub${seedsOnly ? ' rk-seeds' : ''}`}>{seedsOnly ? t.rkSeedsOnly : t.rkSub}</p>
+        {seedsOnly && <p className="mp-sub rk-seeds">{t.rkSeedsOnly}</p>}
         <button className="btn sm sh-make" onClick={onBuild}><Icon name="plus" size={14} />{t.shMake}</button>
       </div>
       <div className="mp-filters rk-tools">
@@ -223,7 +223,7 @@ export function PeopleBoard({ onHire, onBuild, coin, period, controls }: {
           {RANK_SORTS.map((x) => <button key={x} data-sort={x} className={sort === x ? 'on' : ''} aria-pressed={sort === x} onClick={() => setSort(x)}>{t.rkSort[x]}</button>)}
         </div>
       </div>
-      <p className="rk-how" data-sort={sort} data-coin={coin ?? 'all'}><Icon name="podium" size={16} /><span><b>{sort === 'result' ? t.rkSayVs(t.pfLong[period]) : t.rkSay(sort, t.pfLong[period])}</b> {sort === 'result' ? (coin ? t.rkHowCoin(coin) : t.rkHowAll) : t.rkCounts}</span></p>
+      <p className="rk-how" data-sort={sort} data-coin={coin ?? 'all'}><Icon name="podium" size={16} /><span><b>{sort === 'result' ? t.rkSayVs(t.pfLong[period]) : t.rkSay(sort, t.pfLong[period])}</b>{sort === 'result' && <> {coin ? t.rkHowCoin(coin) : t.rkHowAll}</>}</span></p>
       {list === 'fail' && <StateBox title={t.shFail} retry={t.retry} onRetry={reload} compact />}
       {(list === null || (rows.length > 0 && scoring)) && <ul className="rk-list" aria-hidden>{[0, 1, 2, 3].map((i) => <li key={i} className="rk-cell"><div className="rk-row rk-skel"><span className="skel" /></div></li>)}</ul>}
       {Array.isArray(list) && !rows.length && <p className="sh-empty"><Face rule="made" base={coin ?? undefined} size="md" />{coin && list.length ? t.amPeopleNone(coin) : t.shEmpty}</p>}

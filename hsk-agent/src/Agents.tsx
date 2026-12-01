@@ -32,7 +32,7 @@ import { PeopleBoard } from './Shared.tsx';
 import { startCex, type CexTarget } from './cexStart.tsx';
 import type { Asset } from './intent.ts';
 import { CardSkel, CexOnlyCard, MarketCard } from './MarketCard.tsx';
-import { AsOf, byTier, dropIn, FOLDED, HoldLine, PeriodSwitch, tiersOf, usePeriod, type ListTier } from './Perf.tsx';
+import { byTier, dropIn, FOLDED, HoldLine, PeriodSwitch, tiersOf, usePeriod, type ListTier } from './Perf.tsx';
 import { MARKET_TABS, type MarketFilter, type MarketTab } from './marketStart.ts';
 import { columnPicks } from './horizons.ts';
 import { useScoring } from './agentsClient.ts';
@@ -119,13 +119,11 @@ function CoinPills({ coins, value, onChange, all }: { coins: string[]; value: st
   );
 }
 
-export default function Agents({ agents, failed, onRetry, onHire, onOpen, onRecommend, onBuild, onArbitrage, at, startTab, startFilter, startKey }: {
+export default function Agents({ agents, failed, onRetry, onHire, onOpen, onRecommend, onBuild, onArbitrage, startTab, startFilter, startKey }: {
   agents: Agent[] | null; failed: boolean; onRetry: () => void; onHire: (a: Agent) => void; onOpen: (a: Agent, side?: Venue) => void; onRecommend: () => void;
   onBuild: () => void;
   /** "See the numbers" on the two exchange-only strategies: open the Trade screen's Arbitrage tab for that coin. */
   onArbitrage?: (asset: string) => void;
-  /** When the list was scored (ms, from the server's cache), for "5분 전 기준". */
-  at?: number | null;
   /** The tab to open on. Changing it while the page is on screen switches the tab. */
   startTab?: MarketTab;
   /** A filter to open the marketplace with (how long it holds, the coin). Given without a tab, it opens the marketplace. */
@@ -226,7 +224,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
 
   // One plain line, as the dock says it: while this server sends no exchange orders, that is all there is to know.
   const cexLine = cex && <p className="mp-cex-line" role="note" data-trading={cexOn ? 'on' : 'off'}><Icon name="info" size={16} /><span>{cexOn ? <><b>{t.amCexLine}</b> {t.amCexNote}</> : <b>{t.amCexOff}</b>}</span></p>;
-  const note = <p className="mp-note"><span>{t.amFoot}</span><AsOf at={at} t={t} /></p>;
+  const note = <p className="mp-note"><span>{t.amFoot}</span></p>;
   const venueSwitch = (
     <div className="mp-venue" role="group" aria-label={t.amVenueLabel}>
       <SlidePill dep={venue} />
@@ -269,7 +267,6 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
     <div className="page market-page" data-tab={tab} data-venue={venue} ref={panelRef}>
       <header className="mp-head">
         <h1>{t.agTitle}</h1>
-        <p>{t.amSub}</p>
         <button className="b-primary" onClick={onRecommend}><Spark size={14} />{t.barRecommend}</button>
       </header>
 
@@ -323,7 +320,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
                 </button>
                 <button data-to="people" onClick={() => go(() => { setTab('people'); window.scrollTo(0, 0); })}>
                   <span className="mp-next-ic people"><Icon name="podium" size={20} /></span>
-                  <span><b>{t.amTab.people}</b><small>{t.amToPeople}</small></span>
+                  <span><b>{t.amTab.people}</b></span>
                   <Icon name="chevron" size={18} />
                 </button>
               </nav>

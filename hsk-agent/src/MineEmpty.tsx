@@ -7,7 +7,7 @@
 //  - while it is being read: MineSkeleton, in the shape of the tab with agents.
 import { useT } from './i18n.ts';
 import type { VaultInfo, VaultWhy } from './parts.tsx';
-import { Icon, type IconName } from './Icons.tsx';
+import { Icon } from './Icons.tsx';
 import { agentName, Face } from './AgentCard.tsx';
 import type { MineHost } from './MineDock.tsx';
 
@@ -28,8 +28,6 @@ function MineArt({ coin }: { coin?: string }) {
   );
 }
 
-const SAFE_ICONS: IconName[] = ['shield', 'coin', 'pause'];
-
 export function MineEmpty({ why, vault, host, onReloadVault }: {
   why: VaultWhy | 'failed'; vault: VaultInfo | null; host: MineHost | null; onReloadVault: () => void;
 }) {
@@ -39,7 +37,6 @@ export function MineEmpty({ why, vault, host, onReloadVault }: {
       <div className="md-empty is-failed" data-state="failed" role="status">
         <span className="md-empty-ic" aria-hidden><Icon name="shield" size={22} /></span>
         <h3>{t.mdFailTitle}</h3>
-        <p>{t.mdFailLine}</p>
         <div className="md-empty-act"><button className="b-secondary" onClick={onReloadVault}>{t.retry}</button></div>
       </div>
     );
@@ -53,14 +50,13 @@ export function MineEmpty({ why, vault, host, onReloadVault }: {
   ) : start === undefined && host ? (
     <button className={primary ? 'b-primary md-start' : 'b-secondary md-start'} disabled><span className="spin" aria-hidden />{t.slotReadyLoading}</button>
   ) : null);
-  const points = demo || login ? [t.mdDemoSafe, t.mdSafe[1], t.mdSafe[2]] : t.mdSafe;
   return (
     <div className={`md-empty is-${why}`} data-state={demo ? 'demo' : login ? 'login' : 'none'}>
       <div className="md-empty-main">
         <MineArt coin={host?.coin} />
         <div className="md-empty-say">
           <h3>{login ? t.mdLoginTitle : t.mdEmptyTitle}{demo && <span className="fork-badge">{t.offDemoTag}</span>}</h3>
-          <p>{login ? t.mdLoginLine : demo ? `${t.mdEmptyLine} ${t.mdDemoLine}` : t.mdEmptyLine}</p>
+          {(login || demo) && <p>{login ? t.mdLoginLine : t.mdDemoLine}</p>}
           {/* Logged in and the vault is still being made (or could not be): said under the line, in the account's own words. */}
           {why === 'making' && <p className="md-empty-note">{vault?.makeError ? t.acMakeFailed(vault.makeError) : <><span className="spin" aria-hidden />{t.acMaking}</>}</p>}
           <div className="md-empty-act">
@@ -75,9 +71,6 @@ export function MineEmpty({ why, vault, host, onReloadVault }: {
           {start && !login && <small className="md-empty-hint">{t.mdStartHint(start.base)}</small>}
         </div>
       </div>
-      <ul className="md-safe">
-        {points.map((p, i) => <li key={p}><Icon name={SAFE_ICONS[i]} size={14} />{p}</li>)}
-      </ul>
     </div>
   );
 }

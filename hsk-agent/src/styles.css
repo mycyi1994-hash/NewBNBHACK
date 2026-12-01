@@ -1721,7 +1721,7 @@ button.mc-title:hover .mc-name b { text-decoration: underline; text-underline-of
 .switch { flex: none; position: relative; width: 40px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: #c4c7c5; transition: background-color var(--d2) var(--ease); }
 .switch i { position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform var(--d2) var(--ease); }
 .switch.on { background: var(--accent); } .switch.on i { transform: translateX(16px); }
-@media (max-width: 560px) { .hire-two { grid-template-columns: 1fr; } .hire-safe-row { flex-wrap: wrap; } .hire-safe .fund-input.sm { width: 100%; margin-left: 52px; } }
+@media (max-width: 560px) { .hire-two { grid-template-columns: 1fr; } .hire-safe-row { flex-wrap: wrap; } .hire-safe .fund-input.sm { width: calc(100% - 52px); margin-left: 52px; } }
 
 /* the vault's safety settings: what is set now, two switches, the rest folded away, and the lock */
 .lim { display: flex; flex-direction: column; gap: 12px; }
@@ -1750,7 +1750,7 @@ button.mc-title:hover .mc-name b { text-decoration: underline; text-underline-of
 .hire-safe-text { flex: 1 1 160px; }
 /* in the vault's dialog a setting's number sits on its own line under its name, so nothing gets squeezed */
 .lim .hire-safe-row { flex-wrap: wrap; row-gap: 8px; }
-.lim .hire-safe .fund-input.sm { flex: 1 1 100%; width: auto; margin-left: 52px; }
+.lim .hire-safe .fund-input.sm { flex: 1 1 calc(100% - 52px); width: auto; margin-left: 52px; }
 .lim .hire-safe-text { flex: 1 1 200px; }
 
   
@@ -1976,12 +1976,6 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 .lps-strat-txt { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
 .lps-strat-txt > b { font-size: 13.5px; line-height: 19px; color: var(--ink-title); }
 .lps-strat-txt > small { font-size: 12px; line-height: 16px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lps-sign { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
-.lps-sign b { font-size: 13.5px; color: var(--ink-title); }
-.lps-sign ol { margin: 0; padding: 0; list-style: none; counter-reset: sign; display: flex; flex-direction: column; gap: 5px; }
-.lps-sign li { counter-increment: sign; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; font-size: 13px; line-height: 19px; color: var(--ink); font-variant-numeric: tabular-nums; }
-.lps-sign li::before { content: counter(sign); width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; display: grid; place-items: center; background: var(--fill-2); font-size: 11px; font-weight: 700; color: var(--ink-2); }
-.lps-sign small { font-size: 12px; color: var(--ink-3); }
 .lps-fine { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
 
 .lps-mine { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); font-size: 13px; }
@@ -2243,7 +2237,6 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 .pf-legend span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-legend b { font-weight: 600; color: var(--ink-title); font-variant-numeric: tabular-nums; }
 .pf-legend small { text-align: right; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.pf-note { max-width: 300px; margin: 0; font-size: 12px; line-height: 17px; color: var(--ink-3); }
 /* the body: the ring and its facts side by side where there is room (a top strip on a narrow page), one under the other in the side column */
 .pf-body { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 14px; padding: 18px; background: linear-gradient(180deg, var(--rail), var(--bg)); }
 .pf-side .pf-ring { max-width: 210px; }
@@ -2260,8 +2253,6 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
   /* a result and its share that do not fit the ring's centre on one line take two, inside the ring */
   .pf-side .pf-c-sub { flex-wrap: wrap; justify-content: center; row-gap: 0; }
 }
-.pf-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px 20px 20px; border-top: 1px solid var(--line); }
-.pf-empty h3 { font-size: 15.5px; line-height: 22px; font-weight: 700; color: var(--ink-title); letter-spacing: -0.005em; }
 .pf-steps { list-style: none; margin: 8px 0 10px; padding: 0; display: flex; flex-direction: column; }
 .pf-steps li { position: relative; display: flex; align-items: center; gap: 12px; padding: 7px 0; font-size: 14px; color: var(--ink-2); }
 .pf-steps li span { position: relative; z-index: 1; flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--line-btn); background: var(--bg); font-size: 12px; font-weight: 600; color: var(--ink-3); }
@@ -3018,7 +3009,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .pf-switch button:hover, .pf-switch button.on { color: var(--ink-title); }
 .pf-switch { position: relative; }
 .pf-switch > .slide-pill { border-radius: 999px; background: var(--bg); box-shadow: 0 1px 2px rgba(0, 0, 0, .08), 0 2px 8px rgba(0, 0, 0, .06); }
-.pf-asof { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
 
 /* the hero: the agent's own money, just holding under it; same slot and size up or down */
 .pf-hero { display: flex; flex-direction: column; min-width: 0; }
@@ -3118,7 +3108,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 @media (max-width: 640px) {
   .tdock-head { flex-wrap: wrap; height: auto; min-height: 42px; gap: 0 10px; }
   .tdock-tabs { flex: 1 1 100%; height: 42px; min-width: 0; }
-  .mp-filters .pf-asof { display: none; }
   /* a row on a phone: mark, name and number on the first line; the agent's one line under them, across the row */
   
   
@@ -3208,8 +3197,7 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 /* the board's one line: where this side trades, then how to read the badges (the side's caption and the note were two layers) */
 .tk-line { margin: 0; font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
 .tk-line .vn-line { color: var(--ink-2); font-weight: 600; }
-.tk-line .hz-line::before, .tk-line .pf-asof::before { content: '· '; color: var(--ink-3); }
-.tk-line .pf-asof { font-size: inherit; }
+.tk-line .hz-line::before { content: '· '; color: var(--ink-3); }
 .hz-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: 10px; }
 .hz[data-layout='mid'] .hz-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .hz[data-layout='mid'] .hz-combo { grid-column: 1 / -1; }
@@ -3665,8 +3653,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .md-empty-act .btn, .md-empty-act .btn-primary { height: 38px; padding: 0 16px; border-radius: 12px; font-size: 14px; gap: 6px; }
 .md-empty-hint { font-size: 12px; line-height: 17px; color: var(--ink-3); }
 .md-empty-ic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; background: var(--warn-bg); color: var(--warn); }
-.md-safe { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 20px; margin: 2px 0 0; padding: 0; font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
-.md-safe li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .md-art { position: relative; flex: none; width: 140px; height: 140px; }
 .md-art svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .md-art-track { stroke: #dfe3e8; stroke-width: 12; stroke-dasharray: 1.2 5; }
@@ -3684,7 +3670,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
   .md-empty-main { flex-direction: row; gap: 36px; text-align: left; }
   .md-empty-main .md-empty-say { align-items: flex-start; }
   .md-empty-main h3, .md-empty-main .md-empty-act { justify-content: flex-start; }
-  .md-safe { width: min(100%, 660px); padding-top: 14px; border-top: 1px solid var(--line); }
   .md-empty.is-failed { gap: 10px; }
 }
 
@@ -3747,7 +3732,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .cs-pv-lines li small { display: block; font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
 .cs-pv-edge { padding: 8px 10px; border-radius: 8px; background: var(--accent-tint); color: var(--accent-ink); font-weight: 600; }
 .cs-pv-note { padding-left: 12px; border-left: 3px solid #e9c46a; }
-.cs-pv-five { font-size: 12.5px; line-height: 18px; color: var(--ink-3); }
 .cs-pv-act { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
 .cs-again { color: var(--ink-2); }
 .cs-result { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border-radius: 12px; background: #f5f6f8; }
@@ -3927,8 +3911,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .aip-card.off .mc-foot { grid-template-columns: minmax(0, 1fr); }
 .aip-zero { max-width: 220px; margin-top: 4px; font-style: normal; font-size: 12.5px; line-height: 17px; color: var(--ink-2); word-break: keep-all; }
 /* My agents in demo: the dock's line, in the portfolio's facts */
-.pf-demo { margin: 0; font-weight: 600; color: var(--warn); word-break: keep-all; }
-p.pf-demo { font-size: 12.5px; line-height: 17px; }
 
 /* "My agents" on top of every screen but Trade: one compact line (MyAgentsBar.tsx) */
 .ab-sum { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 5px; border: 1px solid var(--line-btn); border-radius: 12px; background: var(--bg); box-shadow: var(--shadow-btn); font-size: 13px; color: var(--ink-2); white-space: nowrap; }

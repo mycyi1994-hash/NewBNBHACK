@@ -184,10 +184,8 @@ function ComboCard({ parts, period, side, coin, cexOn, onAct }: { parts: ComboPa
   );
 }
 
-export default function HorizonBoard({ side, coin, chart, list, failed, period, asOf, onRetry, onOpen, onHire, onSpread, onLp }: {
+export default function HorizonBoard({ side, coin, chart, list, failed, period, onRetry, onOpen, onHire, onSpread, onLp }: {
   side: Venue; coin: string;
-  /** When the list was scored ("4분 전 기준"): the end of the board's one line. */
-  asOf?: ReactNode;
   /** Which chart this is under ('cex' or 'dex'): names the rows' entrance, once per list per page view. */
   chart: string;
   list: Agent[] | null; failed: boolean; period: PeriodDays; onRetry?: () => void;
@@ -279,7 +277,6 @@ export default function HorizonBoard({ side, coin, chart, list, failed, period, 
       <p className="tk-line">
         <span className="vn-line" data-trading={side === 'cex' && cexOn ? 'on' : undefined}>{side === 'dex' ? t.d1LineDex : cexOn ? t.vnLineCexOn : t.vnLine.cex}</span>
         {list && !failed && <> <HoldLine groups={tiers} seen={seen} period={period} className="hz-line" inline /></>}
-        {list && asOf && <> {asOf}</>}
       </p>
       {pinned && <ol className="hz-list hz-pin">{rowOf(pinned)}</ol>}
       {/* A freshly started server is still scoring: said in words over the skeletons (agentsClient.ts), never scored here. */}

@@ -139,7 +139,8 @@ describe('the switch is on: the beta notice, the wallet’s own switch, then the
       const first = await page.locator('.cs-two > *').first().getAttribute('class');
       assert.equal(first, 'cs-beta');
       assert.match(await text(page, '.cs-beta'), /베타: 실제 거래소에서 한 번도 돌려 보지 않았어요/);
-      assert.match(await text(page, '.cs-beta'), /실제 HashKey 거래소로 보낸 주문이 아직 하나도 없어요\. 아주 작은 금액으로 시작하세요\./);
+      // Copy sweep (changed on purpose): the body no longer repeats the heading; it says what to do.
+      assert.match(await text(page, '.cs-beta'), /아주 작은 금액으로 시작하세요\./);
       assert.equal(await page.locator('.cs-truth').count(), 0, 'the "not yet" text is gone: it would be false here');
       // off by default: no amount, no preview, nothing to confirm
       assert.equal(await page.locator('.cs-wallet').getAttribute('data-on'), 'false');
@@ -462,8 +463,11 @@ describe('in the app, with the server’s switch on', () => {
       await page.waitForFunction(() => /한도/.test(document.querySelector('.modal .hire-cex')?.textContent ?? ''), null, { timeout: 10_000 });
       const note = await text(page, '.modal .hire-cex');
       assert.match(note, /CEX\s*베타: 실제 거래소에서 돌려 보지 않았어요\. 작은 금액으로 시작하세요\./);
-      assert.match(note, /내 거래소 한도: 주문 한 번 \$20, 하루 \$40\. 예산은 하루 한도 안에서 정해요\./);
-      assert.match(note, /서버가 알아서 거래해요\. 앱을 닫아도 돼요\. 주문마다 묻지 않아요\./);
+      // Copy sweep (changed on purpose): the limits in one sentence; the over-limit warning says the rest when it applies.
+      assert.match(note, /내 거래소 한도: 주문 한 번 \$20, 하루 \$40\./);
+      assert.doesNotMatch(note, /예산은 하루 한도 안에서 정해요/);
+      // Copy sweep (changed on purpose): one sentence, without "the server" (implementation).
+      assert.match(note, /주문마다 묻지 않고 알아서 거래해요\. 앱을 닫아도 돼요\./);
       assert.equal(await page.locator('.modal .hire-modes, .modal .hire-safe').count(), 0, 'no choice of mode and no vault safety settings');
       await page.waitForFunction(() => document.querySelector('#hire-budget')?.value === '40', null, { timeout: 10_000 });
       // over the day's limit: said, and it cannot be hired

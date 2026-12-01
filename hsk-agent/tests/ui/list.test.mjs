@@ -156,7 +156,8 @@ describe('other screens', () => {
   test('fees and risks names the risk of the AI agent and does not call the pick a backtest result', async () => {
     const { page, errors, done } = await open('desktop', '?trust');
     await page.waitForSelector('.trust-page .tr-card.risk', { timeout: 30_000 });
-    assert.match(await page.locator('.tr-card.risk').innerText(), /Moa AI .*an AI can be wrong.*no past results.*budget.*vault/s);
+    // Copy sweep (changed on purpose): the budget-and-limits clause is the custody card's, not repeated under risks.
+    assert.match(await page.locator('.tr-card.risk').innerText(), /Moa AI .*an AI can be wrong.*no past results/s);
     assert.doesNotMatch(await page.locator('.trust-page').innerText(), /applied to past data/);
     assert.deepEqual(errors, []);
     await done();

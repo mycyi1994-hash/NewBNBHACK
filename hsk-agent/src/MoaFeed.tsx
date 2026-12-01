@@ -459,7 +459,6 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
     if (l) { void ready.then(() => script([{ text: t.helloAgain, follow: [] }, ...briefing(l)])); return; }
     script([
       { text: t.hello1, follow: [] },
-      { text: t.hello2, follow: [] },
       { text: t.askLevel, follow: [], choices: [
         { label: t.lvNew, act: () => void ready.then(() => pickLevel('new')) },
         { label: t.lvSome, act: () => void ready.then(() => pickLevel('some')) },

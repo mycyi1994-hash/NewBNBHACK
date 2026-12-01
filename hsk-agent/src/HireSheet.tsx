@@ -303,7 +303,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
         {isAiRule && (
           <section className="hire-ai" role="note">
             <AiBadge />
-            <p>{t.aiHireWarn}<small>{t.aiHireLimits}</small></p>
+            <p>{t.aiHireWarn}</p>
           </section>
         )}
         {sh && (
@@ -315,15 +315,10 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
             <span className="sh-label"><Icon name="info" size={14} />{sharedLabel(t, sh)}</span>
             <p className="hire-maker-fee">
               <b>{fee ? t.shFee(feeText(fee)) : t.shFeeNone}</b>
-              {fee > 0 && <span>{t.shFeeLine(feeText(fee))} · {t.shFeeExample(money(per), money(feeOn(per, fee)))}</span>}
+              {fee > 0 && <span>{t.shFeeExample(money(per), money(feeOn(per, fee)))}</span>}
             </p>
             {fee > 0 && onCex && <p className="hire-maker-st">{t.hsCexNoFee}</p>}
-            {fee > 0 && !onCex && (
-              <p className={`hire-maker-st${real && !feeVault ? ' warn' : ''}`}>
-                {!real ? t.shFeeDemo : !feeVault ? t.shFeeOld : feeLoading ? t.shFeeChecking : saveFee ? t.shFeeAsk(feeText(fee)) : t.shFeeHave(feeText(typeof approved === 'number' ? approved : fee))}
-                {feeVault && <small>{t.shFeeLimit}</small>}
-              </p>
-            )}
+            {fee > 0 && !onCex && real && (!feeVault || feeLoading) && <p className={`hire-maker-st${!feeVault ? ' warn' : ''}`}>{!feeVault ? t.shFeeOld : t.shFeeChecking}</p>}
           </section>
         )}
         {reads && <p className="hire-reads"><Icon name="info" size={14} /><span>{t.hsReads[reads]} · {onCex ? t.hsOnCex : t.hsTradesOn}</span></p>}
@@ -353,10 +348,9 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
           </label>
         </div>
         {atSize && atSize.usd === budget && !budgetBad && <p className="hire-sub">{t.hsAtSize(t.pfName[atSize.days] ?? '', `$${money(budget)}`, t.vsHold(pct(atSize.edge)))}</p>}
-        {weighted ? <p className="hire-times">{isAiRule ? t.aiHsWeight : rule === 'basket' ? t.hrBasket : rule && isWeightRule(rule) ? t.hrWeight(Math.round(BAND[rule] * 100)) : t.hsWeight}</p> : budget < per ? <p className="hire-sub warn">{t.hsBudgetLow}</p> : fills ? (
+        {weighted ? (isAiRule ? null : <p className="hire-times">{rule === 'basket' ? t.hrBasket : rule && isWeightRule(rule) ? t.hrWeight(Math.round(BAND[rule] * 100)) : t.hsWeight}</p>) : budget < per ? <p className="hire-sub warn">{t.hsBudgetLow}</p> : fills ? (
           <>
             <p className="hire-times">{t.hrFill(money(fill.slice), money(budget), fill.parts)}</p>
-            {fill.parts > 1 && <p className="hire-sub">{auto || onCex ? t.hrFillAuto : t.hrFillAsk}</p>}
             <p className="hire-sub">{t.hrFillOff}</p>
           </>
         ) : <p className="hire-times">{t.hsTimes(times)}</p>}
@@ -381,10 +375,10 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
 
         {auto && real && !onCex && (
           <section className="hire-safe">
-            <header><b>{t.hsSafety}</b><small>{t.hsSafetySub}</small></header>
+            <header><b>{t.hsSafety}</b></header>
             <div className="hire-safe-row">
               <button type="button" role="switch" aria-checked={dayOn} className={`switch${dayOn ? ' on' : ''}`} onClick={() => setDayOn((v) => !v)} aria-label={t.hsDayLimit}><i /></button>
-              <div className="hire-safe-text"><b>{t.hsDayLimit}</b><small>{t.hsDayHint}</small></div>
+              <div className="hire-safe-text"><b>{t.hsDayLimit}</b></div>
               {dayOn && <div className="fund-input sm"><input inputMode="decimal" value={day} onChange={(e) => setDayText(e.target.value.trim())} aria-label={t.hsDayLimit} aria-invalid={!dayOk} /><span>USDT</span></div>}
             </div>
             {/* Every buy is capped at what is left of the day (runner.ts decide): only a limit under the $1 smallest order stops it. */}
@@ -395,7 +389,6 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
               {stopOn && <div className="fund-input sm"><input inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value.trim())} aria-label={t.hsStop} aria-invalid={!stopOk} /><span>%</span></div>}
             </div>
             {!dayOn && !stopOn && <p className="hire-sub warn">{t.hsNoSafety}</p>}
-            {steps > 0 && <p className="hire-sub">{t.hsWallet(steps)}</p>}
           </section>
         )}
         {!auto && real && <p className="hire-sub">{t.hsVault}: {limitsText(t, vault!)}{vault!.stopLossBps ? ` · ${t.lmStopShort(String(vault!.stopLossBps / 100))}` : ''}</p>}
@@ -408,9 +401,6 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
           </div>
         )}
         {error && <p className="hire-sub warn">{error}</p>}
-        {real && !onCex && (vault?.version ?? 0) >= 3 && (
-          <p className="hire-sub">{saveSession ? t.hsSessionNew(new Date(sesUntil * 1000).toLocaleDateString(lang === 'ko' ? 'ko-KR' : 'en-US'), money(sesMax)) : ses ? t.hsSessionOk(new Date(ses.until * 1000).toLocaleDateString(lang === 'ko' ? 'ko-KR' : 'en-US')) : ''}</p>
-        )}
         {pfee > 0 && !onCex && <p className="hire-sub">{t.hsPlatformFee(feeText(pfee), money(feeOn(per, pfee)))}</p>}
         {lab && (
           <label className="hire-lab">

@@ -28,7 +28,7 @@ import { Icon, Spark } from './Icons.tsx';
 import { CountTo, go, MorphPaths, Reveal, SlidePill } from './motion.tsx';
 import type { Pt } from './tween.ts';
 import SpreadPanel from './SpreadPanel.tsx';
-import { AsOf, PERIODS, PeriodSwitch, periodMark, periodResult, stakeOf, usePeriod, won, type PeriodDays } from './Perf.tsx';
+import { PERIODS, PeriodSwitch, periodMark, periodResult, stakeOf, usePeriod, won, type PeriodDays } from './Perf.tsx';
 import { VenueSwitch } from './Venues.tsx';
 import { useCexOn } from './cexTrade.ts';
 import HorizonBoard, { boardColumns } from './Horizons.tsx';
@@ -435,9 +435,7 @@ type Tab = 'mine' | 'top' | 'spread' | 'chain' | 'bt' | 'swaps';
 /** A person taking hold of a list: after any of these it is theirs to scroll. */
 const HANDS = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
 
-export default function Dock({ venue, coin, list, failed, sel, shown, period, cursor = null, onRetry, onBuild, onSelect, onHire, onAsk, swaps, mine, mineCount = 0, mineAsks = 0, onLp, at }: {
-  /** When the list was scored (ms, from the server's cache), for "5분 전 기준". */
-  at?: number | null;
+export default function Dock({ venue, coin, list, failed, sel, shown, period, cursor = null, onRetry, onBuild, onSelect, onHire, onAsk, swaps, mine, mineCount = 0, mineAsks = 0, onLp }: {
   venue: 'cex' | 'dex'; coin: string; list: Agent[] | null; failed: boolean;
   /** The agent picked (its one-year numbers, as in the list) and the backtest on screen (one year or all history). */
   sel: Agent | null; shown: Agent | null; period: Period; setPeriod: (p: Period) => void; busy?: boolean; onRetry?: () => void; onBuild?: () => void;
@@ -544,7 +542,7 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
                 {side === 'cex' && <span className="vn-cost">{t.hzCexCost}</span>}
               </div>
             </div>
-            <HorizonBoard side={side} coin={coin} chart={venue} list={list} failed={failed} period={pPeriod} asOf={<AsOf at={at} t={t} />} onRetry={onRetry} onOpen={openAgent} onHire={onHire}
+            <HorizonBoard side={side} coin={coin} chart={venue} list={list} failed={failed} period={pPeriod} onRetry={onRetry} onOpen={openAgent} onHire={onHire}
               onSpread={(ASSETS as string[]).includes(coin) ? () => pick('spread') : undefined} onLp={onLp ? () => onLp() : undefined} />
           </div>
         )}

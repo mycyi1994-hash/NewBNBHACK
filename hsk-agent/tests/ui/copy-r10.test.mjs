@@ -61,7 +61,7 @@ describe('Moa AI on the market page while it rests (C4)', () => {
 });
 
 describe('내 에이전트 page in demo (C6)', () => {
-  for (const [lang, w] of [['ko', { badge: '데모', count: '데모 2개', ring: '예산', line: /주문은 어디에도 보내지 않아요/ }], ['en', { badge: 'Demo', count: '2 in the demo', ring: 'Budget', line: /No order is sent anywhere/ }]]) {
+  for (const [lang, w] of [['ko', { badge: '데모', count: '데모 2개', ring: '예산', line: /^주문을 보내지 않아요\.$/ }], ['en', { badge: 'Demo', count: '2 in the demo', ring: 'Budget', line: /^Orders are not sent\.$/ }]]) {
     test(`the 데모 badge and line, "예산", no green count, the dock's status words (${lang})`, async () => {
       const { page, errors, done } = await plain(DESK, lang, [mk('h-basket', 'basket', 'BTC', { budget: 100 }), mk('h-dual', 'dualMom', 'BTC', { paused: true })]);
       await page.locator('.tdock .md-row').first().waitFor({ timeout: 60_000 });
@@ -73,7 +73,10 @@ describe('내 에이전트 page in demo (C6)', () => {
       assert.equal(await pf.locator('.fork-badge').innerText(), w.badge);
       assert.equal(await pf.locator('.pf-live').innerText(), w.count);
       assert.equal(await pf.locator('.pf-live.on').count(), 0, 'no green "running" in demo');
-      assert.match(await pf.locator('.pf-demo').innerText(), w.line);
+      // Copy sweep (changed on purpose): the portfolio wears the 데모 badge; that nothing is sent is said once on the
+      // page, in the vault card, not again beside the ring.
+      assert.equal(await pf.locator('.pf-demo').count(), 0);
+      assert.match(await page.locator('.mine-page .vc-demo').innerText(), w.line);
       assert.equal(await pf.locator('.pf-center > small').innerText(), w.ring);
       assert.equal(await page.locator('.mine-page .slot[data-hired="h-dual"] .st-pill').innerText(), dockSt, 'the same status words as the tab under the chart');
       assert.equal(await page.locator('.mine-page .slot[data-hired="h-dual"] .st-pill.off').count(), 1, 'and the same pill');

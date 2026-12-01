@@ -97,7 +97,8 @@ describe('made by people: the examples and the ranking', () => {
     assert.deepEqual(shown.map((r) => r.n), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
     assert.deepEqual(shown.map((r) => r.top), [true, true, true, false, false, false, false, false, false, false]);
     // the order is the result against holding each agent's own coin, best first, worked out again from the rows' figures
-    assert.match(await page.locator('.rk-how').innerText(), /Best against just holding over the last year first · past results\. Each one is compared with just holding its own coin over the same days\. It promises nothing ahead\./);
+    // Copy sweep (changed on purpose): "past results" is said once, in the bold half; no second "promises nothing".
+    assert.match(await page.locator('.rk-how').innerText(), /Best against just holding over the last year first · past results\. Each one is compared with just holding its own coin over the same days\.$/);
     const ex = byExcess(shown);
     assert.equal(ex.none.length, 0, 'every example has a year');
     assert.deepEqual(shown.map((r) => r.id), ex.sorted.map((r) => r.id), `best against holding first: ${shown.map((r) => excess(r).toFixed(3))}`);
@@ -242,7 +243,8 @@ describe('made by people: the order and the counts against the wire', () => {
     await sortBy(page, 'likes');
     shown = await read(page);
     assert.deepEqual(id(shown), id([...sent].sort((a, b) => b.likes - a.likes)), 'most liked first');
-    assert.match(await page.locator('.rk-how').innerText(), /Most liked first\. Likes and hires are real counts, one per wallet\./);
+    // Copy sweep (changed on purpose): the sort is said; the note on how likes are counted is gone.
+    assert.match(await page.locator('.rk-how').innerText(), /^Most liked first\.$/);
     sameCounts(shown, sent);
     // a count of zero earns no place and no medal (round 10: four agents tied at 0 likes wore gold, silver and bronze)
     assert.deepEqual(shown.map((r) => r.n), shown.map((r) => (sent.find((x) => x.id === r.id).likes > 0 ? String(shown.filter((y) => sent.find((x) => x.id === y.id).likes > 0).indexOf(r) + 1) : '–')));

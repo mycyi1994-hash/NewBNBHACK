@@ -54,7 +54,8 @@ describe('the public vault test', () => {
     assert.equal(r.overLimit.raw, 'TradeTooLarge(51000000, 50000000)');
     assert.match(r.stranger.text, /Only this vault’s agent can trade\./);
     assert.equal(r.stranger.raw, 'NotAgent()');
-    assert.match(r.normal.text, /^The agent buys \$1 of WHSK, inside the limits\nThis one would go through: about 12\.46 WHSK\. Nothing was sent\./);
+    // Copy sweep (changed on purpose): "nothing was sent" is said once for the whole test (the panel's own line), not per row.
+    assert.match(r.normal.text, /^The agent buys \$1 of WHSK, inside the limits\nThis one would go through: about 12\.46 WHSK\.\n/);
     assert.ok(Object.values(r).every((x) => x.text.includes(`simulated at block ${BLOCK_TEXT}`)), 'every row names its block');
     assert.deepEqual([r.withdraw.badge, r.normal.badge], ['Blocked', 'Goes through']);
     // the summary counts what was run
@@ -62,7 +63,8 @@ describe('the public vault test', () => {
     assert.match(sum, /^5 of 5 blocked\s+1 normal trade passes/);
     assert.match(sum, new RegExp(`Block ${BLOCK_TEXT}\\s*·\\s*tested just now`));
     assert.doesNotMatch(sum, /not tested/);
-    assert.match(await panel.locator('.vp-foot').innerText(), /nothing was signed or sent.*Asked as the agent key 0x8C35…1bAE/s);
+    // Copy sweep (changed on purpose): the foot names the method once; "nothing is sent" is the panel's opening line.
+    assert.match(await panel.locator('.vp-foot').innerText(), /Simulations only \(eth_call\)\..*Asked as the agent key 0x8C35…1bAE/s);
     // what the page asked the node: six simulated calls, five as the agent and one as a stranger, all pinned to the block; never a transaction
     assert.equal(node.sims.length, 6);
     assert.ok(node.sims.every((s) => s.block === `0x${BLOCK.toString(16)}`), 'every simulation is pinned to the block the facts were read at');

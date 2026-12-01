@@ -341,7 +341,8 @@ describe('My agents under the chart: the controls', () => {
     // Delete: one confirmation, then the row, its slice and its feed lines are gone.
     await row('h-basket').locator('.md-del').click();
     await page.waitForSelector('.modal .rm-body', { timeout: 10_000 });
-    assert.match(await page.locator('.modal').innerText(), /Deleting sells nothing\./);
+    // Copy sweep (changed on purpose): an agent holding coins says they stay, in place of "deleting sells nothing".
+    assert.match(await page.locator('.modal').innerText(), /BTC it bought stays in your vault\./);
     await page.locator('.modal .rm-yes').click();
     await row('h-basket').waitFor({ state: 'detached', timeout: 10_000 });
     assert.equal(await page.locator('.md-row').count(), 3);
@@ -364,21 +365,23 @@ describe('My agents under the chart: the controls', () => {
   });
 });
 
+// Copy sweep (changed on purpose): the empty block no longer carries a tagline under its title, a list of three
+// promises (they are the hire sheet's checklist) or a line under "could not read"; the demo says "demo" once.
 const EMPTY = {
   en: {
-    none: { title: 'Let an agent trade for you', line: 'It buys and sells by its rule, only with the money you give it.', start: /^Start BTC .+/, browse: 'See all agents', hint: 'Moa’s default for BTC', safe: ['Only you can withdraw', 'It never holds more than the budget', 'Pause or delete any time'] },
-    demo: { tag: 'Demo', line: /This is a demo\. No order is sent anywhere\./, safe: ['Demo: no money moves', 'It never holds more than the budget', 'Pause or delete any time'] },
-    login: { title: 'Log in to hire for real', line: 'The demo works without logging in. It sends nothing.', login: 'Log in', demo: 'Try the demo' },
+    none: { title: 'Let an agent trade for you', start: /^Start BTC .+/, browse: 'See all agents', hint: 'Moa’s default for BTC' },
+    demo: { tag: 'Demo', line: /^This is a demo\. No order is sent anywhere\.$/ },
+    login: { title: 'Log in to hire for real', line: 'The demo works without logging in.', login: 'Log in', demo: 'Try the demo' },
     loading: 'Loading your agents',
-    failed: { title: 'Could not read your vault', line: 'No number is shown until it is read.', retry: 'Try again' },
+    failed: { title: 'Could not read your vault', retry: 'Try again' },
     agentsTab: /^Agents$/,
   },
   ko: {
-    none: { title: '에이전트에게 맡겨 보세요', line: '내가 정한 돈 안에서, 규칙대로 대신 사고팔아요.', start: /^BTC .+ 시작하기$/, browse: '에이전트 둘러보기', hint: 'Moa가 고른 BTC 기본이에요', safe: ['출금은 나만 할 수 있어요', '예산보다 많이 들고 있지 않아요', '언제든 멈추거나 삭제할 수 있어요'] },
-    demo: { tag: '데모', line: /지금은 데모예요\. 주문은 어디에도 보내지 않아요\./, safe: ['데모라 돈이 움직이지 않아요', '예산보다 많이 들고 있지 않아요', '언제든 멈추거나 삭제할 수 있어요'] },
-    login: { title: '로그인하면 진짜로 맡길 수 있어요', line: '로그인 없이도 데모로 써 볼 수 있어요. 데모는 아무것도 보내지 않아요.', login: '로그인', demo: '데모로 써 보기' },
+    none: { title: '에이전트에게 맡겨 보세요', start: /^BTC .+ 시작하기$/, browse: '에이전트 둘러보기', hint: 'Moa가 고른 BTC 기본이에요' },
+    demo: { tag: '데모', line: /^지금은 데모예요\. 주문은 어디에도 보내지 않아요\.$/ },
+    login: { title: '로그인하면 진짜로 맡길 수 있어요', line: '로그인 없이도 데모로 써 볼 수 있어요.', login: '로그인', demo: '데모로 써 보기' },
     loading: '내 에이전트를 불러오는 중',
-    failed: { title: '금고를 읽지 못했어요', line: '읽기 전에는 숫자를 보여 드리지 않아요.', retry: '다시 시도' },
+    failed: { title: '금고를 읽지 못했어요', retry: '다시 시도' },
     agentsTab: /^에이전트$/,
   },
 };
@@ -387,18 +390,18 @@ describe('My agents under the chart: with no agents', () => {
   for (const lang of ['en', 'ko']) {
     const W = EMPTY[lang];
 
-    test(`${lang}: a vault and no agent: one calm block, Moa’s default ready to start, the way to the list, three true things`, async () => {
+    test(`${lang}: a vault and no agent: one calm block, Moa’s default ready to start, the way to the list`, async () => {
       const { page, errors, done } = await openTab({ view: 'desktop', lang, vault: 'in' });
       const e = page.locator('.tdock .md-empty[data-state="none"]');
       await e.waitFor({ timeout: 30_000 });
       assert.equal(await e.locator('h3').innerText(), W.none.title);
-      assert.equal(await e.locator('.md-empty-say > p').first().innerText(), W.none.line);
-      assert.deepEqual(await e.locator('.md-safe li').allInnerTexts(), W.none.safe);
+      assert.equal(await e.locator('.md-empty-say > p').count(), 0, 'no tagline under the title');
+      assert.equal(await e.locator('.md-safe').count(), 0, 'no list of promises here: they are the hire sheet’s');
       assert.equal(await e.locator('.md-art .face').count(), 3, 'the picture is made of the app’s own marks');
       // The block sits in the middle of the panel, whole, without a scroll.
-      const [body, art, say, safe] = await Promise.all([box(page, '.tdock-body'), box(page, '.md-art'), box(page, '.md-empty-say'), box(page, '.md-safe')]);
-      assert.ok(inside(art, body) && inside(say, body) && inside(safe, body), 'the whole block is on screen');
-      const above = Math.min(art.y, say.y) - body.y, below = body.y + body.height - (safe.y + safe.height);
+      const [body, art, say] = await Promise.all([box(page, '.tdock-body'), box(page, '.md-art'), box(page, '.md-empty-say')]);
+      assert.ok(inside(art, body) && inside(say, body), 'the whole block is on screen');
+      const above = Math.min(art.y, say.y) - body.y, below = body.y + body.height - Math.max(art.y + art.height, say.y + say.height);
       assert.ok(Math.abs(above - below) <= 24, `centred top to bottom (${Math.round(above)} above, ${Math.round(below)} below)`);
       const main = await box(page, '.md-empty-main');
       assert.ok(Math.abs((main.x - body.x) - (body.x + body.width - main.x - main.width)) <= 2, 'and side to side');
@@ -429,7 +432,7 @@ describe('My agents under the chart: with no agents', () => {
       await e.waitFor({ timeout: 30_000 });
       assert.equal(await e.locator('h3 .fork-badge').innerText(), W.demo.tag);
       assert.match(await e.locator('.md-empty-say > p').first().innerText(), W.demo.line);
-      assert.deepEqual(await e.locator('.md-safe li').allInnerTexts(), W.demo.safe, 'no promise about withdrawals where there is no vault');
+      assert.equal(await e.locator('.md-safe').count(), 0, 'the demo is said once, in the line under the title');
       assert.ok(await e.locator('.md-empty-act button').count() <= 2);
       assert.deepEqual(errors, []);
       await done();
@@ -474,7 +477,7 @@ describe('My agents under the chart: with no agents', () => {
       const e = page.locator('.tdock .md-empty[data-state="failed"]');
       await e.waitFor({ timeout: 30_000 });
       assert.equal(await e.locator('h3').innerText(), W.failed.title);
-      assert.equal(await e.locator('p').first().innerText(), W.failed.line);
+      assert.equal(await e.locator('p').count(), 0, 'the title says it; no second line about it');
       assert.doesNotMatch(await e.innerText(), /\d/, 'never a zero for what was not read');
       assert.equal(await page.locator('.tdock [data-state="demo"]').count(), 0, 'a failed read is not shown as a demo');
       // The read works again: one press and the tab is the real one.

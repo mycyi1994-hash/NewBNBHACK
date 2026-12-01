@@ -71,7 +71,6 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
         <h1>{t.mineTitle}</h1>
         <button className="b-secondary" onClick={onRecommend}><Spark size={14} />{t.barRecommend}</button>
       </header>
-      <p className="page-sub">{t.mineSub}</p>
 
       <div className={`mine-grid${hired.length ? '' : ' none'}`} data-agents={hired.length}>
       <ol className="slots" aria-label={t.mineTitle}>
@@ -161,7 +160,6 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
                 <span className="slot-main">
                   <span className="slot-name"><b>{agentName(t, ready)}</b><span className="ready-tag"><i aria-hidden />{t.slotReadyTag}</span></span>
                   <span className="slot-rules">{ready.made ? ruleLines(t, ready)[0] : t.agPlain[ready.rule]}</span>
-                  <small className="muted">{t.slotReadySub}</small>
                 </span>
                 <span className="slot-go">
                   <button className="btn btn-primary" onClick={() => onStart(ready)}><Icon name="play" size={16} />{t.slotStart}</button>
@@ -182,7 +180,6 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
             <span className="slot-face plus" aria-hidden><Icon name="plus" size={20} /></span>
             <span className="slot-main">
               <span className="slot-name"><b>{t.slotAdd}</b></span>
-              <small className="muted">{t.slotAddSub}</small>
             </span>
             <span className="slot-go">
               <button className="btn" onClick={onMarket}>{t.slotMarket}</button>
@@ -200,7 +197,7 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
 
       {(signedIn || hired.some((h) => h.mode === 'auto')) && <RunnerPanel hired={hired} />}
       <VaultCard vault={vault} onReload={onReloadVault} />
-      <p className="muted small">{t.mineStopNote} <a href="?trust">{t.navTrust}</a></p>
+      <p className="muted small"><a href="?trust">{t.navTrust}</a></p>
 
       {execs.length > 0 && (
         <section>

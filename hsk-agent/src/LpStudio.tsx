@@ -256,8 +256,6 @@ export default function LpStudio({ plan, setPlan, vault, onClose, onAsset, onSay
   // What the whole side turns into if the price goes all the way through it, and at what average price.
   const asSteps = (bs: Bin[]) => bs.map((b) => ({ lo: at(b.lower), hi: at(b.upper), amount: b.amount }));
   const endBuy = ready ? fullFill(asSteps(usdtBins), 'buy') : null, endSell = ready ? fullFill(asSteps(coinBins), 'sell') : null;
-  // What the wallet will be asked, the same amounts the supply sends (the recipient does not change them).
-  const ask = ready && pool ? mintCall(p.token, bins, p.decimals, s?.address ?? '0x0000000000000000000000000000000000000000', 0) : null;
   const useBuyOnly = () => {
     if (!price) return;
     const x = allocate('buy', total, price, wallet, p.decimals), next = { ...plan, goal: 'buy' as Goal, usdt: x.usdt, coin: 0 };
@@ -547,18 +545,6 @@ export default function LpStudio({ plan, setPlan, vault, onClose, onAsset, onSay
                   )}
                   <p className="lps-fine">{t.lpsResAfter}</p>
                 </details>
-              </section>
-            )}
-
-            {ask && ask.count > 0 && (
-              <section className="lps-sign">
-                <b>{t.lpsSignTitle}</b>
-                <ol>
-                  {ask.usdtRaw > 0n && <li>{t.lpsSignAllow(`${(Number(ask.usdtRaw) / 1e6).toFixed(2)} USDT`)}</li>}
-                  {ask.coinRaw > 0n && <li>{t.lpsSignAllow(`${coinQty(Number(ask.coinRaw) / 10 ** p.decimals)} ${p.symbol}`)}</li>}
-                  <li>{t.lpsSignMint(ask.count)}</li>
-                </ol>
-                <small>{t.lpsSignSkip}</small>
               </section>
             )}
 

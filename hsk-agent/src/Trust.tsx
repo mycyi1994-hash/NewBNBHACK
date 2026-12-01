@@ -33,7 +33,6 @@ export default function Trust({ quotes }: { quotes: Quote[] }) {
   return (
     <div className="page trust-page">
       <header className="page-head"><h1>{t.trTitle}</h1></header>
-      <p className="page-sub">{t.trSub}</p>
 
       <section className="tr-card">
         <h2><Icon name="coin" size={18} />{t.trMoneyH}</h2>

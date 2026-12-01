@@ -71,7 +71,8 @@ describe('round 10, team S', () => {
       await page.reload();
       const line = page.locator('.hz .hz-scoring');
       await line.waitFor({ timeout: 30_000 });
-      assert.equal((await line.innerText()).trim(), '점수 계산 중이에요. 서버가 막 켜져서 몇 분 걸릴 수 있어요.');
+      // Copy sweep (changed on purpose): the line no longer explains the server starting up.
+      assert.equal((await line.innerText()).trim(), '점수 계산 중이에요. 몇 분 걸릴 수 있어요.');
       assert.equal(await page.locator('.hz-grid .hz-row[data-agent]').count(), 0, 'no list scored here meanwhile (the pinned Moa AI row reads its own feed)');
       assert.ok(await noOverflow(page));
       if (shots) await page.screenshot({ path: join(shots, `s6-scoring-ko-${vp.width}.png`) });
