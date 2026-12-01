@@ -21,7 +21,6 @@ import { pct } from './AgentCard.tsx';
 import { isRunning, Mark, ruleLine } from './AgentLive.tsx';
 import { RollNum } from './motion.tsx';
 import { budgetUsed, hasPaper, type HiredAgent } from './runner.ts';
-import { perBuyOf } from './perBuy.ts';
 import { hiredName, money, qtyText, skipText, statusText, whyText } from './hiredText.ts';
 import { agentRows, totalPnl, type AgentRow, type PriceOf } from './portfolio.ts';
 import { Ring, share, signedUsd, tone, usd } from './PortfolioRing.tsx';
@@ -245,7 +244,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
                     <Mark h={h} size="sm" />
                     <span className="md-main">
                       <span className="md-title"><button className="md-name" onClick={() => onOpen(h.id)}>{hiredName(t, h)}</button>{h.mode === 'auto' && <span className="auto-tag">{t.autoBadge}</span>}</span>
-                      <span className="md-meta"><span className={`st-pill ${pill}`}><i aria-hidden />{busy ? t.stSending : statusText(t, h, now)}</span><small>{h.asset}{perBuyOf(h) !== undefined ? <> · {t.mdPer(money(h.perBuyUsd))}</> : null}</small></span>
+                      <span className="md-meta"><span className={`st-pill ${pill}`}><i aria-hidden />{busy ? t.stSending : statusText(t, h, now)}</span><small>{h.asset}</small></span>
                     </span>
                   </div>
                   {/* what it does, in its rule's own words: shown where a short list leaves the room */}

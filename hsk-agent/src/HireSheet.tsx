@@ -114,6 +114,14 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const open = target.kind === 'edit' && target.to ? target.to : start;
   const [per, setPer] = useState(open.perBuyUsd);
   const [budget, setBudget] = useState(open.budgetUsd);
+  const rule = target.kind === 'agent' ? target.agent.rule : target.kind === 'edit' && target.hired.source.type === 'market' ? target.hired.source.rule : undefined;
+  // A weight agent holds a share of its budget and rebalances: there is no per-buy amount, only the budget.
+  // Moa AI is a weight agent too, sized by the share its AI sets; on auto only while the server's AI is on.
+  const isAiRule = rule === 'aiPilot';
+  const weighted = !!rule && (isWeightRule(rule) || isAiRule);
+  // The biggest single buy it can send: a weight agent's is its budget (it is saved as its per-buy amount when hired),
+  // within the vault's per-trade limit. `per` itself is not kept in step with the budget for a weight agent.
+  const biggest = weighted ? Math.min(budget, maxTrade) : per;
 
   // Until the owner sets the per-buy amount by hand, an in/out agent's slice follows its mode and budget (effect below).
   const [perTouched, setPerTouched] = useState(false);
@@ -130,7 +138,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   // An agent that goes in and out or holds a share (not a collect agent, not a plan) may fill its whole budget in a
   // day when its rule says so, and its budget is the most it holds at cost (runner.ts budgetUsed).
   const inOut = target.kind === 'agent' ? target.agent.kind === 'position' : target.kind === 'edit' && !spendsOnce(target.hired);
-  const day = dayText ?? String(suggestedDay(per, budget, inOut));
+  const day = dayText ?? String(suggestedDay(biggest, budget, inOut));
   const [stopOn, setStopOn] = useState(true);
   const [stop, setStop] = useState(String((vault?.stopLossBps || 1000) / 100));
   const dayOk = !dayOn || (AMOUNT.test(day) && Number(day) > 0);
@@ -165,7 +173,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   // it for 90 days: one more confirmation in the wallet.
   const coin = target.kind === 'agent' ? target.agent.base : target.kind === 'edit' ? target.hired.asset : ((target.plan.steps.find((x) => 'asset' in x) as { asset?: string } | undefined)?.asset ?? 'HSK');
   const ses = vault?.session;
-  const sesPer = doublesFor(target) ? per * 2 : per;
+  const sesPer = doublesFor(target) ? per * 2 : biggest;
   const sesMax = Math.max(sesPer, Number(ses?.maxTradeUsdt ?? 0), vault?.maxTradeUsdt !== undefined ? Number(vault.maxTradeUsdt) : 0);
   const need = walletSteps(vault, { coin, per: sesPer, budgetUsd: budget, budgetWas: target.kind === 'edit' ? start.budgetUsd : undefined });
   const saveSession = !onCex && need.session, saveBudget = !onCex && need.budget;
@@ -180,11 +188,6 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
 
   const name = target.kind === 'agent' ? agentName(t, target.agent) : target.kind === 'custom'
     ? t.customName((target.plan.steps.find((s) => 'asset' in s) as { asset?: string } | undefined)?.asset ?? 'HSK') : hiredName(t, target.hired);
-  const rule = target.kind === 'agent' ? target.agent.rule : target.kind === 'edit' && target.hired.source.type === 'market' ? target.hired.source.rule : undefined;
-  // A weight agent holds a share of its budget and rebalances: there is no per-buy amount, only the budget.
-  // Moa AI is a weight agent too, sized by the share its AI sets; on auto only while the server's AI is on.
-  const isAiRule = rule === 'aiPilot';
-  const weighted = !!rule && (isWeightRule(rule) || isAiRule);
   // A new in/out hire: asking first, one slice of the whole budget (or the vault's per-trade limit); on its own, $10 at a time.
   useEffect(() => {
     if (perTouched || onCex || target.kind !== 'agent' || target.agent.kind !== 'position' || weighted) return;
@@ -384,7 +387,8 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
               <div className="hire-safe-text"><b>{t.hsDayLimit}</b><small>{t.hsDayHint}</small></div>
               {dayOn && <div className="fund-input sm"><input inputMode="decimal" value={day} onChange={(e) => setDayText(e.target.value.trim())} aria-label={t.hsDayLimit} aria-invalid={!dayOk} /><span>USDT</span></div>}
             </div>
-            {dayOn && dayOk && Number(day) < per && <p className="hire-sub warn">{t.hsDayLow}</p>}
+            {/* Every buy is capped at what is left of the day (runner.ts decide): only a limit under the $1 smallest order stops it. */}
+            {dayOn && dayOk && Number(day) < 1 && <p className="hire-sub warn">{t.hsDayLow}</p>}
             <div className="hire-safe-row">
               <button type="button" role="switch" aria-checked={stopOn} className={`switch${stopOn ? ' on' : ''}`} onClick={() => setStopOn((v) => !v)} aria-label={t.hsStop}><i /></button>
               <div className="hire-safe-text"><b>{t.hsStop}</b><small>{t.hsStopHint}</small></div>

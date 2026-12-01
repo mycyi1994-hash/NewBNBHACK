@@ -719,8 +719,7 @@ function Shell() {
         <Topbar title={title} lead={view === 'trade' ? <PromiseLine onVault={openVault} className="desktop-only" /> : undefined} vault={vault} onMenu={() => setNavMini((v) => !v)} onReload={reloadVault} onRetryVault={retryVault} />
         {view === 'trade' && <PromiseLine onVault={openVault} className="mobile-only promise-phone" />}
         {/* On the trade screen the agents have their own tab under the chart, with the numbers; elsewhere, the bar. */}
-        {view !== 'trade' && <MyAgentsBar hired={hired} quotes={quotes} now={now} sending={sending}
-          onOpen={(id) => tell({ kind: 'status', hiredId: id })} onPause={pause} onResume={resume} />}
+        {view !== 'trade' && <MyAgentsBar hired={hired} now={now} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onAll={() => go('mine')} />}
         {view === 'trade' && <Trade quotes={quotes} show={show} hired={hired} focus={fillFocus} lp={{ plan: lp, setPlan: openLp, vault, say: (text) => tell({ kind: 'note', text }) }}
           mine={{ count: hired.length, asks, node: <MineDock hired={hired} quotes={quotes} vault={vault} vaultFailed={vaultFailed} now={now} sending={sending} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onEdit={(id) => { const h = hired.find((x) => x.id === id); if (h) setSheet({ kind: 'edit', hired: h }); }} onPause={pause} onResume={resume} onChart={openFill} onAll={() => go('mine')} onReloadVault={reloadVault} /> }} onContext={setTradeCtx} onAsk={askMoaAbout} onBuild={(coin) => openBuilder({ coin })} onHire={(a) => setSheet({ kind: 'agent', agent: a })}
           back={back ? { id: back.id, go: backToMarket } : undefined} />}

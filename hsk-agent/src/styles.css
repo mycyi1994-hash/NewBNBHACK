@@ -97,10 +97,9 @@ button, a, input, select, .nav-item, .tbl-row, .rowlist-row, .mc {
 }
 /* press: every button gives a little under the finger; the big ones (rows, tabs, tiles) give less */
 button:active:not(:disabled) { transform: scale(.97); }
-.mc-title:active, .nav-item:active, .tab:active, .dt-cell:active:not(:disabled), .mk-row:active, .mk-trigger:active, .hire-modes button:active:not(:disabled), .chip-main:active { transform: scale(.985); }
+.mc-title:active, .nav-item:active, .tab:active, .dt-cell:active:not(:disabled), .mk-row:active, .mk-trigger:active, .hire-modes button:active:not(:disabled) { transform: scale(.985); }
 /* focus: one ring everywhere. Fields show it on their border; inside a clipped box the ring sits inside. */
 input[type='text']:focus-visible, input:not([type]):focus-visible, select:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-tint); }
-.chip-main:focus-visible, .chip-ctl:focus-visible, .stepper button:focus-visible, .fund-input button:focus-visible, .mk-row:focus-visible { outline-offset: -2px; }
 
  
  
@@ -399,20 +398,7 @@ select { padding-right: 8px; }
 .rn-c { display: inline-block; line-height: 1.2em; }
 
 /* My agents bar: status chips under the header, only when something is hired */
-.agent-bar { position: sticky; top: 60px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 0 24px 12px 20px; background: var(--bg); overflow-x: auto; scrollbar-width: none; animation: rise var(--d2) var(--ease-in) backwards; }
-.agent-bar::-webkit-scrollbar { display: none; }
-.agent-bar-label { flex: none; font-size: 13px; color: var(--ink-3); margin-right: 4px; }
-.agent-chip { flex: none; display: inline-flex; align-items: center; height: 32px; border: 1px solid var(--line-btn); border-radius: var(--r-btn); background: var(--bg); box-shadow: var(--shadow-btn); overflow: hidden; animation: rise var(--d2) var(--ease-in) backwards; }
-.agent-chip.st-confirm { border-color: #f6d28b; background: #fffaf0; }
-.agent-chip.st-paused, .agent-chip.st-done { background: var(--fill); box-shadow: none; }
-.chip-main { display: inline-flex; align-items: center; gap: 8px; height: 100%; border: 0; background: none; padding: 0 10px 0 12px; font-size: 13px; white-space: nowrap; }
-.chip-main:hover { background: var(--hover); }
-.chip-main b { font-weight: 500; font-size: 14px; }
-.chip-st { color: var(--ink-3); }
-.chip-pl { }
-.chip-ctl { height: 100%; min-width: 32px; border: 0; border-left: 1px solid var(--line-btn); background: none; padding: 0 10px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
-.chip-ctl:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
-.chip-ctl.ask { color: var(--ink); background: #fdefc8; border-left-color: #f6d28b; }
+.agent-bar { position: sticky; top: 60px; z-index: 5; display: flex; align-items: center; gap: 8px; padding: 0 24px 12px 20px; background: var(--bg); animation: rise var(--d2) var(--ease-in) backwards; }
 
 /* ---------- pages ---------- */
 .page { width: 100%; max-width: 1065px; margin: 0 auto; padding: 8px 24px 64px 20px; display: flex; flex-direction: column; gap: 20px; animation: rise var(--d2) var(--ease-in) backwards; }
@@ -2218,11 +2204,6 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 .slot.add:hover { border-color: var(--line-btn); background: var(--bg); }
 .slot.add .slot-face { background: var(--bg); border: 1px dashed var(--line-btn); color: var(--ink-3); }
 .slot .tbl-log { margin: 0; border-top: 1px solid var(--line); }
-.pf-dot { position: relative; width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; background: #9aa0a6; }
-.pf-dot.working, .pf-dot.waiting { background: #1e8e3e; }
-.pf-dot.working::after, .pf-dot.waiting::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: inherit; animation: ping 2s var(--ease) infinite; }
-.pf-dot.confirm { background: #f9ab00; animation: breathe 1.8s ease-in-out infinite; }
-.pf-dot.paused, .pf-dot.done { background: transparent; border: 1.5px solid #9aa0a6; }
 
 /* ---------- Portfolio: the ring with the total and the result, what is spent of the budgets (beside the rows) ---------- */
 .pf { container-type: inline-size; border: 1px solid var(--line-card); border-radius: var(--r-panel); background: var(--bg); overflow: hidden; }
@@ -2306,7 +2287,7 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
   .vault-card .vc-nums { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .slot-face.orbit::before, .pf-dot::after, .pf-live i::after, .pf-orbit { animation: none; }
+  .slot-face.orbit::before, .pf-live i::after, .pf-orbit { animation: none; }
   .pf-orbit-dot { display: none; }
 }
 
@@ -2316,7 +2297,7 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 @keyframes hc-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
 @keyframes hc-ripple { from { transform: scale(1); opacity: .45; } to { transform: scale(1.9); opacity: 0; } }
 @keyframes hc-money { from { opacity: 0; transform: translateY(6px); filter: blur(2px); } }
-.hc-mark.orbit::before, .sc2-mark.orbit::before, .chip-mark.orbit::before {
+.hc-mark.orbit::before, .sc2-mark.orbit::before {
   content: ''; position: absolute; inset: -4px; border-radius: inherit; padding: 2px; pointer-events: none; z-index: 1;
   background: conic-gradient(from var(--ring), transparent 0 45%, color-mix(in srgb, var(--agent) 25%, transparent) 70%, var(--agent) 100%);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
@@ -2376,23 +2357,8 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 .sc2-held { text-align: right; color: var(--ink-3); }
 
 /* the top bar */
-.agent-chip { height: 36px; border-radius: 12px; }
-.agent-chip.run { border-color: color-mix(in srgb, var(--agent) 45%, var(--line-btn)); background: linear-gradient(100deg, color-mix(in srgb, var(--agent) 8%, var(--bg)), var(--bg) 70%); }
-.agent-chip .chip-main { gap: 8px; padding: 0 12px 0 6px; }
-.chip-mark { position: relative; flex: none; display: grid; border-radius: 8px; }
-.chip-mark .face { width: 26px; height: 26px; border-radius: 8px; }
-.chip-mark .face svg { width: 15px; height: 15px; }
-.chip-mark.orbit::before { inset: -3px; padding: 1.5px; border-radius: 10px; }
-.agent-chip.st-paused .chip-mark, .agent-chip.st-done .chip-mark { filter: grayscale(1); opacity: .6; }
-.chip-main b { font-weight: 600; color: var(--ink-title); }
-.chip-auto { width: 12px; height: 12px; margin-left: -4px; color: var(--accent); opacity: .8; flex: none; }
-.chip-st { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); }
-.agent-chip.st-paused .chip-st, .agent-chip.st-done .chip-st { color: var(--ink-3); }
-.chip-pl { font-weight: 700; font-variant-numeric: tabular-nums; }
-.chip-pl.none { font-weight: 500; color: var(--ink-3); }
-.agent-chip .chip-ctl { color: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) {
-  .hc-mark.orbit::before, .sc2-mark.orbit::before, .chip-mark.orbit::before, .st-pill i, .st-pill i::after, .hc-ripple, .hire-card, .hc-money { animation: none; }
+  .hc-mark.orbit::before, .sc2-mark.orbit::before, .st-pill i, .st-pill i::after, .hc-ripple, .hire-card, .hc-money { animation: none; }
   .hc-ripple { display: none; }
 }
 
@@ -3464,8 +3430,6 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .rm-body p { margin: 0 0 10px; }
 .rm-body ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; line-height: 20px; color: var(--ink); }
 .sc2-del { color: var(--neg); }
-.chip-del { min-width: 28px; padding: 0 8px; display: inline-grid; place-items: center; }
-.chip-del:hover:not(:disabled) { background: #fdf0ef; color: var(--neg); }
 
 /* ==========================================================================================================
    "My agents" under the chart (src/MineDock.tsx, src/MineEmpty.tsx): a small portfolio in three zones, the
@@ -3543,7 +3507,7 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .md-title .auto-tag { flex: none; }
 .md-meta { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .md-meta .st-pill { height: 20px; padding: 0 8px 0 7px; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
-.md-meta small { display: none; font-size: 12.5px; line-height: 18px; color: var(--ink-3); white-space: nowrap; }
+.md-meta small { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; line-height: 18px; color: var(--ink-3); white-space: nowrap; }
 .md-rule { display: none; grid-area: 2 / 1 / auto / -1; min-width: 0; margin: 0; padding-left: 38px; font-size: 12.5px; line-height: 18px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .md-ctl { grid-area: 1 / 2; display: flex; align-items: center; justify-content: flex-end; }
 .md-ctl .icon-btn { width: 30px; height: 30px; }
@@ -3738,7 +3702,7 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 
 /* exchange orders (src/cexStep.tsx): step 2 on a server where they are switched on, and the tag for an agent hired there */
 .cex-tag { flex: none; display: inline-flex; align-items: center; height: 18px; margin-left: 6px; padding: 0 6px; border-radius: 5px; background: #1f1f1f; color: #fff; font-size: 10.5px; line-height: 1; font-weight: 800; letter-spacing: .04em; vertical-align: middle; white-space: nowrap; }
-.slot-name .cex-tag, .chip-main .cex-tag { margin-left: 0; }
+.slot-name .cex-tag { margin-left: 0; }
 .sx-state[data-state="beta"] > i { background: var(--warn); }
 .cs-beta { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1.5px solid #e9c46a; border-radius: 12px; background: var(--warn-bg); color: #6b4300; }
 .cs-beta .ic { flex: none; margin-top: 2px; }
@@ -3965,3 +3929,19 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 /* My agents in demo: the dock's line, in the portfolio's facts */
 .pf-demo { margin: 0; font-weight: 600; color: var(--warn); word-break: keep-all; }
 p.pf-demo { font-size: 12.5px; line-height: 17px; }
+
+/* "My agents" on top of every screen but Trade: one compact line (MyAgentsBar.tsx) */
+.ab-sum { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 5px; border: 1px solid var(--line-btn); border-radius: 12px; background: var(--bg); box-shadow: var(--shadow-btn); font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.ab-sum:hover { background: var(--hover); }
+.ab-sum:active { transform: scale(.985); }
+.ab-sum b { font-size: 14px; font-weight: 600; color: var(--ink-title); }
+.ab-marks { display: inline-flex; }
+.ab-marks > span { display: inline-grid; border-radius: 8px; box-shadow: 0 0 0 2px var(--bg); }
+.ab-marks > span + span { margin-left: -9px; }
+.ab-marks > span.off { filter: grayscale(1); opacity: .6; }
+.ab-marks .face { width: 24px; height: 24px; border-radius: 8px; }
+.ab-marks .face svg { width: 14px; height: 14px; }
+.ab-run { display: inline-flex; align-items: center; gap: 6px; }
+.ab-run i { width: 6px; height: 6px; border-radius: 50%; background: var(--pos); }
+.ab-ask { height: 34px; padding: 0 14px; border: 1px solid #f6d28b; border-radius: 12px; background: #fdefc8; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.ab-ask:hover { background: #fbe4ad; }

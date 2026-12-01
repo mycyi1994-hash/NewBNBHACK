@@ -531,7 +531,7 @@ describe('in the app, with the server’s switch on', () => {
       await page.locator('.nav-item:visible, .tab:visible').filter({ hasText: '내 에이전트' }).first().click();
       await page.locator('.slot.mine').first().waitFor({ timeout: 15_000 });
       assert.deepEqual(await page.locator('.slot.mine').evaluateAll((xs) => xs.map((x) => x.querySelector('.slot-name .cex-tag')?.textContent ?? null)), [null, 'CEX']);
-      assert.deepEqual(await page.locator('.agent-chip').evaluateAll((xs) => xs.map((x) => !!x.querySelector('.cex-tag'))), [false, true], 'the bar on top tags the exchange agent only');
+      // (The bar on top no longer lists each agent: it is one summary line, MyAgentsBar.tsx; the tag is checked on the page above.)
       await page.locator('.rnr-agents li').nth(1).waitFor({ timeout: 15_000 });
       const lines = await page.locator('.rnr-agents li').allInnerTexts();
       assert.match(lines[1], /CEX/);
