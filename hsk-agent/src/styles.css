@@ -3945,3 +3945,8 @@ p.pf-demo { font-size: 12.5px; line-height: 17px; }
 .ab-run i { width: 6px; height: 6px; border-radius: 50%; background: var(--pos); }
 .ab-ask { height: 34px; padding: 0 14px; border: 1px solid #f6d28b; border-radius: 12px; background: #fdefc8; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
 .ab-ask:hover { background: #fbe4ad; }
+@media (max-width: 480px) {
+  /* a phone: the count and the waiting question fit on one line; the tab bar below carries the rest */
+  .ab-run { display: none; }
+  .ab-sum, .ab-ask { height: 32px; }
+}
