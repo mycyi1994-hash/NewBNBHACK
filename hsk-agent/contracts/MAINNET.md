@@ -374,9 +374,11 @@ Not checked:
 
 - The HSKSwap router address is not on the official documentation page that lists the tokens; it was confirmed only
   by its on-chain relation to the pools.
-- `scripts/verify.mjs` published the version-2 factory's source; the two vault instances are not verified yet.
+- Verified on Blockscout: both factories and the funded version-3 vault (checked 1 Dec).
 - A real wallet extension (MetaMask): the browser run used a stand-in that signs with a fork test account.
 - Wallets that are contracts (multisigs, smart accounts) cannot log in yet: the login checks an ordinary signature.
-- On mainnet: two version-2 vaults exist (above); no trade, stop-loss or creator fee has happened on version 2,
-  and of version 3 only the factory is deployed: it has made no vault yet. The one mainnet trade is the $1 chat
-  order on a first-version vault.
+- On mainnet (1 Dec): two version-2 vaults exist (above); no trade, stop-loss or creator fee has happened on version
+  2. The version-3 factory has made one vault, `0xCe9Efcf1D4b698DEa245221654bac35cbD64EcB6`: 29 USDT deposited, limits
+  and a 10% stop-loss set by its owner, and one trade by the agent wallet on auto ($3.33 of WBTC, 29 Nov,
+  `0xcc31638692e0acfdebdf72b2c595f08fd9b000974745fb62b0ece53da7d161cc`). Before it, the $1 chat order on a
+  first-version vault. No stop-loss has fired and no liquidity has been supplied on mainnet.

@@ -1263,7 +1263,7 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
           <Stat label={s.poolUsdt} value={detail ? `$${compact(detail.reserveUsdt)}` : '—'} />
           <Stat label={s.swaps24h} value={detail ? String(detail.swaps.length) : '—'} k="swaps" />
           <Stat label={s.vol24h} value={detail ? `$${compact(vol)}` : '—'} />
-          <span className="mh-pool"><span className="mh-pool-kind">Uniswap V3 · 0.3% · </span><a href={`${EXPLORER}/address/${p.pool}`} target="_blank" rel="noreferrer" data-tip={p.pool}>{p.pool.slice(0, 6)}…{p.pool.slice(-4)} ↗</a></span>
+          <span className="mh-pool"><span className="mh-pool-kind">HSKSwap · 0.3% · </span><a href={`${EXPLORER}/address/${p.pool}`} target="_blank" rel="noreferrer" data-tip={p.pool}>{p.pool.slice(0, 6)}…{p.pool.slice(-4)} ↗</a></span>
         </div>
       </div>
       {lp?.plan ? <LpStudio plan={lp.plan} setPlan={lp.setPlan} vault={lp.vault} onSay={lp.say} interval={lpIv} setInterval={setLpIv}

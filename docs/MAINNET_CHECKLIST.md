@@ -67,11 +67,11 @@ Record it.
 
 | Step | Transaction | Date |
 | --- | --- | --- |
-| Deposit | | |
-| Approved agent trade | | |
-| Daily limit (owner) | | |
-| Auto trade | | |
+| Deposit (29 USDT into vault `0xCe9E…EcB6`) | [`0x2afa…9b9f`](https://hsk.blockscout.com/tx/0x2afafe0bfc90fa9d3c9b9f9ba6c30e485f81435deab5e18fd120198f780e9b9f) | 29 Nov |
+| Approved agent trade ($1 of WBTC, from the chat; an earlier vault version) | [`0x955c…41ee`](https://hsk.blockscout.com/tx/0x955cd89b5e89200d606300df1afeca3c3adb337c200e6743af7b64595c2441ee) | 26 Nov |
+| Limits (owner): $5 / $5, then $2 / $2 | [`0x9a96…4bde`](https://hsk.blockscout.com/tx/0x9a961810f308db11db20851c004f9d23b3ed66c240c21caae7dc4182db934bde) · [`0xfc52…18a7`](https://hsk.blockscout.com/tx/0xfc5201b38adf02a1eb655b968a0ebd261e1658209291da75ee5125b7326b18a7) | 29 Nov · 30 Nov |
+| Auto trade (the default basket, $3.33 of WBTC) | [`0xcc31…61cc`](https://hsk.blockscout.com/tx/0xcc31638692e0acfdebdf72b2c595f08fd9b000974745fb62b0ece53da7d161cc) | 29 Nov |
 | Moa AI trade (and its decision hash) | | |
-| Stop-loss setting (owner) | | |
+| Stop-loss setting (owner): 10% | [`0x0be5…e200`](https://hsk.blockscout.com/tx/0x0be563b67d4e0b57f2856cd2487a0478ddf2c0b3c4ff7067ae3b81146d2ee200) | 29 Nov |
 | Liquidity: approval / mint / removal | | |
 | Withdraw | | |

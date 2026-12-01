@@ -27,12 +27,12 @@ that.
   per-trade and daily limits, above a price floor read from the pool's 10-minute average, with a stop-loss.
 - **Moa AI** is an agent whose decision is made by an AI model: every 4 hours it reads a snapshot of numbers and
   answers with the share of the budget to hold and a reason. Code, not the model, keeps the limits (5% steps, at most
-  25 points up per decision, hold on any bad or missing answer). Every decision is public with a hash, and each one is
-  graded against simply holding, at the next decision and a day later.
+  25 points up and 50 down per decision, hold on any bad or missing answer). Every decision is public with a hash, and
+  each one that changed the share is graded against keeping the old share, at the next decision and a day later.
 - **Rule agents** come from published research, each shown as money against just holding. After real costs none
   clearly beat holding over three years, and the app says so instead of showing a winner.
 - **A chat on every screen** explains, recommends and proposes; an order runs only from its Confirm button.
-- **The Spread tab** compares the HSKSwap pool with the exchange price, net of fees and price impact.
+- **The Arbitrage tab** compares the HSKSwap pool with the exchange price, net of fees and price impact.
 
 **On HSK Chain mainnet.** The vault factory (version 3, source published):
 `0x57669b1ff8e4c8ee9770b857eee35c6c3080eade`. An agent's own trade from a user's vault (29 Nov 2026):
