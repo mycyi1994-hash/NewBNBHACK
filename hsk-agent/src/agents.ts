@@ -120,16 +120,19 @@ export type Proof = 'paper' | 'record' | 'book' | 'common' | 'none';
  */
 export type Horizon = 'long' | 'swing' | 'short';
 export const HORIZONS: Horizon[] = ['long', 'swing', 'short'];
-/** 단기 says "within days": at most ten days held (a week and a half), median over its round trips. */
+/** 단기 says "within days": at most ten days held (a week and a half), weighted by days (`medianHoldDays`). */
 export const SHORT_MAX_DAYS = 10;
 /** 중기 says "weeks": up to about two months (eight to nine weeks). Longer than that is months: 장기. */
 export const SWING_MAX_DAYS = 60;
 /** The column for a median holding time in days. */
 export const horizonForDays = (days: number): Horizon => (days <= SHORT_MAX_DAYS ? 'short' : days <= SWING_MAX_DAYS ? 'swing' : 'long');
 /**
- * The median number of days a backtest held the coin per round trip: from each entry (a buy that is not a resize) to
- * its exit (a sell that is not a resize); a position still open at `to` counts up to `to`. A DCA agent never sells, so
- * each buy is held until `to`. Undefined when it never bought.
+ * How long the backtest typically held the coin, weighted by time: the length of the holding that covers the middle
+ * day of all the days it was in the coin. A plain median of round trips is dominated by quick whipsaws (a 200-day trend
+ * rule with many 2-day false starts and a few 150-day holds would read "4 days"); weighting by days says how long your
+ * money is actually held. Each round trip runs from an entry (a buy that is not a resize) to its exit (a sell that is
+ * not a resize); a position still open at `to` counts up to `to`. A DCA agent never sells, so each buy is held until
+ * `to`. Undefined when it never bought.
  */
 export function medianHoldDays(a: Pick<Agent, 'marks' | 'to' | 'kind'>): number | undefined {
   const spans: number[] = [];
@@ -145,8 +148,12 @@ export function medianHoldDays(a: Pick<Agent, 'marks' | 'to' | 'kind'>): number 
     if (open !== undefined) spans.push((a.to - open) / DAY);
   }
   if (!spans.length) return undefined;
-  const s = spans.sort((x, y) => x - y), k = s.length >> 1;
-  return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
+  const s = spans.filter((x) => x > 0).sort((x, y) => x - y);
+  if (!s.length) return 0;
+  const half = s.reduce((acc, x) => acc + x, 0) / 2;
+  let run = 0;
+  for (const x of s) { run += x; if (run >= half) return x; }
+  return s[s.length - 1];
 }
 export const HORIZON: Record<Exclude<RuleId, 'made'>, Horizon> = {
   tsmom: 'long', multiTrend: 'long', dualMom: 'long', trend200: 'long', golden: 'long', turtle2: 'long',

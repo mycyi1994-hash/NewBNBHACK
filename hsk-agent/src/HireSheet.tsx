@@ -12,7 +12,7 @@
 // exchange limits (read here from /api/cex/status); and the mode is fixed to what the server can run: on its own.
 // Where this server runs no auto agents, or the wallet's exchange trading is off, the sheet says so and hires nothing.
 import { useEffect, useMemo, useState } from 'react';
-import { BAND, isWeightRule, needsLabConfirm, rescoreAt, ruleReads, sourceReads, unproven, type Agent } from './agents.ts';
+import { BAND, isWeightRule, needsLabConfirm, periodResult, rescoreAt, ruleReads, sourceReads, unproven, type Agent } from './agents.ts';
 import { pct } from './AgentCard.tsx';
 import { describe, scheduleOf, type Plan } from './intent.ts';
 import { useT } from './i18n.ts';
@@ -202,12 +202,17 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const overDay = dayCap !== undefined && Number.isFinite(dayCap) && !typedBad && (weighted ? budget : per) > dayCap;
   const valid = !typedBad && per > 0 && (weighted || budget >= per) && (onCex ? cexOk : !auto || (real && dayOk && stopOk && !autoOff)) && !feeLoading && (!lab || labOk);
   // The agent's past results rescored at the budget chosen (price impact grows with size on a thin pool).
-  const [atSize, setAtSize] = useState<{ usd: number; edge: number } | null>(null);
+  const [atSize, setAtSize] = useState<{ usd: number; edge: number; days: number } | null>(null);
   useEffect(() => {
     if (onCex || target.kind !== 'agent' || target.agent.kind !== 'position' || target.agent.ai) return;   // the rescoring is the pool's price impact
     let alive = true;
     const usd = budget;
-    const id = setTimeout(() => { void rescoreAt(target.agent, usd).then((x) => alive && x && setAtSize({ usd, edge: x.total - x.hold }), () => undefined); }, 300);
+    const id = setTimeout(() => { void rescoreAt(target.agent, usd).then((x) => {
+      if (!alive || !x) return;
+      // Over the same year the lists show (the cards' default period), and said so; the whole record only if there is no year.
+      const y = periodResult(x, 365);
+      setAtSize(y ? { usd, edge: y.total - y.hold, days: 365 } : { usd, edge: x.total - x.hold, days: 1095 });
+    }, () => undefined); }, 300);
     return () => { alive = false; clearTimeout(id); };
   }, [budget, target]); // eslint-disable-line react-hooks/exhaustive-deps
   const base = target.kind === 'agent' ? target.agent.base : target.kind === 'edit' && target.hired.source.type === 'market' ? target.hired.source.base : undefined;
@@ -334,7 +339,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
             {overDay && <small className="hire-over">{t.hsOverDay(money(dayCap!))}</small>}
           </label>
         </div>
-        {atSize && atSize.usd === budget && <p className="hire-sub">{t.hsAtSize(`$${money(budget)}`, t.vsHold(pct(atSize.edge)))}</p>}
+        {atSize && atSize.usd === budget && <p className="hire-sub">{t.hsAtSize(t.pfName[atSize.days] ?? '', `$${money(budget)}`, t.vsHold(pct(atSize.edge)))}</p>}
         {weighted ? <p className="hire-times">{isAiRule ? t.aiHsWeight : rule && isWeightRule(rule) ? t.hrWeight(Math.round(BAND[rule] * 100)) : t.hsWeight}</p> : budget < per ? <p className="hire-sub warn">{t.hsBudgetLow}</p> : fills ? (
           <>
             <p className="hire-times">{t.hrFill(money(fill.slice), money(budget), fill.parts)}</p>

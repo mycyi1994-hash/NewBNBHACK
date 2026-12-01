@@ -39,13 +39,17 @@ test('every agent but Moa AI sits in exactly one column, placed by how long it h
   for (const h of HORIZONS) assert.deepEqual(moved[h].map((a) => a.id).sort(), cols[h].map((a) => a.id).sort());
 });
 
-test('the measured holding time: the median round trip, an open one counted to the end, a DCA buy held to the end', () => {
+test('the measured holding time is weighted by days: the holding that covers the middle day in the coin', () => {
   const T = 1_700_000_000;
   const m = (d: number, side: 'buy' | 'sell', resize?: true) => ({ time: T + d * DAY, side, price: 1, ...(resize ? { resize } : {}) });
-  assert.equal(medianHoldDays({ kind: 'position', to: T + 100 * DAY, marks: [m(0, 'buy'), m(3, 'sell'), m(10, 'buy'), m(15, 'sell'), m(20, 'buy'), m(60, 'sell')] }), 5);
-  assert.equal(medianHoldDays({ kind: 'position', to: T + 100 * DAY, marks: [m(0, 'buy'), m(4, 'sell'), m(90, 'buy')] }), 7, 'the open one counts up to the end: 4 and 10');
+  // Round trips of 3, 5 and 40 days: 48 days in the coin, the 24th falls in the 40-day hold (a plain median said 5).
+  assert.equal(medianHoldDays({ kind: 'position', to: T + 100 * DAY, marks: [m(0, 'buy'), m(3, 'sell'), m(10, 'buy'), m(15, 'sell'), m(20, 'buy'), m(60, 'sell')] }), 40);
+  assert.equal(medianHoldDays({ kind: 'position', to: T + 100 * DAY, marks: [m(0, 'buy'), m(4, 'sell'), m(90, 'buy')] }), 10, 'the open one counts up to the end: 4 and 10');
   assert.equal(medianHoldDays({ kind: 'position', to: T + 100 * DAY, marks: [m(0, 'buy'), m(30, 'buy', true), m(50, 'sell', true), m(80, 'sell')] }), 80, 'a resize is not an exit');
-  assert.equal(medianHoldDays({ kind: 'collect', to: T + 100 * DAY, marks: [m(0, 'buy'), m(50, 'buy'), m(99, 'buy')] }), 50);
+  assert.equal(medianHoldDays({ kind: 'collect', to: T + 100 * DAY, marks: [m(0, 'buy'), m(50, 'buy'), m(99, 'buy')] }), 100, 'each DCA buy is held to the end');
+  // A slow trend rule: eight 2-day false starts and one 150-day hold is a long holder, not "days".
+  const whip = [0, 5, 10, 15, 20, 25, 30, 35].flatMap((d) => [m(d, 'buy'), m(d + 2, 'sell')]);
+  assert.equal(medianHoldDays({ kind: 'position', to: T + 400 * DAY, marks: [...whip, m(100, 'buy'), m(250, 'sell')] }), 150);
   assert.equal(medianHoldDays({ kind: 'position', to: T, marks: [] }), undefined);
 });
 

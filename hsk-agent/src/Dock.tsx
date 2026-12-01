@@ -100,12 +100,14 @@ export function trips(a: Agent): Trip[] {
 
 /* ---------- money: "if you had put in this much" ---------- */
 
-/** The amounts offered, per language (won in Korean, dollars in English). The choice is kept in this browser. */
-const AMOUNTS = { ko: [1_000_000, 5_000_000, 10_000_000, 100_000_000], en: [1_000, 5_000, 10_000, 100_000] } as const;
+/**
+ * The amount the result is told in: the same unit every list uses (100만원 / $1,000). There is no picker: the backtest's
+ * costs are worked out at the hire sheet's $100, and multiplying that result up to 1억원 would show a figure the pool
+ * cannot fill (the detail's cost lines below show what $1,000 and $10,000 would really pay).
+ */
+const STAKE = { ko: 1_000_000, en: 1_000 } as const;
 function usePrincipal(lang: 'ko' | 'en') {
-  const [at, setAt] = useState(() => { try { const v = Number(localStorage.getItem('moa.principal') ?? 0); return v >= 0 && v < 4 ? Math.floor(v) : 0; } catch { return 0; } });
-  const pick = (n: number) => { setAt(n); try { localStorage.setItem('moa.principal', String(n)); } catch { /* storage unavailable */ } };
-  return { at, pick, amount: AMOUNTS[lang][at], list: AMOUNTS[lang] };
+  return { at: 0, amount: STAKE[lang] };
 }
 /** 1,829,000 → "182.9만원" (or "1.83억원"); in English "$1,829". `short` is for the chart's axis. */
 export function moneyText(lang: 'ko' | 'en', v: number, short = false): string {
@@ -308,11 +310,7 @@ function Backtest({ a, year, ranked, cursor, note, onSelect, onHire, onAsk }: {
 
         <div className="dt-hero">
           <small>
-            {live ? t.rpAt(day(cursor)) : t.pfName[win]} · {pre}
-            <select className="bt-amt" value={cash.at} onChange={(e) => cash.pick(Number(e.target.value))} aria-label={t.btAmount}>
-              {cash.list.map((v, i) => <option key={v} value={i}>{moneyText(lang, v)}</option>)}
-            </select>
-            {post}
+            {live ? t.rpAt(day(cursor)) : t.pfName[win]} · {pre}<b className="bt-amt-fixed">{moneyText(lang, cash.amount)}</b>{post}
           </small>
           {/* The two bars grow from nothing and the amounts count up from what was put in; a period change carries them. */}
           <div className="dt-bar me"><span className="dt-bar-name">{a.made?.name ?? t.agNick[a.rule]}</span><i style={{ width: `${(now.eq / top) * 100}%` }} /><b className={dir}><CountTo value={cash.amount * now.eq} from={cash.amount} format={money} still={live} /><em aria-hidden>{dir === 'up' ? '▲' : dir === 'down' ? '▼' : ''}</em></b></div>

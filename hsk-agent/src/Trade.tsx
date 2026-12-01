@@ -47,6 +47,9 @@ const FIRST_VIEW = 160;     // bars in view on first load; the rest is a scroll/
 const ladderWidth = (plotW: number) => Math.max(40, Math.min(plotW * 0.24, 200));
 
 /** Korean axis labels (2026 · 11월 · 21일 · 14:00); English keeps the library's own labels. */
+/** The exchange market whose candles each coin's agents are scored on, for the HSKSwap side (as Moa AI reads them). */
+const DEX_MARKET: Record<Asset, string> = { BTC: 'BTCUSDT-PERPETUAL', ETH: 'ETHUSDT-PERPETUAL', HSK: 'HSKUSDT' };
+
 function koTicks(time: Time, type: number): string | null {
   if (document.documentElement.lang === 'en' || typeof time !== 'number') return null;
   const d = new Date(time * 1000);
@@ -1120,7 +1123,10 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
   const p = POOLS[asset];
   const gate = quotes.find((q) => q.asset === asset);
   const gap = gate?.gap;
-  const { list, failed, at: listAt, retry: reloadAgents } = useMarketAgents('dex', market, asset);
+  // The list is the coin on screen's: the exchange side's market only when it is this coin, else this coin's own market
+  // (its perpetual, or HSK's spot pair), so switching the coin here never lists another coin's agents.
+  const coinMarket = market.base === asset ? market : cex.marketBySymbol(DEX_MARKET[asset]);
+  const { list, failed, at: listAt, retry: reloadAgents } = useMarketAgents('dex', coinMarket, asset);
   const sel = list?.find((a) => a.id === selId) ?? null;
   useEffect(() => { if (sel) setIv(sel.interval ?? '1d'); }, [sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const { period, setPeriod, shown, busy } = useBacktest(sel);

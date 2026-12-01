@@ -144,6 +144,7 @@ function ComboCard({ parts, period, side, coin, cexOn, onAct }: { parts: ComboPa
   if (!parts) return <p className="hz-none">{t.cbNone(coin)}</p>;
   const m = comboMoney(parts, period, lang);
   const name = (p: ComboPart) => p.agent.made?.name ?? t.agNick[p.agent.rule];
+  const noMid = !parts.some((p) => p.role === 'mid');
   return (
     <Reveal className="mix" k={`combo-${side}-${coin}`} dep={period} data-combo={parts.map((p) => `${p.agent.id}:${p.share}`).join(',')}>
       <div className="mix-bar" role="img" aria-label={parts.map((p) => `${name(p)} ${p.share}%`).join(', ')}>
@@ -159,6 +160,7 @@ function ComboCard({ parts, period, side, coin, cexOn, onAct }: { parts: ComboPa
           </li>
         ))}
       </ul>
+      {noMid && <p className="mix-left" data-nomid>{t.cbNoMid(coin)}</p>}
       <div className="mix-money">
         {m ? (
           <>
