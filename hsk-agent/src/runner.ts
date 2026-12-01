@@ -33,7 +33,13 @@ export type Why =
 export type SkipWhy = { k: 'belowMa' } | { k: 'tooSmall' } | { k: 'overMax'; max: number } | { k: 'dayLimit' } | { k: 'afterStop'; until: number };
 /** `journal`: the inputs the order was decided on and their keccak256 hash, which goes in the trade's on-chain note. */
 export interface Order { id: string; at: number; side: Side; usd?: number; qty?: number; why: Why; journal?: Journal }
-export interface Fill { at: number; side: Side; usd: number; qty: number; txHash?: string; explorerUrl?: string }
+/**
+ * `paper`: a demo fill (round 10, team S). No vault is connected, so nothing was sent: the order the user approved is
+ * recorded at the pool price read then, less the pool fee (`paperFill`), so the row, the ring and Moa show a position
+ * and its result, marked "모의" everywhere. It never has a transaction, the server never keeps one (server/api.ts
+ * cleanAgent), and the app drops them once a real vault is connected (App.tsx).
+ */
+export interface Fill { at: number; side: Side; usd: number; qty: number; txHash?: string; explorerUrl?: string; paper?: true }
 export interface Amounts { perBuyUsd: number; budgetUsd: number }
 /** What the hire sheet hands back: the amounts and how the agent should work. */
 /** `id`: the hired agent's id, chosen before hiring so the vault's per-agent settings (budget, creator) can name it. */
@@ -117,6 +123,23 @@ export function book(h: Pick<HiredAgent, 'fills'>) {
     proceeds += f.usd;
   }
   return { qty: qty > TINY ? qty : 0, basis, spent, proceeds, avg: qty > TINY ? basis / qty : undefined };
+}
+
+/** Whether any of the agent's fills is a demo fill (`Fill.paper`): its position and result are "모의". */
+export const hasPaper = (h: Pick<HiredAgent, 'fills'>) => h.fills.some((f) => f.paper);
+/**
+ * A demo fill for an approved order: at the pool price read now, paying the pool fee (price impact is left out and the
+ * fill says "모의"). A buy spends the order's USDT; a sell sells the order's coins, never more than the agent holds.
+ * Undefined without a price or an amount: then nothing is recorded as filled.
+ */
+export function paperFill(h: Pick<HiredAgent, 'fills'>, o: Pick<Order, 'side' | 'usd' | 'qty'>, price: number | undefined, at: number, fee: number): Fill | undefined {
+  if (!(price !== undefined && price > 0)) return undefined;
+  if (o.side === 'buy') {
+    const usd = o.usd ?? 0;
+    return usd > 0 ? { at, side: 'buy', usd, qty: (usd * (1 - fee)) / price, paper: true } : undefined;
+  }
+  const qty = Math.min(o.qty ?? 0, book(h).qty);
+  return qty > 0 ? { at, side: 'sell', usd: qty * price * (1 - fee), qty, paper: true } : undefined;
 }
 
 /**

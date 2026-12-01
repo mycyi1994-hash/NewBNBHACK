@@ -12,7 +12,7 @@
 // Moa AI is not in any column: it is one slot pinned above them (`columnOf` says null), placed by the board (`columns`
 // leaves it out; `byHorizon` puts it in front of 단기 for the board as it is today).
 // A column shows its first few rows; "더 보러가기" asks the app for the agent market at that horizon and coin.
-import { byMerit, horizonOf, HORIZONS, isDefault, onCex, tierOf, tradesOn, type Agent, type Horizon, type Venue } from './agents.ts';
+import { byMerit, horizonOf, HORIZON, HORIZONS, isDefault, onCex, tierOf, tradesOn, type Agent, type Horizon, type RuleId, type Venue } from './agents.ts';
 
 export { HORIZONS };
 export type { Horizon };
@@ -80,4 +80,27 @@ export const listedOn = (side: Venue, list: Agent[]): Agent[] => (side === 'dex'
  */
 export function catalogFor(agents: Agent[], side: Venue, coin: string, horizon: Horizon | 'all'): Agent[] {
   return listedOn(side, agents).filter((a) => a.runnable && a.base === coin && (horizon === 'all' || horizonOf(a) === horizon));
+}
+
+/**
+ * The agent at the top of each column for each coin, lab agents left out: what the board under the chart leads every
+ * column with. The marketplace's main list always holds these (round 10: on ETH the main list was one card, the
+ * default, while the board showed three columns of agents for the same coin).
+ */
+export function columnPicks(list: Agent[]): Agent[] {
+  const coins = [...new Set(list.map((a) => a.base))];
+  return coins.flatMap((c) => {
+    const cols = columns(list.filter((a) => a.base === c));
+    return HORIZONS.flatMap((h) => cols[h].filter((a) => tierOf(a) !== 'lab').slice(0, 1));
+  });
+}
+
+/**
+ * Rules grouped into the board's three columns, in the columns' order, for a screen that lists rules rather than scored
+ * agents (the builder's starting strategies). `colOf` says where a rule sits on the coin in view, the way the board
+ * places it (`columnOf` of that rule's agent); a rule it cannot place falls back to its table column (HORIZON).
+ * Empty columns are left out.
+ */
+export function groupByColumn<R extends Exclude<RuleId, 'made'>>(ids: R[], colOf: (r: R) => Horizon | null | undefined): { key: Horizon; ids: R[] }[] {
+  return HORIZONS.map((key) => ({ key, ids: ids.filter((r) => (colOf(r) ?? HORIZON[r]) === key) })).filter((g) => g.ids.length);
 }

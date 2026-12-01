@@ -27,6 +27,17 @@ for (let i = 0; ; i++) {
   if (i > 100 || server.exitCode !== null) { console.error(`the server did not start:\n${log}`); process.exit(1); }
   await new Promise((r) => setTimeout(r, 200));
 }
+// Round 10: the browser no longer scores the lists itself while a freshly started server is still scoring them (it says
+// "점수 계산 중" and waits, src/agentsClient.ts). A server in production has scored long before anyone looks; this one
+// was started a second ago, so it scores the lists the screens ask for first, as a running server already has.
+// (tests/ui/r10s.test.mjs checks the waiting state itself, with the cache stubbed.)
+const warm = ['', 'keys=m:BTCUSDT-PERPETUAL,c:BTC', 'keys=m:ETHUSDT-PERPETUAL,c:ETH', 'keys=m:HSKUSDT,c:HSK'];
+const t0 = Date.now();
+await Promise.all(warm.map(async (q) => {
+  for (let i = 0; i < 3; i++) { try { if ((await fetch(`${base}/api/agents?${q}`, { signal: AbortSignal.timeout(400_000) })).ok) return; } catch { /* still scoring */ } }
+  console.error(`[ui] the server did not score /api/agents?${q}`);
+}));
+console.log(`[ui] the server scored its agent lists in ${Math.round((Date.now() - t0) / 1000)} s`);
 const files = readdirSync(join(root, 'tests/ui')).filter((f) => f.endsWith('.test.mjs')).map((f) => join('tests/ui', f));
 const t = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...files], { cwd: root, stdio: 'inherit', env: { ...process.env, MOA_UI_BASE: base } });
 server.kill();

@@ -366,16 +366,16 @@ describe('My agents under the chart: the controls', () => {
 
 const EMPTY = {
   en: {
-    none: { title: 'Let an agent trade for you', line: 'It buys and sells by its rule, only with the money you give it.', start: /^Start BTC .+/, browse: 'See all agents', hint: 'Moa’s default for BTC', safe: ['Only you can withdraw', 'It stops when the budget is spent', 'Pause or delete any time'] },
-    demo: { tag: 'Demo', line: /This is a demo\. No order is sent anywhere\./, safe: ['Demo: no money moves', 'It stops when the budget is spent', 'Pause or delete any time'] },
+    none: { title: 'Let an agent trade for you', line: 'It buys and sells by its rule, only with the money you give it.', start: /^Start BTC .+/, browse: 'See all agents', hint: 'Moa’s default for BTC', safe: ['Only you can withdraw', 'It never holds more than the budget', 'Pause or delete any time'] },
+    demo: { tag: 'Demo', line: /This is a demo\. No order is sent anywhere\./, safe: ['Demo: no money moves', 'It never holds more than the budget', 'Pause or delete any time'] },
     login: { title: 'Log in to hire for real', line: 'The demo works without logging in. It sends nothing.', login: 'Log in', demo: 'Try the demo' },
     loading: 'Loading your agents',
     failed: { title: 'Could not read your vault', line: 'No number is shown until it is read.', retry: 'Try again' },
     agentsTab: /^Agents$/,
   },
   ko: {
-    none: { title: '에이전트에게 맡겨 보세요', line: '내가 정한 돈 안에서, 규칙대로 대신 사고팔아요.', start: /^BTC .+ 시작하기$/, browse: '에이전트 둘러보기', hint: 'Moa가 고른 BTC 기본이에요', safe: ['출금은 나만 할 수 있어요', '예산을 다 쓰면 멈춰요', '언제든 멈추거나 삭제할 수 있어요'] },
-    demo: { tag: '데모', line: /지금은 데모예요\. 주문은 어디에도 보내지 않아요\./, safe: ['데모라 돈이 움직이지 않아요', '예산을 다 쓰면 멈춰요', '언제든 멈추거나 삭제할 수 있어요'] },
+    none: { title: '에이전트에게 맡겨 보세요', line: '내가 정한 돈 안에서, 규칙대로 대신 사고팔아요.', start: /^BTC .+ 시작하기$/, browse: '에이전트 둘러보기', hint: 'Moa가 고른 BTC 기본이에요', safe: ['출금은 나만 할 수 있어요', '예산보다 많이 들고 있지 않아요', '언제든 멈추거나 삭제할 수 있어요'] },
+    demo: { tag: '데모', line: /지금은 데모예요\. 주문은 어디에도 보내지 않아요\./, safe: ['데모라 돈이 움직이지 않아요', '예산보다 많이 들고 있지 않아요', '언제든 멈추거나 삭제할 수 있어요'] },
     login: { title: '로그인하면 진짜로 맡길 수 있어요', line: '로그인 없이도 데모로 써 볼 수 있어요. 데모는 아무것도 보내지 않아요.', login: '로그인', demo: '데모로 써 보기' },
     loading: '내 에이전트를 불러오는 중',
     failed: { title: '금고를 읽지 못했어요', line: '읽기 전에는 숫자를 보여 드리지 않아요.', retry: '다시 시도' },

@@ -13,6 +13,18 @@ const CHAND_KO = 'Charles LeBeau의 샹들리에 청산: 22일 최고가에서 �
 const CHAND_PROOF_EN = `A practitioner rule (LeBeau) with peer-reviewed theory (Kaminski and Lo) tested on equity futures, not crypto. Adding it to this rule is Moa’s combination; nothing published tests the pair. ${COST_EN}`;
 const CHAND_PROOF_KO = `실무자가 만든 규칙(LeBeau)이고, 이론은 주가지수 선물로 검증된 논문(Kaminski·Lo)이에요. 암호화폐 검증은 아니에요. 이 규칙에 붙인 건 Moa의 조합이라 함께 검증한 기록은 없어요. ${COST_KO}`;
 
+/**
+ * How often the default basket looks and trades, in one sentence used everywhere it is said (its card line and rules
+ * here, the hire sheet, Moa's chat in the app and on the server): it reads its target on the first daily candle of each
+ * UTC month (agents.ts basketTarget, runner.ts nextCheck) and trades only when that target moves BASKET_BAND (25
+ * points) or more. A verb phrase, so it can follow the agent's name ("BTC 든든 바구니는 …").
+ */
+export const BASKET_HOW = {
+  en: 'looks once a month and trades only when its share moves 25 points or more',
+  ko: '한 달에 한 번 보고, 비중이 25%p 넘게 바뀔 때만 사고팔아요',
+} as const;
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
 export const QUANT_TEXT: Record<'en' | 'ko', Record<QuantTextRule, RuleText>> = {
   en: {
     volTarget: {
@@ -43,8 +55,8 @@ export const QUANT_TEXT: Record<'en' | 'ko', Record<QuantTextRule, RuleText>> = 
       fit: 'You want to lean into what has been rising, a step at a time.', good: 'Rises that last weeks.', ov: '',
     },
     basket: {
-      nick: 'Steady Basket', rule: 'Default basket · half held + slow trend', line: 'Half always held; the other half follows the 3-, 6- and 12-month trend. Checked monthly.',
-      rules: ['Half of the money stays in the coin at all times.', 'The other half × the share of the 3-, 6- and 12-month returns that are up. Checked once a month; trades only on a 25-point change.'],
+      nick: 'Steady Basket', rule: 'Default basket · half held + slow trend', line: `Half always held; the other half follows the 3-, 6- and 12-month trend. ${cap(BASKET_HOW.en)}.`,
+      rules: ['Half of the money stays in the coin at all times.', `The other half × the share of the 3-, 6- and 12-month returns that are up. ${cap(BASKET_HOW.en)}.`],
       risk: 'In a long fall it still holds at least half. It will lag a strong rally while the trend signals catch up.',
       origin: 'Moa’s default · chosen from the literature',
       from: 'Chosen before looking at Moa’s backtests. The trend blend: Hurst, Ooi and Pedersen, “A Century of Evidence on Trend-Following Investing”, Journal of Portfolio Management 2017 (https://fairmodel.econ.yale.edu/ec439/hurst.pdf). The wide no-trade band: Novy-Marx and Velikov, “A Taxonomy of Anomalies and Their Trading Costs”, RFS 2016 (https://www.nber.org/papers/w20721), and Gârleanu and Pedersen, “Dynamic Trading with Predictable Returns and Transaction Costs”, JF 2013 (https://www.nber.org/papers/w15205). A simple fixed mix over picking a winner: DeMiguel, Garlappi and Uppal, “Optimal Versus Naive Diversification”, RFS 2009 (https://ideas.repec.org/a/oup/rfinst/v22y2009i5p1915-1953.html).',
@@ -133,8 +145,8 @@ export const QUANT_TEXT: Record<'en' | 'ko', Record<QuantTextRule, RuleText>> = 
       fit: '오르던 쪽에 조금씩 더 싣고 싶은 분.', good: '몇 주 이어지는 상승.', ov: '',
     },
     basket: {
-      nick: '든든 바구니', rule: '기본 바구니 · 절반 보유 + 느린 추세', line: '절반은 늘 들고, 나머지 절반은 3·6·12개월 추세를 따라가요. 한 달에 한 번만 봐요.',
-      rules: ['돈의 절반은 늘 코인으로 들고 있어요.', '나머지 절반 × 3·6·12개월 수익률 중 오른 비율. 한 달에 한 번 보고, 25%p 넘게 바뀔 때만 사고팔아요.'],
+      nick: '든든 바구니', rule: '기본 바구니 · 절반 보유 + 느린 추세', line: `절반은 늘 들고, 나머지 절반은 3·6·12개월 추세를 따라가요. ${BASKET_HOW.ko}.`,
+      rules: ['돈의 절반은 늘 코인으로 들고 있어요.', `나머지 절반 × 3·6·12개월 수익률 중 오른 비율. ${BASKET_HOW.ko}.`],
       risk: '긴 하락장에서도 절반은 들고 있어요. 강한 상승 초반엔 추세 신호가 따라올 때까지 덜 벌어요.',
       origin: 'Moa 기본값 · 연구 문헌에서 고름',
       from: 'Moa 백테스트를 보기 전에 정했어요. 추세 섞기: Hurst·Ooi·Pedersen, 「A Century of Evidence on Trend-Following Investing」, Journal of Portfolio Management 2017 (https://fairmodel.econ.yale.edu/ec439/hurst.pdf). 넓게 두는 거래 안 함 구간: Novy-Marx·Velikov, 「A Taxonomy of Anomalies and Their Trading Costs」, RFS 2016 (https://www.nber.org/papers/w20721), Gârleanu·Pedersen, 「Dynamic Trading with Predictable Returns and Transaction Costs」, JF 2013 (https://www.nber.org/papers/w15205). 1등을 고르기보다 단순하게 섞기: DeMiguel·Garlappi·Uppal, 「Optimal Versus Naive Diversification」, RFS 2009 (https://ideas.repec.org/a/oup/rfinst/v22y2009i5p1915-1953.html).',

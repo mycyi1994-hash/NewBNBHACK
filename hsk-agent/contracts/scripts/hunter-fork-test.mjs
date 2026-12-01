@@ -2,8 +2,9 @@
 // owner's own tight limits ($5 per trade, $5 a day, a 10% stop-loss), a hunter hired through the server's API while its
 // record holds no buy, and the server's own runner (server/autoRunner.ts with its real signal path) fed gap records
 // through the server's own store (server/spreadStore.ts, wired by createApi as in production). It must do nothing until
-// its rule is met, buy through the vault when the record shows a discount past a round trip on a pool that has closed
-// one before, never join a hold half-way, and sell through the vault when the pool comes back.
+// its rule is met, buy through the vault when the record shows a discount past a round trip from the pool's usual gap
+// on a pool that trades and has closed one before (and not on a pool nobody has traded for a day), never join a hold
+// half-way, and sell through the vault when the pool comes back.
 // No real funds are used and nothing is sent to mainnet. The gap records are made up for the test; the trades are real
 // swaps on the fork's HSKSwap pool, at the fork's own price.
 // Usage, from hsk-agent/contracts (anvil from Foundry on PATH, or ANVIL=/path/to/anvil):
@@ -22,7 +23,7 @@ import { openSpreads, spreadsFile } from '../../server/spreadStore.ts';
 import { liveDeps, newRunnerState, tick } from '../../server/autoRunner.ts';
 import { issue } from '../../server/session.ts';
 import { agentById, needsLabConfirm } from '../../src/agents.ts';
-import { hunterRun, roundTrip } from '../../src/spread.ts';
+import { hunterRun, roundTrip, MIN_MOVES } from '../../src/spread.ts';
 import { book } from '../../src/runner.ts';
 
 const PORT = process.env.FORK_PORT || '8571';
@@ -94,7 +95,7 @@ try {
   await asOwner('setStopLoss', [1000]);
   await asOwner('setSession', [agent.address, BigInt(Number((await pub.getBlock()).timestamp) + 90 * 86_400), 5_000_000n, assets.map((a) => TOKENS[a].address)]);
   const bal = (token) => pub.readContract({ address: token, abi: erc20, functionName: 'balanceOf', args: [vault] });
-  const usdt = () => bal(USDT), wbtc = () => bal(TOKENS.BTC.address), weth = () => bal(TOKENS.ETH.address);
+  const usdt = () => bal(USDT), wbtc = () => bal(TOKENS.BTC.address), weth = () => bal(TOKENS.ETH.address), whsk = () => bal(TOKENS.HSK.address);
   const st0 = await vaultStatus(await forOwner(cfg, owner.address));
   check('the vault is like the owner’s: version 3, 29 USDT, $5 per trade, $5 a day, a 10% stop-loss', st0.version === 3 && st0.usdtBalance === '29' && st0.maxTradeUsdt === '5' && st0.maxDailyUsdt === '5' && st0.stopLossBps === 1000, JSON.stringify({ v: st0.version, usdt: st0.usdtBalance, trade: st0.maxTradeUsdt, day: st0.maxDailyUsdt, stop: st0.stopLossBps }));
 
@@ -105,18 +106,21 @@ try {
     const h = k / 12;
     spreads.add('BTC', point(t0 + h * H, E * (h >= 10 && h < 11 ? 0.985 : 1)));   // 1.5%: more than a round trip (1.04%), but nothing had closed one yet
     spreads.add('ETH', point(t0 + h * H, 1640, 1660 + (k % 2)));                    // a pool that never moves, 1.2% under the exchange
+    spreads.add('HSK', point(t0 + h * H, 0.5 * (h >= 2 && h < 3 ? 0.985 : 1), 0.5)); // closed a discount at hour 2, then nobody traded it
   }
   const rt = roundTrip(point(0, 0));
   const hunter = await agentById('spread-BTC');
   check('the server’s own hunter reads those records: long enough, no buy, out of the coin, hireable', !!hunter && hunter.runnable === true && hunter.trades === 0 && hunter.live === false, hunter ? `runnable ${hunter.runnable}, ${hunter.trades} buys, ${hunter.days} d` : 'no agent');
   check('with no buy to show, hiring it asks for the explicit tick (the lab confirmation)', !!hunter && needsLabConfirm(hunter));
   check('the record shows this pool closing a discount once', hunterRun(spreads.read('BTC', 14)).reverted === true && hunterRun(spreads.read('ETH', 14)).reverted === false);
+  check('the usual gap of the BTC pool is zero in these records; the HSK pool closed one too but has not traded for a day', hunterRun(spreads.read('BTC', 14)).usual === 0 && hunterRun(spreads.read('HSK', 14)).reverted === true && hunterRun(spreads.read('HSK', 14)).moves === 0);
 
   /* ----- hire it on auto through the API, as the hire sheet does ----- */
   const hire = (id, asset, over = {}) => ({ id, createdAt: Date.now(), asset, perBuyUsd: 10, budgetUsd: 30, mode: 'auto', paused: false, fired: [], fills: [], log: [], source: { type: 'market', agentId: `spread-${asset}`, kind: 'position', rule: 'spread', base: asset }, ...over });
   const r1 = await post('/api/auto', { agent: hire('h-btc', 'BTC') });
   const r2 = await post('/api/auto', { agent: hire('h-eth', 'ETH') });
-  check('POST /api/auto takes a hunter with no buy in its record', r1.status === 200 && r2.status === 200 && store.list(owner.address).length === 2, `${r1.status} ${r2.status}`);
+  const r2h = await post('/api/auto', { agent: hire('h-hsk', 'HSK') });
+  check('POST /api/auto takes a hunter with no buy in its record', r1.status === 200 && r2.status === 200 && r2h.status === 200 && store.list(owner.address).length === 3, `${r1.status} ${r2.status} ${r2h.status}`);
 
   const runner = newRunnerState();
   const deps = liveDeps(cfg);
@@ -132,9 +136,14 @@ try {
   /* ----- 2) a new record: the pool 1.5% under the exchange, past a round trip, on a pool that closed one before ----- */
   await new Promise((r) => setTimeout(r, 20));
   spreads.add('BTC', point(Date.now(), E * 0.985));
+  // the HSK exchange price jumps 1.5% over a pool nobody has traded for a day: past a round trip, on a pool that closed one
+  spreads.add('HSK', point(Date.now(), 0.5, 0.5 / 0.985));
   check('the record now holds a buy', hunterRun(spreads.read('BTC', 14)).holding === true && 0.015 > rt);
+  const hskRun = hunterRun(spreads.read('HSK', 14));
+  check('the quiet HSK pool’s record does not buy the same discount (no trade in the last day)', hskRun.holding === false && hskRun.trades === 0 && hskRun.moves < MIN_MOVES, `${hskRun.moves} moves`);
   await tick(store, deps, Date.now(), runner);
   const c2 = runner.agents.get('h-btc');
+  check('…and the runner sends nothing for it', runner.agents.get('h-hsk')?.k === 'idle' && (await whsk()) === 0n, JSON.stringify(runner.agents.get('h-hsk')));
   const btc1 = await wbtc(), u1 = await usdt();
   check('the next pass buys through the vault: $5 (the vault’s per-trade limit caps the $10 asked)', c2?.k === 'order' && c2.side === 'buy' && c2.ok === true && c2.amount === 5 && u0 - u1 === 5_000_000n && btc1 > 0n, `${JSON.stringify(c2)} · vault now holds ${formatUnits(btc1, 8)} WBTC`);
   const tx1 = c2?.tx ? await pub.getTransaction({ hash: c2.tx }) : null, rc1 = c2?.tx ? await pub.getTransactionReceipt({ hash: c2.tx }) : null;

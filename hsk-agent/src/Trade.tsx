@@ -29,7 +29,9 @@ import { agentColors, OTHER_COLOR } from './portfolio.ts';
 import { hiredName, money, qtyText } from './hiredText.ts';
 import type { HiredAgent } from './runner.ts';
 import { wheelIsChart, wheelPixels, wheelRange } from './chartWheel.ts';
-import { axisWhole, wholeDollars } from './chartAxis.ts';
+import { axisDecimals, axisFixed, axisText, axisWhole, wholeDollars } from './chartAxis.ts';
+import { sameRuleIn, sideOf } from './tradeSel.ts';
+import { tradeUrl } from './routes.ts';
 
 type Venue = 'cex' | 'dex';
 const compact = (v: number) => v.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 2 });
@@ -42,6 +44,7 @@ export type Ind = 'ma' | 'ema' | 'boll' | 'vol' | 'rsi';
 const IND_ALL: Ind[] = ['ma', 'ema', 'boll', 'vol', 'rsi'];
 const MA_COLORS = ['#f59e0b', '#7c5cf0', '#0ea5e9'];
 const RIGHT_BARS = 20;      // empty space to the right of the last candle
+const TAG_GAP_PX = 22;      // a grid label closer than this to a price tag on the axis is left out
 const FIRST_VIEW = 160;     // bars in view on first load; the rest is a scroll/zoom away
 /** How wide the liquidity ladder's largest step is drawn, for a plot this wide. */
 const ladderWidth = (plotW: number) => Math.max(40, Math.min(plotW * 0.24, 200));
@@ -155,8 +158,29 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
   const untilRef = useRef(until); untilRef.current = until;
   const held = useRef<{ from: number; to: number } | null>(null);
   const drawn = useRef(false);
+  // What the price axis writes (ticks, tags and the crosshair alike: the chart's one price formatter, src/chartAxis.ts):
+  // the format the last close calls for, nothing below zero, and no grid label under a price tag.
+  const axisFmt = useRef<{ text: (v: number) => string; decimals: number }>({ text: axisFixed(2), decimals: 2 });
+  const tagPrices = useRef<number[]>([]);
+  const inAxis = useRef(false);
+  const priceText = (v: number): string => {
+    const m = main.current, f = axisFmt.current;
+    if (!m || inAxis.current) return v >= 0 ? f.text(v) : '';
+    inAxis.current = true;
+    try { return axisText(v, f.text, f.decimals, tagPrices.current, (p) => m.priceToCoordinate(p), TAG_GAP_PX); } finally { inAxis.current = false; }
+  };
+  const priceTextRef = useRef(priceText); priceTextRef.current = priceText;
+  /** The prices that carry a tag on the axis now: the last close shown (the replay's day while one plays) and the price line. */
+  const priceLineAt = useRef<number | undefined>(undefined);
+  const setTags = () => {
+    const data = layers.current[0]?.data as { time: number; close?: number }[] | undefined, u = untilRef.current;
+    let last: number | undefined;
+    if (data) for (let i = data.length - 1; i >= 0; i--) if (u === undefined || data[i].time <= u) { last = data[i].close; break; }
+    tagPrices.current = [last, priceLineAt.current].filter((x): x is number => x !== undefined && Number.isFinite(x));
+  };
   const draw = () => {
     const u = untilRef.current;
+    setTags();
     // Days after the cursor stay on the time axis as empty slots, so every bar keeps its place.
     for (const L of layers.current) (L.s as ISeriesApi<'Line'>).setData((u === undefined ? L.data : L.data.map((d) => (d.time <= u ? d : { time: d.time }))) as never);
     // The library keeps the last real bar at the same distance from the right edge, which would slide the
@@ -206,7 +230,8 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
 
   useEffect(() => {
     if (!box.current) return;
-    const c = createChart(box.current, chartOptions());
+    const opts = chartOptions();
+    const c = createChart(box.current, { ...opts, localization: { ...opts.localization, priceFormatter: (v: number) => priceTextRef.current(v) } });
     chart.current = c;
     main.current = c.addCandlestickSeries({ upColor: '#16a34a', downColor: '#dc2626', borderVisible: false, wickUpColor: '#16a34a', wickDownColor: '#dc2626' });
     box.current.querySelector('a')?.setAttribute('aria-label', 'TradingView Lightweight Charts');
@@ -318,16 +343,18 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
     }
 
     // The studio's axis in dollars as people write them ($61,700 rather than 61700.00).
+    const lastClose = candles[candles.length - 1].close;
     if (room) {
-      const last = candles[candles.length - 1].close, d = last >= 1000 ? 0 : last >= 1 ? 2 : 4;
-      m.applyOptions({ priceFormat: { type: 'custom', minMove: 10 ** -d, formatter: (v: number) => `$${v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })}` } });
+      const d = lastClose >= 1000 ? 0 : lastClose >= 1 ? 2 : 4;
+      axisFmt.current = { decimals: d, text: (v: number) => '$' + v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }) };
     }
-    // A coin under $1 (HSK at $0.08) needs more than the default two decimals, or every axis label reads "0.08".
-    else if (candles[candles.length - 1].close < 1) m.applyOptions({ priceFormat: { type: 'price', precision: 5, minMove: 0.00001 } });
     // Above $1,000 the cents say nothing on the axis (59,424 rather than 59424.20): whole dollars, grouped.
-    else if (wholeDollars(candles[candles.length - 1].close)) m.applyOptions({ priceFormat: { type: 'custom', minMove: 1, formatter: axisWhole } });
-    // Between the two: the library's two decimals (set again, as the chart may have shown another market before).
-    else m.applyOptions({ priceFormat: { type: 'price', precision: 2, minMove: 0.01 } });
+    else if (wholeDollars(lastClose)) axisFmt.current = { decimals: 0, text: axisWhole };
+    // Below it about four significant digits: 2.500 for HSK at $2.50 (not 2.50000), 0.08123 at 8 cents, 150.00.
+    else { const d = axisDecimals(lastClose); axisFmt.current = { decimals: d, text: axisFixed(d) }; }
+    // The series formats its own last-price tag the same way (set again, as the chart may have shown another market).
+    m.applyOptions({ priceFormat: { type: 'custom', minMove: 10 ** -axisFmt.current.decimals, formatter: (v: number) => priceTextRef.current(v) } });
+    priceLineAt.current = priceLine?.price;
     draw();
     m.setMarkers(markers ?? []);
     if (pl.current) { m.removePriceLine(pl.current); pl.current = null; }
@@ -379,8 +406,10 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
     if (!m) return;
     m.applyOptions({ autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
       const r = orig(), f = fitHeld.current !== null ? fitHeld.current : fitNow.current;
-      if (!r || !f?.length) return r;
-      return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...f), maxValue: Math.max(r.priceRange.maxValue, ...f) } };
+      if (!r) return r;
+      // A price is never below zero: the axis does not reach under it.
+      if (!f?.length) return r.priceRange.minValue < 0 ? { ...r, priceRange: { ...r.priceRange, minValue: 0 } } : r;
+      return { ...r, priceRange: { minValue: Math.max(0, Math.min(r.priceRange.minValue, ...f)), maxValue: Math.max(r.priceRange.maxValue, ...f) } };
     } });
   };
   useEffect(() => { if (fitHeld.current === null) refit(); }, [fitKey, candles.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1024,11 +1053,30 @@ const save = (key: string, v: string) => { try { localStorage.setItem(key, v); }
 const POOL_KEY = 'moa.pool', VENUE_KEY = 'moa.venue';
 
 export interface MineTab { node: React.ReactNode; count: number; asks: number }
-interface PanelProps { venueTabs: React.ReactNode; selId: string | null; setSel: (a: Agent | null) => void; onHire: (a: Agent) => void; onAsk: (a: Agent) => void; onBuild: (coin: string) => void; mine?: MineTab; lp?: LpLink; trades?: FillLink }
+interface PanelProps { venueTabs: React.ReactNode; selId: string | null; setSel: (a: Agent | null) => void; /** the coin changed under an open agent: the same rule on the new coin, or none */ retarget: (id: string | null) => void; onHire: (a: Agent) => void; onAsk: (a: Agent) => void; onBuild: (coin: string) => void; mine?: MineTab; lp?: LpLink; trades?: FillLink }
 /** The liquidity studio's plan, held by the app so Moa can change it too. */
 export interface LpLink { plan: LpPlan | null; setPlan: (p: LpPlan | null) => void; vault: VaultInfo | null; say?: (text: string) => void }
 
-function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel, onHire, onAsk, onBuild, mine, trades, lp }: PanelProps & { market: cex.Market; setMarket: (m: cex.Market) => void; asset: Asset; dexPrice?: number }) {
+/**
+ * The person switches the coin while an agent is open: the detail never stays over another coin's chart. It closes at
+ * once, and when the new coin's list is in, the same rule on that coin opens in its place (src/tradeSel.ts), if it
+ * has one. Returns the wrapper for the switch. Anything opened in between (a request from the market) is left alone.
+ */
+function useRetarget(sel: Agent | null, selId: string | null, list: Agent[] | null, retarget: (id: string | null) => void) {
+  const pending = useRef<{ agent: Agent; old: Agent[] | null } | null>(null);
+  useEffect(() => {
+    const p = pending.current;
+    if (!p || !list || list === p.old) return;
+    pending.current = null;
+    if (selId === null) retarget(sameRuleIn(p.agent, list)?.id ?? null);
+  }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (change: () => void) => {
+    if (sel) { pending.current = { agent: sel, old: list }; retarget(null); }
+    change();
+  };
+}
+
+function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel, retarget, onHire, onAsk, onBuild, mine, trades, lp }: PanelProps & { market: cex.Market; setMarket: (m: cex.Market) => void; asset: Asset; dexPrice?: number }) {
   const { t: s } = useT();
   const [interval, setIv] = useState<cex.Interval>(() => stored('moa.iv', CEX_IV, '4h'));
   const pickIv = (v: cex.Interval) => { setIv(v); save('moa.iv', v); };
@@ -1036,6 +1084,7 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
   const [inds, toggleInd] = useStoredInds();
   const { list, failed, at: listAt, retry: reloadAgents } = useMarketAgents('cex', market, asset);
   const sel = list?.find((a) => a.id === selId) ?? null;
+  const switchCoin = useRetarget(sel, selId, list, retarget);
   // A picked short-term agent decides on hourly or 4-hour candles: the chart loads the same history it was scored on.
   const deep = !!sel?.interval && sel.interval === interval;
   const key = `cex-${market.symbol}-${interval}${deep ? '-deep' : ''}`;
@@ -1063,7 +1112,7 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
       <div className="market-head">
         <div className="mh-top">
           <div className="mh-main">
-            <MarketPicker value={market} onChange={setMarket} />
+            <MarketPicker value={market} onChange={(m) => { if (m.symbol !== market.symbol) switchCoin(() => setMarket(m)); }} />
             <div className={`last ${up ? 'pos' : 'neg'}`}><RollNum text={t ? px(t.last) : '—'} /></div>
             {t && <span className={`mh-chg ${up ? 'pos' : 'neg'}`} data-tip={s.change24h}>{arrow(up)} {up ? '+' : ''}{chg.toFixed(2)}%</span>}
             {gap !== undefined && dexPrice !== undefined && (
@@ -1103,7 +1152,7 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
 /** Swaps smaller than this (USDT) are not marked on the chart. */
 const MIN_SWAP_USD = 5;
 
-function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, setSel, onHire, onAsk, mine, lp, trades }: PanelProps & { asset: Asset; setAsset: (a: Asset) => void; market: cex.Market; detail: PoolDetail | null; quotes: Quote[] }) {
+function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, setSel, retarget, onHire, onAsk, mine, lp, trades }: PanelProps & { asset: Asset; setAsset: (a: Asset) => void; market: cex.Market; detail: PoolDetail | null; quotes: Quote[] }) {
   const { t: s } = useT();
   const [iv, setIv] = useState<GateInterval>(() => stored('moa.dexiv', DEX_IV, '1h'));
   const pickIv = (v: GateInterval) => { setIv(v); save('moa.dexiv', v); };
@@ -1128,6 +1177,7 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
   const coinMarket = market.base === asset ? market : cex.marketBySymbol(DEX_MARKET[asset]);
   const { list, failed, at: listAt, retry: reloadAgents } = useMarketAgents('dex', coinMarket, asset);
   const sel = list?.find((a) => a.id === selId) ?? null;
+  const switchCoin = useRetarget(sel, selId, list, retarget);
   useEffect(() => { if (sel) setIv(sel.interval ?? '1d'); }, [sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const { period, setPeriod, shown, busy } = useBacktest(sel);
   const study = useMemo(() => (shown && iv === (shown.interval ?? '1d') ? studyOf(shown, candles, s) : undefined), [shown, candles, s, iv]);
@@ -1200,7 +1250,7 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
             </div>
             <div className="coin-switch has-pill" role="tablist" aria-label={s.stratAsset}>
               <SlidePill dep={asset} />
-              {ASSETS.map((a) => <button key={a} role="tab" aria-selected={a === asset} className={a === asset ? 'on' : ''} onClick={() => setAsset(a)}>{a}</button>)}
+              {ASSETS.map((a) => <button key={a} role="tab" aria-selected={a === asset} className={a === asset ? 'on' : ''} onClick={() => { if (a !== asset) switchCoin(() => setAsset(a)); }}>{a}</button>)}
             </div>
             <div className="last"><RollNum text={detail ? `$${fmtPrice(detail.price)}` : '—'} /></div>
             {gateChip('mh-dex')}
@@ -1239,8 +1289,11 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
 
 /* ---------- page ---------- */
 
-/** A request from elsewhere (Moa's card, the agent market) to open one agent's backtest here. */
-export interface ShowAgent { agent: Agent; n: number }
+/**
+ * A request from elsewhere (Moa's card, the agent market, an address) to open one agent's backtest here. `venue`: the
+ * side it was asked from (the market's DEX or CEX strategies, or the address); without it, the agent's own side.
+ */
+export interface ShowAgent { agent: Agent; n: number; venue?: Venue }
 let shown = 0;   // the last request applied, so coming back to this screen does not replay an old one
 let focused = 0; // the same for a request to open the chart at a trade
 /** The "My trades" switch is remembered; on unless it was switched off. */
@@ -1258,12 +1311,13 @@ export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild,
   const fresh = show && show.n > shown ? show.agent : null;
   // A trade to open the chart at wins over an older request to show a backtest.
   const at = focus && focus.n > focused ? focus : null;
-  const [venue, setVenue] = useState<Venue>(() => (at || fresh?.kind === 'collect' ? 'dex' : fresh?.market ? 'cex' : stored(VENUE_KEY, ['dex', 'cex'] as const, 'dex')));
+  const freshSide = fresh ? sideOf(fresh, show?.venue) : null;
+  const [venue, setVenue] = useState<Venue>(() => (at ? 'dex' : freshSide ?? stored(VENUE_KEY, ['dex', 'cex'] as const, 'dex')));
   const pickVenue = (v: Venue) => { setVenue(v); save(VENUE_KEY, v); };
   const [asset, setAsset] = useState<Asset>(at ? at.asset : fresh && (ASSETS as readonly string[]).includes(fresh.base) ? fresh.base as Asset : 'BTC');
   const [fillsOn, setFillsOn] = useState(() => { try { return localStorage.getItem(FILLS_KEY) !== 'off'; } catch { return true; } });
   const toggleFills = () => setFillsOn((v) => { save(FILLS_KEY, v ? 'off' : 'on'); return !v; });
-  const [market, setMarketState] = useState<cex.Market>(() => { try { return fresh?.market ?? cex.marketBySymbol(localStorage.getItem('moa.market') ?? ''); } catch { return cex.DEFAULT_MARKET; } });
+  const [market, setMarketState] = useState<cex.Market>(() => { try { return (freshSide === 'cex' ? fresh?.market : undefined) ?? cex.marketBySymbol(localStorage.getItem('moa.market') ?? ''); } catch { return cex.DEFAULT_MARKET; } });
   const setMarket = (m: cex.Market) => { setMarketState(m); save('moa.market', m.symbol); };
   const [selId, setSelId] = useState<string | null>(at ? null : fresh?.id ?? null);
   const [detail, setDetail] = useState<PoolDetail | null>(null);
@@ -1278,10 +1332,23 @@ export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild,
     if (!show || show.n <= shown) return;
     shown = show.n;
     const a = show.agent;
-    if (a.kind === 'collect') { setVenue('dex'); if ((ASSETS as readonly string[]).includes(a.base)) setAsset(a.base as Asset); }
+    // The side it was asked from: from the market's DEX strategies an agent opens on its HSKSwap chart, never on the
+    // exchange's (which is off for trading).
+    if (sideOf(a, show.venue) === 'dex') { setVenue('dex'); if ((ASSETS as readonly string[]).includes(a.base)) setAsset(a.base as Asset); }
     else if (a.market) { setVenue('cex'); setMarketState(a.market); }
     setSelId(a.id);
   }, [show?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The agent open here is in the address (#trade?agent=<id>, src/routes.ts), so a reload, a link or Forward opens it
+  // again. Replaced in place: opening and closing an agent are not steps of their own on the history.
+  const addrOnce = useRef(false);
+  useEffect(() => {
+    if (!addrOnce.current) { addrOnce.current = true; if (!selId) return; }
+    const url = tradeUrl(window.location, selId ? { id: selId, side: venue } : null);
+    if (url !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+      try { window.history.replaceState(window.history.state, '', url); } catch { /* the address stays */ }
+    }
+  }, [selId, venue]);
 
   // Open the chart at a trade someone asked to see: the HSKSwap side (where it was made), that coin, no backtest on
   // the candles, and the trades switched on for now (the saved choice is not changed).
@@ -1312,7 +1379,7 @@ export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild,
   const trades: FillLink | undefined = hired ? { hired, on: fillsOn, toggle: toggleFills, focus } : undefined;
   // Closing the agent another screen opened goes back to that screen (with its tab, filters and scroll: App.tsx).
   const setSel = (a: Agent | null) => { if (!a && back && selId === back.id) { back.go(); return; } setSelId(a?.id ?? null); };
-  const panel = { venueTabs, selId, setSel, onHire, onAsk, onBuild, mine, lp, trades };
+  const panel = { venueTabs, selId, setSel, retarget: setSelId, onHire, onAsk, onBuild, mine, lp, trades };
   // The studio lives on the HSKSwap side: opening it (from here or from Moa) brings that side and its coin up.
   const lpAsset = lp?.plan?.asset;
   useEffect(() => { if (lpAsset) { setVenue('dex'); setAsset(lpAsset); } }, [lpAsset]);

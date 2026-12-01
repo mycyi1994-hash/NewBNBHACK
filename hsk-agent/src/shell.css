@@ -109,3 +109,49 @@ html[data-vt='screen'] .main > .screen-keep > .page { view-transition-name: m-ma
 @media (min-height: 1000px) and (min-width: 1001px) {
   .tdock.venue-dex { height: clamp(360px, 46vh, 660px); }
 }
+
+/* ==========================================================================================================
+   Round 10, team T: the first agent above the fold on a short wide window and on a phone.
+   ========================================================================================================== */
+/* 1440x900 and the like (a wide middle column on a short window): the chart takes about 40% of the window, so the
+   first agents with their 맡기기 stand in the first screen. (The narrow middle column above keeps its 36%.) */
+@media (max-height: 999px) and (min-width: 1001px) {
+  @container trade (min-width: 721px) {
+    .chart-wrap, .chart-empty { height: clamp(300px, 40vh, 460px); }
+  }
+}
+/* A phone: the header in three short rows (the pair and the side; the coins and the price; the numbers), the chart
+   240px tall under a one-row toolbar, and the line about the list under the list. */
+@media (max-width: 560px) {
+  .market-head { gap: 4px; padding: 8px 12px 4px; }
+  .market-head .mh-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .market-head .mh-main { display: contents; }
+  .market-head .mh-top > .segmented.venue { order: 1; margin-left: auto; }
+  .market-head .mh-main > .pair, .market-head .mh-main > .mk-picker { order: 0; min-width: 0; }
+  .market-head .mh-main > :not(.pair):not(.mk-picker) { order: 2; }
+  .market-head .mh-main > .coin-switch { margin-right: auto; }
+  .market-head .mh-main > .mh-dex { display: none; }
+  .market-head .pair .coin.big { width: 30px; height: 30px; }
+  .market-head .last { font-size: 19px; line-height: 24px; }
+  .market-head .coin-switch button { height: 28px; padding: 0 10px; }
+  .mh-stats { gap: 2px 14px; min-height: 0; }
+  .mh-stats .mh-dex-row { display: inline-flex; height: 24px; padding: 0 10px; }
+  .mh-stats .mh-dex-row b, .mh-stats .stat[data-k='swaps'], .mh-pool { display: none; }
+  .chart-card { padding: 6px 12px 4px; }
+  .chart-toolbar { gap: 6px; margin-bottom: 2px; }
+  .chart-toolbar .iv-group button { padding: 0 7px; }
+  .chart-toolbar .ind-btn { padding: 0 8px; }
+  .chart-toolbar .pool-switch { font-size: 0; gap: 0; }
+  .chart-toolbar .chart-legend { position: absolute; top: calc(100% + 4px); left: 0; z-index: 4; padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, .86); font-size: 11.5px; pointer-events: none; }
+  .chart-wrap, .chart-empty { height: 220px; }
+  .hz[data-layout='phone'] { gap: 4px; }
+  .hz[data-layout='phone'] .hz-head { padding: 4px 12px 0; }
+  .hz[data-layout='phone'] .hz-tabs button { height: 32px; }
+  .hz[data-layout='phone'] > .tk-line { order: 1; }
+  .hz[data-layout='phone'] > .hz-extra { order: 2; }
+}
+/* Under 1000px the panel under the chart is as tall as what it holds: the HSKSwap side kept a desktop height there
+   (190px on a phone), and the list ran on outside the card's border. */
+@media (max-width: 1000px) {
+  .trade-page .tdock.venue-dex { height: auto; }
+}

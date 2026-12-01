@@ -9,7 +9,9 @@
 // Nothing here decides with a model: the sentence reader is a fixed set of patterns, and the rule is plain data.
 import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import * as cex from './cex.ts';
-import { HORIZON, HORIZONS, SIGNAL_MARKETS, dailyHistory, isRunnable, madeHistory, scoreMade, scoreMadeLive, type Agent, type RuleId } from './agents.ts';
+import { SIGNAL_MARKETS, isRunnable, madeHistory, scoreMade, scoreMadeLive, type Agent, type Horizon, type RuleId } from './agents.ts';
+import { columnOf, groupByColumn } from './horizons.ts';
+import { fromCache } from './agentsClient.ts';
 import { MAX_CONDS, TEMPLATE_IDS, TERM_KINDS, TERM_N, fromTemplate, parse, problems, scaleOf, type Cond, type MadeSpec, type SpecInterval, type Term, type TermKind, SPEC_INTERVALS, WINDOW_DAYS, intervalOf } from './spec.ts';
 import { MADE_PREFIX, newMadeId, removeMade, saveMade, useMade } from './madeStore.ts';
 import { useSession } from './account.ts';
@@ -37,8 +39,10 @@ const T = (k: TermKind, n: number): Term => ({ k, n });
 const blank = (market: string): Draft => ({ market, name: '', buy: [{ a: P, op: 'above', b: T('sma', 200) }], sell: [] });
 const marketFor = (coin?: string) => SIGNAL_MARKETS.find((m) => m.base === coin) ?? SIGNAL_MARKETS[0];
 const RUNNABLE = SIGNAL_MARKETS.filter((m) => isRunnable(m.base));
-/** The published strategies this builder can start from, grouped by how long they are built to hold. */
-const GROUPS = HORIZONS.map((key) => ({ key, ids: TEMPLATE_IDS.filter((r) => r !== 'made' && HORIZON[r] === key) })).filter((g) => g.ids.length);
+/** The published strategies this builder can start from, in the board's columns (horizons.ts `groupByColumn`). */
+const groupTemplates = (colOf: (r: Exclude<RuleId, 'made'>) => Horizon | null | undefined) => groupByColumn(TEMPLATE_IDS.filter((r): r is Exclude<RuleId, 'made'> => r !== 'made'), colOf);
+/** A result that rests on fewer trades than this could be luck: it is said first, and its number is in plain ink. */
+const FEW_TRADES = 6;
 const MODE_ICON: Record<Mode, IconName> = { classic: 'medal', words: 'chat', blank: 'edit' };
 /** One-tap conditions, in the order of their friendly names (bqQuickBuy / bqQuickSell). */
 const QUICK_BUY: Cond[] = [
@@ -269,13 +273,32 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
     }
     return out;
   }, [ready, market.symbol, iv]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The board's own column for each rule on this coin (the server's list, as under the chart); until it answers, or
+  // when it cannot, the rule's backtest here says how long it holds.
+  const [boardCols, setBoardCols] = useState<{ symbol: string; cols: Partial<Record<RuleId, Horizon | null>> } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void fromCache(`keys=m:${market.symbol}`).then((x) => {
+      if (!alive || !x) return;
+      const cols: Partial<Record<RuleId, Horizon | null>> = {};
+      for (const a of x.agents) if (!a.made && a.base === market.base && !(a.rule in cols)) cols[a.rule] = columnOf(a);
+      setBoardCols({ symbol: market.symbol, cols });
+    });
+    return () => { alive = false; };
+  }, [market.symbol]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groups = useMemo(() => groupTemplates((r) => {
+    const board = boardCols?.symbol === market.symbol ? boardCols.cols[r] : undefined;
+    if (board) return board;
+    const s = shelf[r];
+    return s ? columnOf({ ...s, rule: r }) : undefined;
+  }), [boardCols, shelf, market.symbol]);
   // The coins on the first step each show their own line to beat.
   const [lines, setLines] = useState<Record<string, Agent | null | 'fail'>>({});
   useEffect(() => {
     if (step !== 0) return;
     for (const m of RUNNABLE) {
       if (lines[m.symbol] && lines[m.symbol] !== 'fail') continue;
-      dailyHistory(m).then((list) => setLines((c) => ({ ...c, [m.symbol]: lineToBeat(m, list) })), () => setLines((c) => ({ ...c, [m.symbol]: 'fail' })));
+      madeHistory(m, '1d').then((list) => setLines((c) => ({ ...c, [m.symbol]: lineToBeat(m, list) })), () => setLines((c) => ({ ...c, [m.symbol]: 'fail' })));
     }
   }, [step]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -326,10 +349,11 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
   /* ---------- the agent so far: name, one big number, the chart, one line ---------- */
   const busy = <div className="bd-proof-wait" role="status"><span className="bd-skel" aria-hidden /><p><span className="spin" aria-hidden />{t.bqWorking}</p></div>;
   const failBox = <div className="bd-proof-fail" role="alert"><p>{t.bqLoadFail}</p><button type="button" className="btn" onClick={retry}>{t.retry}</button></div>;
-  const big = (v: number, tot: number, days: number) => (
+  const few = !!result && result.trades < FEW_TRADES;
+  const big = (v: number, tot: number, days: number, plain = false) => (
     <div className="bd-big">
       <small>{t.bqLast(days)} · {t.bqIf(moneyText(lang, amount))}</small>
-      <div><b><RollNum text={moneyText(lang, amount * (1 + v))} /></b><em className={tot >= 0 ? 'pos' : 'neg'}>{pct(tot)}</em></div>
+      <div><b><RollNum text={moneyText(lang, amount * (1 + v))} /></b><em className={plain ? '' : tot >= 0 ? 'pos' : 'neg'}>{pct(tot)}</em></div>
     </div>
   );
   const proofBody = !started ? (
@@ -342,10 +366,11 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
     )
   ) : failed ? failBox : !ready ? busy : blocking.length ? <p className="bd-verdict warn">{t.buProblem[blocking[0]]}</p> : !result ? <p className="bd-verdict warn">{t.bqNoData}</p> : (
     <>
-      {big(result.total, result.total, result.days)}
+      {few && <p className="bd-verdict few" data-trades={result.trades}><span><b>{t.bqFew(result.trades)}</b> {t.bqFewEdge(pct(edge))}</span><Info text={detail} /></p>}
+      {big(result.total, result.total, result.days, few)}
       <Duo eq={result.equity} bench={result.bench} lang={lang} />
       <div className="bd-legend"><span className="me"><i aria-hidden />{t.btAgent}</span><span className="hold"><i aria-hidden />{t.bqHoldLegend(pct(result.hold))}</span></div>
-      <p className={`bd-verdict ${edge >= 0 ? 'ahead' : 'behind'}`}><span>{edge >= 0 ? t.bqAhead(pct(edge)) : t.bqBehind}</span><Info text={detail} /></p>
+      {!few && <p className={`bd-verdict ${edge >= 0 ? 'ahead' : 'behind'}`}><span>{edge >= 0 ? t.bqAhead(pct(edge)) : t.bqBehind}</span><Info text={detail} /></p>}
     </>
   );
   const proof = (
@@ -364,7 +389,7 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
       {started ? <Face rule={d.from ?? 'made'} base={market.base} size="sm" /> : <CoinMark base={market.base} />}
       <b>{started ? name : market.base}</b>
       {result && started && !blocking.length
-        ? <><em className={result.total >= 0 ? 'pos' : 'neg'}>{pct(result.total)}</em><span className={`bd-strip-edge ${edge >= 0 ? 'ahead' : 'behind'}`}>{t.bqHoldLegend(pct(result.hold))}</span></>
+        ? <><em className={few ? '' : result.total >= 0 ? 'pos' : 'neg'}>{pct(result.total)}</em><span className={`bd-strip-edge ${edge >= 0 ? 'ahead' : 'behind'}`}>{t.bqHoldLegend(pct(result.hold))}</span></>
         : <small>{failed ? t.bqLoadFail : !ready ? t.bqWorking : blocking.length ? t.buProblem[blocking[0]] : started ? t.bqNoData : ''}</small>}
     </div>
   );
@@ -432,7 +457,7 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
 
             {mode !== 'words' && (
               <div className="bd-shelf">
-                {GROUPS.map((g, gi) => (
+                {groups.map((g, gi) => (
                   <div key={g.key} className="bd-group" role="radiogroup" aria-label={t.hz[g.key]}>
                     <h3><span>{t.hz[g.key]}</span>{gi === 0 && <small>{t.bqRet(t.bqLast(WINDOW_DAYS[iv]))}</small>}</h3>
                     <div className="bd-cards">
@@ -503,7 +528,7 @@ export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft |
               <CoinMark base={market.base} /><b>{market.base}</b><span>·</span><span>{t.bqEveryOpt[iv]}</span><span>·</span><span>{t.wzCondCount(d.buy.length + d.sell.length)}</span>
               <button type="button" className="btn-text" onClick={() => go(2)}>{t.buEdit}</button>
             </p>
-            {result && result.trades < 5 && <p className="bd-alert warn">{t.bqFew(result.trades)}</p>}
+            {few && result && <p className="bd-alert warn">{t.bqFew(result.trades)}</p>}
           </>
         ))}
 

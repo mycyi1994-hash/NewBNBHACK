@@ -37,7 +37,8 @@ import { allAgents } from './agentsClient.ts';
 import type { Asset, Every } from './intent.ts';
 import type { Checked } from './chatAgents.ts';
 import { editSteps } from './hireSteps.ts';
-import { agentSignal, chainNote, decide, newId, type HireChoice, type HiredAgent, type Signal } from './runner.ts';
+import { agentSignal, chainNote, decide, hasPaper, newId, paperFill, type HireChoice, type HiredAgent, type Signal } from './runner.ts';
+import { POOL_FEE } from './fills.ts';
 import { hiredName } from './hiredText.ts';
 import { agentName } from './AgentCard.tsx';
 import { autoList, autoPut, autoRemove, sendAgentTrade } from './moaClient.ts';
@@ -51,7 +52,8 @@ import Trust from './Trust.tsx';
 import { flyTo, go as move } from './motion.tsx';
 import CexConnect from './CexConnect.tsx';
 
-import { SHOWCASE_VAULT, urlFor, viewAt, type View } from './routes.ts';
+import { SHOWCASE_VAULT, agentAt, urlFor, viewAt, type Side, type View } from './routes.ts';
+import { onBackForward, useBackCloses } from './backStack.ts';
 import './shell.css';
 
 /** The screen the address names: ?vault=0x… (any vault, read only; ?vault alone lists them), ?trust, or #market and the others (src/routes.ts). */
@@ -274,10 +276,13 @@ function Shell() {
   // The liquidity studio's plan: the HSKSwap screen edits it, Moa fills it from the conversation. Null when closed.
   const [lp, setLp] = useState<LpPlan | null>(null);
   const [moaOpen, setMoaOpen] = useState(false);
+  // On a small screen the chat is a sheet over the page: the browser's Back closes it first.
+  useBackCloses(moaOpen && window.matchMedia(NARROW).matches, () => setMoaOpen(false));
   const [navMini, setNavMini] = useState(false);
   const [sending, setSending] = useState<Set<string>>(new Set());
   const sendingRef = useRef(sending); sendingRef.current = sending;
   const hiredRef = useRef(hired); hiredRef.current = hired;
+  const quotesRef = useRef(quotes); quotesRef.current = quotes;
   const vaultRef = useRef(vault); vaultRef.current = vault;
 
   /**
@@ -308,12 +313,16 @@ function Shell() {
     // Back on the market that opened an agent: it is still there as it was left, at the same scroll.
     const was = backRef.current;
     const y = v === 'agents' && was ? was.y : 0;
-    if (!how.keepBack && was && v !== 'trade') setBack(null);
+    // The kept market is let go in the same update that changes the screen: letting it go a frame earlier unmounted it
+    // (the screen changes inside a view transition), and it came back on its first tab with its filters reset.
+    const letGo = !how.keepBack && !!was && v !== 'trade';
     setAddrN((n) => n + 1);
+    // On a phone the chat sheet does not stay over the screen the person moved to.
+    if (window.matchMedia(NARROW).matches) setMoaOpen(false);
     // The screens cross-fade briefly (motion.tsx); going to the screen already open is not a move.
     restoreY.current = y > 0 ? y : null;
-    if (v === view) { window.scrollTo(0, y); return pushed; }
-    move(() => { setView(v); window.scrollTo(0, y); }, { scope: 'screen' });
+    if (v === view) { if (letGo) setBack(null); window.scrollTo(0, y); return pushed; }
+    move(() => { setView(v); if (letGo) setBack(null); window.scrollTo(0, y); }, { scope: 'screen' });
     return pushed;
   };
   const goRef = useRef(go); goRef.current = go;
@@ -336,12 +345,16 @@ function Shell() {
     window.addEventListener('touchstart', stop, { passive: true, once: true });
     return () => { cancelAnimationFrame(raf); window.removeEventListener('wheel', stop); window.removeEventListener('touchstart', stop); };
   }, [view]);
-  // The browser's Back and Forward: the screen the address names now.
-  useEffect(() => {
-    const pop = () => goRef.current(urlView() ?? 'trade', { from: 'pop' });
-    window.addEventListener('popstate', pop);
-    return () => window.removeEventListener('popstate', pop);
-  }, []);
+  // The browser's Back and Forward: the screen the address names now (src/backStack.ts first lets an open sheet take a
+  // Back). Forward onto a step a sheet had (its sheet now closed) changes nothing. An address with one agent
+  // (#trade?agent=…) opens that agent again.
+  useEffect(() => onBackForward(() => {
+    if ((window.history.state as Record<string, unknown> | null)?.moaSheet) return;
+    const v = urlView() ?? 'trade';
+    const deep = v === 'trade' ? agentAt(window.location.hash) : null;
+    if (deep) openDeepRef.current(deep);
+    else goRef.current(v, { from: 'pop' });
+  }), []);
   /** The sidebar's vault: one's own vault page when logged in with one, else the real vault Moa's agent trades from. */
   const openVault = () => go('vault', { vault: vault?.configured && vault.vault ? vault.vault : SHOWCASE_VAULT });
   // The agent market opened from elsewhere on a tab, with a filter (`openMarket` in src/marketStart.ts).
@@ -425,6 +438,9 @@ function Shell() {
     const demo = !vaultRef.current?.configured;
     const r = demo ? { ok: false as const, reason: 'No vault is connected (demo).' } : await sendAgentTrade({ asset: h.asset, side: o.side, amount, note: chainNote(enName, o.why, 'ask', o.journal?.hash), shared: h.shared?.id, agent: h.id });
     const at = Date.now();
+    // Demo (round 10): the approved order is recorded as a "모의" fill at the pool price read now, so the position and
+    // its result show; with no price read, nothing is filled and the record says it was not sent, as before.
+    const paper = demo ? paperFill(h, o, quotesRef.current.find((q) => q.asset === h.asset)?.pool, at, POOL_FEE) : undefined;
     const position = h.source.type === 'market' && h.source.kind === 'position';
     const key = 'key' in o.why ? o.why.key : undefined;
     update(id, (x) => {
@@ -433,11 +449,20 @@ function Shell() {
         const fill = { at, side: o.side, usd: Number(o.side === 'buy' ? r.amountIn : r.amountOut), qty: Number(o.side === 'buy' ? r.amountOut : r.amountIn), txHash: r.txHash, explorerUrl: r.explorerUrl };
         return { ...base, fills: [...x.fills, fill], lastRunAt: o.side === 'buy' ? at : x.lastRunAt, log: [...x.log, { at, k: 'filled', orderId, fill }] };
       }
+      if (paper) return { ...base, fills: [...x.fills, paper], lastRunAt: o.side === 'buy' ? at : x.lastRunAt, log: [...x.log, { at, k: 'filled', orderId, fill: paper }] };
       return { ...base, declined: position ? o.side : x.declined, lastRunAt: position || o.side === 'sell' ? x.lastRunAt : at, log: [...x.log, { at, k: 'failed', orderId, reason: r.reason, demo }] };
     });
     setSending((cur) => { const next = new Set(cur); next.delete(orderId); return next; });
     reloadVault();
   };
+
+  // A real vault is connected now: the demo's "모의" fills are not in it, so they leave the books (their lines stay in
+  // the record, marked "모의"), and every agent starts from what the vault really holds for it.
+  const real = !!vault?.configured;
+  useEffect(() => {
+    if (!real) return;
+    for (const h of hiredRef.current) if (hasPaper(h)) update(h.id, (x) => ({ ...x, fills: x.fills.filter((f) => !f.paper) }));
+  }, [real, hired.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const decline = (id: string, orderId: string) => update(id, (x) => {
     const o = x.pending;
@@ -640,13 +665,14 @@ function Shell() {
     combo: setCombo,
   };
 
-  const ctx: MoaContext = view === 'trade' ? tradeCtx : view === 'agents' ? { label: t.ctxMarket } : view === 'build' ? { label: t.ctxBuild } : { label: t.ctxMine };
+  // The chat's chip names the page on screen (the vault and the risks page used to say "내 에이전트").
+  const ctx: MoaContext = view === 'trade' ? tradeCtx : { label: { agents: t.ctxMarket, build: t.ctxBuild, mine: t.ctxMine, vault: t.vvTitle, trust: t.trTitle }[view] };
   const asks = hired.filter((h) => h.pending).length;
   const title = { trade: t.navTrade, agents: t.agTitle, build: t.navBuild, mine: t.mineTitle, vault: t.vvTitle, trust: t.trTitle }[view];
   const askMoaAbout = (a: Agent) => tell({ kind: 'agent', agent: a });
   // "See the backtest" from Moa's card or the agent market: the trade screen opens that agent on its own chart.
-  const openBacktest = (a: Agent) => {
-    setShow({ agent: a, n: ++showN.current });
+  const openBacktest = (a: Agent, side?: Side) => {
+    setShow({ agent: a, n: ++showN.current, ...(side ? { venue: side } : {}) });
     // From the market: it stays as it is, and closing this agent goes back to it (with the browser's Back when this
     // app put the step on the history).
     const fromMarket = view === 'agents', y = window.scrollY;
@@ -655,6 +681,32 @@ function Shell() {
     if (window.matchMedia(NARROW).matches) setMoaOpen(false);
   };
   const backToMarket = () => { if (back?.pushed) window.history.back(); else go('agents'); };
+  /**
+   * An address that names one agent (#trade?agent=<id>, src/routes.ts): a reload, a link, or Forward after closing it.
+   * The agent is looked up in the market's list (or scored here when it is not listed, e.g. one made in this browser)
+   * and opened on the side the address says. From Forward over the market, closing it goes back to the market again.
+   */
+  const [deep, setDeep] = useState<{ id: string; side: Side } | null>(() => agentAt(window.location.hash));
+  const openDeep = (d: { id: string; side: Side }) => {
+    if (view !== 'trade') {
+      const fromMarket = view === 'agents', y = window.scrollY;
+      goRef.current('trade', { from: 'pop', keepBack: true });
+      setBack(fromMarket ? { id: d.id, y, pushed: true } : null);
+    }
+    setDeep(d);
+  };
+  const openDeepRef = useRef(openDeep); openDeepRef.current = openDeep;
+  useEffect(() => {
+    if (!deep || (!agents && !agentsFailed)) return;
+    let alive = true;
+    const listed = agents?.find((a) => a.id === deep.id) ?? extra[deep.id];
+    void (listed ? Promise.resolve(listed) : agentById(deep.id).catch(() => null)).then((a) => {
+      if (!alive) return;
+      setDeep(null);
+      if (a) setShow({ agent: a, n: ++showN.current, venue: deep.side });
+    });
+    return () => { alive = false; };
+  }, [deep, agents, agentsFailed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <RemoveProvider hired={hired} onRemove={removeHired}>

@@ -52,7 +52,8 @@ export function cleanAgent(x: unknown, shares?: ShareStore): HiredAgent | null {
   return {
     id: a.id.slice(0, 40), createdAt: Number(a.createdAt) || Date.now(), source: a.source, asset: a.asset!, perBuyUsd: per, budgetUsd: budget,
     mode: 'auto', ...(a.venue === 'cex' ? { venue: 'cex' as const } : {}), spec: a.spec, ...sharedOf(a.shared, shares), paused: !!a.paused, lastRunAt: a.lastRunAt, declined: a.declined,
-    fired: Array.isArray(a.fired) ? a.fired.slice(0, 50) : [], fills: Array.isArray(a.fills) ? a.fills.slice(-500) : [], log: Array.isArray(a.log) ? a.log.slice(-500) : [],
+    // A demo's "모의" fill (runner.ts Fill.paper) never reaches the server's books: nothing of it is in the vault.
+    fired: Array.isArray(a.fired) ? a.fired.slice(0, 50) : [], fills: Array.isArray(a.fills) ? a.fills.filter((f) => !f?.paper).slice(-500) : [], log: Array.isArray(a.log) ? a.log.slice(-500) : [],
   };
 }
 

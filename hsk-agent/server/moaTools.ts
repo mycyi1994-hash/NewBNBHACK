@@ -10,11 +10,12 @@
 // and applies it only from the card's Confirm, through the same functions the buttons on "My agents" call.
 import { checkChange, checkCoin, MAX_BUDGET, type AgentChange, type Checked, type Diff, type MineAgent, type MineSummary } from '../src/chatAgents.ts';
 import { cleanVaultChange, type VaultChange } from '../src/chatOrders.ts';
+import { BASKET_HOW } from '../src/quantText.ts';
 
 const usd = (v: number) => `$${Math.abs(v - Math.round(v)) < 0.005 ? Math.round(v) : v.toFixed(2)}`;
 const STATE = { paused: 'paused', confirm: 'waiting for the user to answer its order', done: 'budget used up', working: 'running', waiting: 'running, waiting for its next chance' } as const;
 const CHECKS = { hour: 'every hour', '4h': 'every 4 hours', day: 'once a day', week: 'once a week' } as const;
-const pace = (a: MineAgent) => (a.kind === 'collect' ? 'buys once a day by its rule' : a.kind === 'plan' ? (a.paceEditable ? `buys ${CHECKS[a.checks]}` : 'its plan has no buying step') : a.rule === 'aiPilot' ? 'its share is set every 4 hours' : `decides when its candle closes, ${CHECKS[a.checks]}`);
+const pace = (a: MineAgent) => (a.kind === 'collect' ? 'buys once a day by its rule' : a.kind === 'plan' ? (a.paceEditable ? `buys ${CHECKS[a.checks]}` : 'its plan has no buying step') : a.rule === 'aiPilot' ? 'its share is set every 4 hours' : a.rule === 'basket' ? BASKET_HOW.en : `decides when its candle closes, ${CHECKS[a.checks]}`);
 
 /** The vault for the model: what it holds and the owner's settings, nothing else. Null when there is none or it was not read. */
 export function vaultBrief(v: unknown) {

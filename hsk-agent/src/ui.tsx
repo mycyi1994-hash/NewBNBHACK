@@ -2,11 +2,14 @@ import { createPortal } from 'react-dom';
 // Interaction pieces modelled on ChatGPT / Perplexity / Hume AI (Mobbin): confirm modal, toast, copy action,
 // and reply text that renders "- " lines as a real list. Visual style follows the existing Moa theme.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useBackCloses } from './backStack.ts';
 
 /* ---------- modal ---------- */
 
 export function Modal({ title, children, onClose, actions }: { title: string; children: ReactNode; onClose: () => void; actions: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  // The browser's Back closes the sheet first (src/backStack.ts), instead of leaving the screen under it.
+  useBackCloses(true, onClose);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     // Focus the primary action (last button) so Enter confirms and Esc cancels, like ChatGPT's dialogs.

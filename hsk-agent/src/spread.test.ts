@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PoolState } from './depth.ts';
 import { impact, poolOnly, roundTripCost, POOL_FEE as FILL_FEE } from './fills.ts';
-import { breakEven, buySlip, costBand, gapStats, hunterAgent, hunterRun, hunterState, MAX_HOLD_MS, POOL_FEE, roundTrip, sellImpact, sellSlip, spreadBrief, spreadOf, TAKER_FEE, vaultStats, vaultTrip, type GapPoint } from './spread.ts';
+import { breakEven, buySlip, costBand, gapStats, hunterAgent, hunterRun, hunterState, MAX_HOLD_MS, MIN_MOVES, POOL_FEE, poolMoves, roundTrip, sellImpact, sellSlip, spreadBrief, spreadOf, TAKER_FEE, usualGap, usualGross, usualTrip, vaultStats, vaultTrip, type GapPoint } from './spread.ts';
 
 // A full-range pool: 40,000 USDT and the same value of the coin at a raw price of 4 (as in depth.test.ts).
 const flat: PoolState = { sqrtPrice: 2, tick: 13_863, liquidity: 40_000e6 / 2, ticks: [] };
@@ -101,9 +101,13 @@ test('a discount that does not close is sold after the time limit, a falling poo
   // reverts once at hour 2, then sits 2% under the exchange for four days
   const flat = rec(4 * 24 + 6, (h) => (h >= 1 && h < 2 ? 98 : h < 3 ? 100 : 98));
   const r = hunterRun(flat);
-  assert.equal(r.trades, 2);
   assert.equal(r.exits[0], 'time');
   assert.ok(r.marks[1].time - r.marks[0].time >= MAX_HOLD_MS / 1000);
+  // Round 10 (changed on purpose; it was 2 buys): after three days at −2% that IS this pool's usual gap, and the pool
+  // has not traded for days, so it does not buy the same "discount" again.
+  assert.equal(r.trades, 1);
+  assert.ok(Math.abs(r.usual! + 0.02) < 1e-12, 'the usual gap is now the steady −2%');
+  assert.equal(r.moves, 0, 'no price change in the last day');
   // after a buy at 98 the pool falls 6%: out on the stop
   const fall = rec(12, (h) => (h >= 1 && h < 2 ? 98 : h < 3 ? 100 : h < 4 ? 98 : 98 * 0.94), (h) => (h < 4 ? 100 : 100 * 0.94 * 1.03));
   assert.deepEqual(hunterRun(fall).exits, ['stop']);
@@ -129,13 +133,13 @@ test('the brief says yes only for a trade the vault can make, and says what it c
   const dear = spreadOf({ asset: 'ETH', pool: 100.1, exchange: 100, venue: 'HashKey Global', state: flat });
   assert.ok(cheap.vaultNet! > 0 && Math.abs(cheap.vaultNet! - (cheap.gross - cheap.roundTrip!)) < 1e-12);
   assert.equal(dear.vaultNet, undefined);
-  assert.match(spreadBrief([{ s: cheap, reverted: true }, { s: dear, reverted: true }], 'ko'), /^있어요: BTC를 HSKSwap에서/);
+  assert.match(spreadBrief([{ s: cheap, reverted: true, moves: 5 }, { s: dear, reverted: true, moves: 5 }], 'ko'), /^있어요: BTC를 HSKSwap에서/);
   // the same gap on a pool that has never closed one: no
-  const no = spreadBrief([{ s: cheap, reverted: false }], 'ko');
+  const no = spreadBrief([{ s: cheap, reverted: false, moves: 5 }], 'ko');
   assert.match(no, /^지금은 금고로 할 수 있는 차익이 없어요/);
   assert.match(no, /할인을 닫은 기록이 아직 없어요/);
   assert.match(no, /거래소에서 팔 수 있을 때만/);
-  assert.match(spreadBrief([{ s: dear, reverted: true }], 'en'), /^Nothing your vault can act on/);
+  assert.match(spreadBrief([{ s: dear, reverted: true, moves: 5 }], 'en'), /^Nothing your vault can act on/);
   assert.match(spreadBrief([], 'ko'), /읽지 못했어요/);
 });
 
@@ -253,4 +257,80 @@ test('the vault\'s round trip is the one side-cost function on the pool\'s own m
     assert.ok(Math.abs(trip.cost - (2 * POOL_FEE + buySlip(flat, usd) + sellSlip(flat, usd))) < 1e-15);
   }
   assert.equal(POOL_FEE, FILL_FEE, 'one pool fee');
+});
+
+/* ---------- round 10 (team S): the pool's usual gap, and a pool that trades ---------- */
+
+/** A pool that tracks the exchange `base` under it, both moving a little every record (so the pool trades). */
+const steady = (hours: number, base: number, dip: (h: number) => number = () => 0) => rec(hours, (h) => (100 + Math.sin(h * 7)) * (1 + base) * (1 + dip(h)), (h) => 100 + Math.sin(h * 7));
+
+test('the usual gap is the pool’s own median over the last days, and a pool’s moves are its price changes', () => {
+  const xs = steady(30, -0.005);
+  assert.ok(Math.abs(usualGap(xs)! + 0.005) < 1e-9, 'a pool that sits 0.5% under the exchange: that is its usual');
+  assert.equal(usualGap(xs.slice(0, 5)), undefined, 'under an hour of records: not known, never zero');
+  assert.ok(poolMoves(xs) >= 280, 'it trades in every record');
+  const frozen = rec(30, () => 98, (h) => 100 + (h % 2));
+  assert.equal(poolMoves(frozen), 0, 'a pool whose price never changes has no moves, whatever the exchange does');
+});
+
+test('a steady gap is not a discount: a pool that always sits 1.2% under the exchange is never bought', () => {
+  // The old rule read zero as fair value, so a steady 1.2% looked like a discount past the 0.8% round trip every record.
+  const r = hunterRun(steady(48, -0.012, (h) => ((h >= 10 && h < 11) ? -0.002 : 0)));
+  assert.equal(r.trades, 0);
+  assert.ok(Math.abs(r.usual! + 0.012) < 1e-4);
+});
+
+test('a discount from the usual gap is bought, and sold when the pool is back at its usual gap (not at the exchange price)', () => {
+  // usual −0.5%; two 2% dips under it, closed by the pool rising (the first is the proof, the second is bought)
+  const xs = steady(36, -0.005, (h) => ((h >= 10 && h < 11) || (h >= 20 && h < 21) ? -0.02 : 0));
+  const r = hunterRun(xs);
+  assert.equal(r.reverted, true);
+  assert.equal(r.trades, 1);
+  assert.equal(r.marks[0].time, Math.floor((T0 + 20 * H) / 1000));
+  assert.equal(r.exits.length, 1);
+  assert.ok(r.exits[0] === 'target' || r.exits[0] === 'closed', `out once the pool is back at its usual gap (${r.exits[0]})`);
+  const sell = r.marks.find((m) => m.side === 'sell')!;
+  assert.ok(sell.time <= Math.floor((T0 + 21 * H) / 1000), 'sold as the dip closed, not three days later');
+  assert.ok(sell.ret! > 0.005, 'about the 2% discount less the round trip');
+});
+
+test('a discount on a pool that has not traded lately is not bought', () => {
+  // the pool closes a discount at hour 1–2 (the proof), then nobody trades it for a day and a half; the exchange jumps 2%
+  const xs = rec(40, (h) => (h >= 1 && h < 2 ? 98 : 100), (h) => (h >= 39 ? 102 : 100));
+  const r = hunterRun(xs);
+  assert.equal(r.reverted, true);
+  assert.equal(r.moves, 0);
+  assert.equal(r.trades, 0, 'the gap is past a round trip from usual, but the pool has not moved in a day');
+  // the same with the pool trading: bought
+  const live = rec(40, (h) => (h >= 1 && h < 2 ? 98 : h >= 39 ? 100 : 100 + (Math.floor(h * 12) % 2) * 0.01), (h) => (h >= 39 ? 102 : 100));
+  assert.ok(hunterRun(live).moves >= MIN_MOVES);
+  assert.equal(hunterRun(live).trades, 1);
+});
+
+test('the vault’s numbers are measured from the usual gap when it is known', () => {
+  // the pool 2% under the exchange; usually 0.5% under: it is 1.5% cheaper than usual
+  const s = spreadOf({ asset: 'BTC', pool: 98, exchange: 100, venue: 'HashKey Global', state: flat, base: -0.005 });
+  assert.equal(s.base, -0.005);
+  const g = usualGross(98 / 100 - 1, -0.005);
+  assert.ok(Math.abs(g - (0.995 / 0.98 - 1)) < 1e-12);
+  assert.ok(Math.abs(s.vaultNet! - (g - s.roundTrip!)) < 1e-12, 'what is left if the pool comes back to its usual gap');
+  assert.ok(s.vaultNet! < spreadOf({ asset: 'BTC', pool: 98, exchange: 100, venue: 'HashKey Global', state: flat }).vaultNet!, 'less than the old "rises to the exchange price" figure');
+  assert.equal(s.sizes[1].net, spreadOf({ asset: 'BTC', pool: 98, exchange: 100, venue: 'HashKey Global', state: flat }).sizes[1].net, 'the cross-venue numbers do not change');
+  // usually 2.5% under and now 2% under: dearer than usual, no vault number
+  assert.equal(spreadOf({ asset: 'BTC', pool: 98, exchange: 100, venue: 'HashKey Global', state: flat, base: -0.025 }).vaultNet, undefined);
+  assert.equal(usualTrip(-0.02, -0.025, flat, 100), undefined);
+  // usually 0.4% over: a pool at the exchange price is 0.4% cheaper than usual
+  assert.ok(usualTrip(0, 0.004, flat, 100)!.gross > 0.0039);
+});
+
+test('Moa says yes only on a pool that trades; a record that did not load is not "it trades"', () => {
+  const cheap = spreadOf({ asset: 'BTC', pool: 98, exchange: 100, venue: 'HashKey Global', state: flat, base: -0.002 });
+  assert.match(spreadBrief([{ s: cheap, reverted: true, moves: 9 }], 'ko'), /^있어요/);
+  assert.match(spreadBrief([{ s: cheap, reverted: true, moves: 9 }], 'ko'), /평소 차이로 돌아오면/);
+  const quiet = spreadBrief([{ s: cheap, reverted: true, moves: 1 }], 'ko');
+  assert.match(quiet, /^지금은 금고로 할 수 있는 차익이 없어요/);
+  assert.match(quiet, /지난 24시간 동안 1번만 움직였어요/);
+  const unread = spreadBrief([{ s: cheap, reverted: true }], 'en');
+  assert.match(unread, /^Nothing your vault can act on/);
+  assert.match(unread, /recent trades were not read/);
 });

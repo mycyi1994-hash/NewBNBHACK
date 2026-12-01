@@ -187,7 +187,9 @@ describe('the market and back', () => {
     // The first 자세히 on screen now.
     const n = await page.locator('.mp-list .mc[data-agent] .mp-run').evaluateAll((xs) => xs.findIndex((x) => { const r = x.getBoundingClientRect(); return r.top > 80 && r.bottom < innerHeight; }));
     assert.ok(n >= 0, 'a 자세히 is on screen');
-    await page.locator('.mp-list .mc[data-agent] .mp-run').nth(n).click();
+    // Pressed where it is, as a person would: Playwright's own click may first scroll the button further into view on
+    // a busy machine, and the scroll the market keeps is then that one, not the one measured above.
+    await page.locator('.mp-list .mc[data-agent] .mp-run').nth(n).evaluate((b) => b.click());
     await page.waitForSelector('.bt-chip', { timeout: 60_000 });
     await page.locator('.bt-chip .icon-btn').last().click();
     await page.waitForSelector('.market-page', { timeout: 10_000 });

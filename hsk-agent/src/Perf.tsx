@@ -8,7 +8,7 @@
 // The numbers come from each agent's own equity and holding curves; nothing is filled in. A period longer than the
 // agent's record shows "—".
 import { useEffect, useState } from 'react';
-import { LIST_TIERS, byMerit, periodResult, tierOf, type Agent, type ListTier, type Period } from './agents.ts';
+import { LIST_TIERS, byMerit, fewTrades, periodResult, tierOf, type Agent, type ListTier, type Period } from './agents.ts';
 import { useT, type Strings } from './i18n.ts';
 import { lineKind, stakeOf, toneOf, verdictOf, vsHold, won, type Tone, type Verdict } from './vsHold.ts';
 import { CountTo, SlidePill } from './motion.tsx';
@@ -82,8 +82,19 @@ export function PeriodMarks({ a, active }: { a: Agent; active?: PeriodDays }) {
  * The agent's money against just holding, for the period on screen. Green only when the agent also made money;
  * ahead of holding but still down is grey and says "8만원 덜 잃음".
  */
-export function VsHold({ r, short }: { r: { total: number; hold: number; vs?: 'none' | 'dca'; dca?: number }; /** The row's short form ("보유 +8만"), which fits a narrow column. */ short?: boolean }) {
+export function VsHold({ r, short, few }: { r: { total: number; hold: number; vs?: 'none' | 'dca'; dca?: number }; /** The row's short form ("보유 +8만"), which fits a narrow column. */ short?: boolean;
+  /** Round 10: the agent whose result this is (agents.ts `fewTrades`). When its whole record holds very few buys, the
+   *  badge is grey and says so: in a row it reads "거래 2번뿐" (the comparison moves to its tooltip), elsewhere the
+   *  comparison stays, grey, with one line saying it may be luck. */
+  few?: Pick<Agent, 'kind' | 'rule' | 'trades' | 'days'> }) {
   const { t, lang } = useT();
+  const n = few ? fewTrades(few) : undefined;
+  if (n !== undefined && r.vs === undefined && few) {
+    const v = vsHold(lang, r), line = t.s10FewLine(n, spanText(t, few.days));
+    // The comparison it would have shown rides along: in the tooltip for a person, as data for a check.
+    if (short) { const b = badgeOf(t, lang, v, true); return <span className="pf-vs few" data-few={n} data-vs={b.text} data-cls={b.cls} title={`${line} · ${b.text}`}>{t.s10FewShort(n)}</span>; }
+    return <><VsBadge v={v} few /><span className="pf-few" data-few={n}>{line}</span></>;
+  }
   // Buying a little every day is not compared with a lump sum bought on day one (agents.ts `Period.vs`): plain daily
   // buying has no badge; a tilted one is set against plain daily buying of the same days.
   if (r.vs === 'none') return null;
@@ -98,14 +109,20 @@ export function VsHold({ r, short }: { r: { total: number; hold: number; vs?: 'n
 /** Money without its unit, for the short badge: "8만" in Korean, "$80" in English. */
 const shortWon = (lang: 'ko' | 'en', v: number) => (lang === 'ko' ? won(lang, v).replace(/원$/, '') : won(lang, v));
 /** The same badge from amounts worked out elsewhere (the recommended mix adds its parts up): one rule for the colour. */
-export function VsBadge({ v: { verdict: v, diff, down, up }, short }: { v: { verdict: Verdict; diff: number; down: boolean; up: boolean }; short?: boolean }) {
-  const { t, lang } = useT();
+type VsV = { verdict: Verdict; diff: number; down: boolean; up: boolean };
+/** The badge's class and words for a comparison: one rule for the colour (VsBadge, and the few-trades badge's tooltip). */
+function badgeOf(t: Strings, lang: 'ko' | 'en', { verdict: v, diff, down, up }: VsV, short?: boolean): { cls: string; text: string; tip?: string } {
   const amt = (short ? shortWon : won)(lang, Math.abs(diff));
-  if (v === 'even') return <span className="pf-vs even">{t.pfVsEven}</span>;
-  if (v === 'ahead' && down) return <span className="pf-vs ahead down" title={short ? t.d1LessTip : undefined}>{t.pfVsLess(amt)}</span>;
+  if (v === 'even') return { cls: 'pf-vs even', text: t.pfVsEven };
+  if (v === 'ahead' && down) return { cls: 'pf-vs ahead down', text: t.pfVsLess(amt), ...(short ? { tip: t.d1LessTip } : {}) };
   // Ahead of holding with the amount shown at what was put in ("100만원"): true, but not a gain, so not green.
   const signed = `${diff > 0 ? '+' : '−'}${amt}`;
-  return <span className={`pf-vs ${v}${v === 'ahead' && !up ? ' down' : ''}`}>{short ? t.d1VsShort(signed) : t.pfVs(signed)}</span>;
+  return { cls: `pf-vs ${v}${v === 'ahead' && !up ? ' down' : ''}`, text: short ? t.d1VsShort(signed) : t.pfVs(signed) };
+}
+export function VsBadge({ v, short, few }: { v: VsV; short?: boolean; /** Rests on very few trades: grey whatever it says (VsHold). */ few?: boolean }) {
+  const { t, lang } = useT();
+  const b = badgeOf(t, lang, v, short);
+  return <span className={`${b.cls}${few ? ' few' : ''}`} title={b.tip}>{b.text}</span>;
 }
 
 /**
@@ -120,7 +137,7 @@ export function MoneyHero({ a, period, size = 'md' }: { a: Agent; period: Period
     <div className={`pf-hero ${size}`}>
       <small>{t.pfIf(t.pfName[period], won(lang, stake))}</small>
       <b><CountTo value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /></b>
-      <span className="pf-hold">{t.pfHold(won(lang, stake * (1 + r.hold)))}<VsHold r={r} /></span>
+      <span className="pf-hold">{t.pfHold(won(lang, stake * (1 + r.hold)))}<VsHold r={r} few={a} /></span>
     </div>
   );
 }

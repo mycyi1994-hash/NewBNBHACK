@@ -1,4 +1,5 @@
-// My agents: one compact row per agent beside the portfolio. A row says who it is and what it is doing, how much of
+// My agents: one compact row per agent, the portfolio beside the rows wherever the page is 560px or wider (the owner's
+// 1210 window with Moa open, and a wide monitor, where the page grows past the usual width). A row says who it is and what it is doing, how much of
 // its budget it has spent, what its coins are worth now and its result, with "Pause" (or "Review") and a ⋯ menu for the
 // rest (change, records, ask Moa, remove); a row with a real trade also offers its chart. The portfolio beside the
 // rows is the ring of where the money is, with the total and the result in its centre.
@@ -18,7 +19,9 @@ import type { Execution } from './store.ts';
 import { useRemoveAsk } from './RemoveAgent.tsx';
 import { Icon, Spark } from './Icons.tsx';
 import { budgetUsed, type HiredAgent } from './runner.ts';
-import { eventLine, hiredName, money, qtyText, statusCore } from './hiredText.ts';
+import { eventLine, hiredName, money, qtyText, statusText } from './hiredText.ts';
+import { isRunning } from './AgentLive.tsx';
+import { vaultWhy } from './parts.tsx';
 import type { Agent } from './agents.ts';
 import { agentName, Face, ruleLines } from './AgentCard.tsx';
 import { readLevel, recommend } from './recommend.ts';
@@ -59,6 +62,9 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
   const ready = useMemo(() => (hired.length || !agents ? null : recommend(agents, { coin: 'BTC', level: readLevel() })?.pick ?? null), [hired.length, agents]);
   const priceOf = (a: string) => quotes.find((q) => q.asset === a)?.pool;
   const rows = agentRows(hired, priceOf, now);
+  // No vault behind these agents (a demo server, nobody logged in, the vault being made): said as the tab under the chart says it.
+  const why = vaultWhy(vault);
+  const demo = why === 'off' || why === 'login' || why === 'making';
   return (
     <div className="page mine-page">
       <header className="page-head">
@@ -83,11 +89,12 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
                 <span className="slot-main">
                   <span className="slot-name"><button className="tbl-link" onClick={() => onOpen(h.id)}>{hiredName(t, h)}</button>{/* An agent on the exchange is always run by the server: its one tag says where, in place of "auto". */}{h.venue === 'cex' ? <span className="cex-tag" title={t.cexTagTip}>{t.cexTag}</span> : h.mode === 'auto' && <span className="auto-tag">{t.autoBadge}</span>}</span>
                   <span className="state">
-                    {r.running && <span className="run-pill on"><i aria-hidden />{t.runOn}</span>}
-                    <span className="state-text">{(!r.running || st === 'confirm') && <i className={`pf-dot ${st}`} aria-hidden />}{statusCore(t, h, now)}</span>
+                    <span className={`st-pill ${st === 'confirm' ? 'ask' : isRunning(st) ? 'on' : 'off'}`}><i aria-hidden />{statusText(t, h, now)}</span>
                   </span>
                 </span>
-                {/* The same three figures as the tab under the chart, from the same functions and in the same format. */}
+                {/* The same three figures as the tab under the chart, from the same functions and in the same format.
+                    One line under the name on a narrow list (beside the portfolio at 1210, a phone); cells of their own on a wide one. */}
+                <span className="slot-figs">
                 <span className="slot-num slot-money">
                   <small>{t.thBudget}</small>
                   <b>${money(used)} <em>/ ${money(h.budgetUsd)}</em></b>
@@ -107,12 +114,13 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
                     {r.pnl !== undefined ? <><b>{signedUsd(r.pnl)}</b>{r.pnlPct !== undefined && <em>{pct(r.pnlPct)}</em>}</> : <b>{t.scNone}</b>}
                   </span>
                 </>}
+                </span>
                 <span className="tbl-actions">
                   {st === 'confirm'
                     ? <button className="b-secondary b-sm slot-act ask" onClick={() => onOpen(h.id)}>{t.stReview}</button>
                     : h.paused
-                      ? <button className="b-secondary b-sm slot-act" onClick={() => onResume(h.id)}><Icon name="play" size={14} />{t.stResume}</button>
-                      : <button className="b-secondary b-sm slot-act" onClick={() => onPause(h.id)} disabled={st === 'done'}><Icon name="pause" size={14} />{t.stPause}</button>}
+                      ? <button className="b-secondary b-sm slot-act" onClick={() => onResume(h.id)} data-tip={t.stResume}><Icon name="play" size={14} /><span className="slot-act-txt">{t.stResume}</span></button>
+                      : <button className="b-secondary b-sm slot-act" onClick={() => onPause(h.id)} disabled={st === 'done'} data-tip={t.stPause}><Icon name="pause" size={14} /><span className="slot-act-txt">{t.stPause}</span></button>}
                   {onChart && lastMark(h) && <button className="icon-btn to-chart" onClick={() => onChart(h.id)} aria-label={t.fmOpen} data-tip={t.fmOpen}><Icon name="chart" size={18} /></button>}
                   <Menu label={t.mnMore} items={[
                     { label: t.scEdit, onSelect: () => onEdit(h.id) },
@@ -184,7 +192,7 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
         </li>
       </ol>
 
-      <Portfolio rows={rows} hired={hired} vault={vault} quotes={quotes} priceOf={priceOf} now={now} active={active} onActive={setActive} />
+      <Portfolio rows={rows} hired={hired} vault={vault} quotes={quotes} priceOf={priceOf} now={now} active={active} onActive={setActive} demo={demo} />
       </div>
 
       {/* The agents this wallet made and shared, with their real hires and the fees the vaults paid it. */}

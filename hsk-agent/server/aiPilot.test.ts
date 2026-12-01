@@ -262,3 +262,24 @@ test('cuts move faster than buys through a whole decision, and each decision kee
   assert.deepEqual(d1?.limits, { band: BAND, step: STEP, cut: CUT });
   assert.deepEqual(d1?.guard, { stepped: true });
 });
+
+test('round 10: the paper result pays the coin’s own fill model (drift and price impact), not a flat haircut', async () => {
+  const { madeDecision } = await import('../src/aiPilot.ts');
+  const { coinFill } = await import('./aiStore.ts');
+  // a thin full-range pool ($2,000 a side) whose drift from the exchange was measured at 1.1% a side, as ETH's
+  const thin: PoolState = { sqrtPrice: 2, tick: 13_863, liquidity: 2_000e6 / 2, ticks: [] };
+  const pool = { source: 'pool' as const, fee: POOL_FEE, slip: 0.011, basis: 0.004, samples: 40, depth: thin, amountUsd: 100 };
+  const dir = mkdtempSync(join(tmpdir(), 'moa-ai-fill-'));
+  const mk = (at: number, prev: number | null, target: number, price: number) => madeDecision({ at, asset: 'ETH', prev, model: 'm', snapshot: { asset: 'ETH', candle: Math.floor(at / 1000) - H4, price } }, { target, reason: 'r', reasonKo: 'r', signals: [] });
+  const ds = [mk(NOW, null, 1, 2000), mk(NOW + AI_EVERY_MS, 1, 0, 2100), mk(NOW + 2 * AI_EVERY_MS, 0, 1, 2050)];
+  const withPool = openAiStore(join(dir, 'a.json'), () => pool), stated = openAiStore(join(dir, 'b.json'), () => undefined);
+  for (const d of ds) { withPool.add(d); stated.add(d); }
+  const a = withPool.feed('ETH', 'on', 'm').paper!, b = stated.feed('ETH', 'on', 'm').paper!;
+  assert.equal(a.fill, 'pool', 'the coin’s measured model');
+  assert.equal(b.fill, 'haircut', 'none read yet: the stated haircut, as for any agent');
+  assert.ok(a.total < b.total, `three changes at 0.3% + 1.1% + impact cost more than at 0.8% (${a.total} vs ${b.total})`);
+  assert.ok(a.hold === b.hold, 'holding is the same');
+  // the default reads the coin's model the rule agents are scored with: the haircut until the server has read the pool
+  const m = coinFill('ETH');
+  assert.ok(m && (m.source === 'haircut' || m.source === 'pool'));
+});

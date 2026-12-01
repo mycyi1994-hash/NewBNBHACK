@@ -38,8 +38,8 @@ export const sharedName = (lang: Lang, s: Pick<SharedAgent, 'spec' | 'seed'>) =>
 const outAgent = (lang: Lang, s: SharedAgent, a: Agent): Agent => ({ ...a, ...(a.made ? { made: { ...a.made, name: sharedName(lang, s) } } : {}), shared: tagOf(s) });
 const feeLabel = (t: Strings, bps: number) => (bps > 0 ? t.shFee(feeText(bps)) : t.shFeeNone);
 const linkOf = (id: string) => shareLink(location.origin, id);
-/** The mark a shared agent wears: an example by the Moa team wears its family's (read from its rule); a person's rule the plain "made" mark. */
-const markRule = (s: Pick<SharedAgent, 'id' | 'spec'>): RuleId => (isSeed(s.id) ? familyRuleOf(s.spec) : 'made');
+/** The mark a shared agent wears: an example by the Moa team wears its family's (read from its rule); a person's rule the plain "made" mark. The hire sheet uses it too. */
+export const markRule = (s: Pick<SharedAgent, 'id' | 'spec'>): RuleId => (isSeed(s.id) ? familyRuleOf(s.spec) : 'made');
 
 /** The label as a chip: grey for a person's rule, Moa's tint for an example. */
 export function SharedLabel({ s }: { s: Pick<SharedRef, 'id'> }) {
@@ -230,8 +230,9 @@ export function PeopleBoard({ onHire, onBuild, coin, period, controls }: {
       {rows.length > 0 && !scoring && (
         <ol className="rk-list" data-sort={sort}>
           {ranked.map((x) => {
-            // Under "result" an agent with no result for this period has no place; the others count on.
-            const rank = sort === 'result' && excessOf(x) === undefined ? null : ++place;
+            // Under "result" an agent with no result for this period has no place; the others count on. Under likes or
+            // hires, a count of zero is no place either: a tie at zero earns no medal.
+            const rank = (sort === 'result' && excessOf(x) === undefined) || (sort === 'likes' && x.s.likes <= 0) || (sort === 'hires' && x.s.hires <= 0) ? null : ++place;
             return <RankRow key={x.s.id} x={x} rank={rank} period={period} onOpen={() => setOpenId(x.s.id)} onHire={onHire} onLike={like} />;
           })}
         </ol>

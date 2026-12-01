@@ -35,7 +35,8 @@ export default function ComboSheet({ parts, vault, onClose, onConfirm, onOneByOn
   const [total, setTotal] = useState(100);
   const maxTrade = vault?.configured && vault.maxTradeUsdt !== undefined ? Number(vault.maxTradeUsdt) : Infinity;
   const split = splitBudget(total, parts);
-  const hires: ComboHire[] = parts.map((part, i) => ({ part, amounts: startAmounts(part.agent.rule, split[i], maxTrade) }));
+  // The mix is hired asking first (App.tsx hireCombo): an in/out part fills its share in one yes (hireSteps.ts `inOutPer`).
+  const hires: ComboHire[] = parts.map((part, i) => ({ part, amounts: startAmounts(part.agent.rule, split[i], maxTrade, { mode: 'ask', inOut: part.agent.kind === 'position' }) }));
   const real = !!vault?.configured;
   // Would the hire sheet ask the wallet for any of them? Then they go through it, one at a time.
   const wallet = hires.some(({ part, amounts }) => {

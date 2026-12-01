@@ -46,6 +46,8 @@ export async function confirmProposal(p: Proposal): Promise<Exec> {
   }
 }
 
+/** How the weather card starts when it goes to the model as Moa's own words; the server mentions the card only when a turn carries it. */
+export const WEATHER_MARK = '[the weather card shown under this line';
 /** The first user turn when Moa spoke first: the API conversation must start with the user. */
 export const OPENED = '(I opened Moa. You spoke first.)';
 /**

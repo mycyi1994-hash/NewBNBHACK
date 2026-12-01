@@ -266,3 +266,10 @@ test('over HTTP: the examples are on every server, a like needs a login, and the
     assert.equal((toggled.json.agent as { likes: number }).likes, 0, 'without "on" the like is toggled');
   } finally { close(); }
 });
+
+test('round 10: a demo’s "모의" fills never reach the server’s books', () => {
+  const a = cleanAgent({ id: 'p1', createdAt: 1, asset: 'BTC', perBuyUsd: 10, budgetUsd: 100, mode: 'auto', paused: false, fired: [], log: [],
+    source: { type: 'market', agentId: 'ema-BTCUSDT-PERPETUAL', kind: 'position', rule: 'ema', base: 'BTC' },
+    fills: [{ at: 1, side: 'buy', usd: 10, qty: 0.1, paper: true }, { at: 2, side: 'buy', usd: 5, qty: 0.05, txHash: '0x' + '1'.repeat(64) }] });
+  assert.deepEqual(a?.fills.map((f) => f.usd), [5]);
+});

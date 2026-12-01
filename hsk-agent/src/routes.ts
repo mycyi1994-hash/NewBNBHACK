@@ -15,7 +15,7 @@ export function viewAt(search: string, hash: string): View | null {
   const q = new URLSearchParams(search);
   if (q.has('vault')) return 'vault';
   if (q.has('trust')) return 'trust';
-  const h = hash.replace(/^#/, '');
+  const h = hash.replace(/^#/, '').split('?')[0];
   const v = (Object.keys(HASH) as (keyof typeof HASH)[]).find((k) => HASH[k] === h);
   return v ?? null;
 }
@@ -33,4 +33,28 @@ export function urlFor(v: View, at: { pathname: string; search: string }, vault?
   }
   const rest = q.toString();
   return `${at.pathname}${rest ? `?${rest}` : ''}#${HASH[v]}`;
+}
+
+/* ---------- one agent open on the trade screen: #trade?agent=<id> (&side=cex on the exchange side) ---------- */
+
+export type Side = 'dex' | 'cex';
+/** The agent the address opens on the trade screen, or null. The HSKSwap side unless it says `side=cex`. */
+export function agentAt(hash: string): { id: string; side: Side } | null {
+  const h = hash.replace(/^#/, '');
+  const cut = h.indexOf('?');
+  if (cut < 0 || h.slice(0, cut) !== HASH.trade) return null;
+  const q = new URLSearchParams(h.slice(cut + 1));
+  const id = q.get('agent');
+  return id ? { id, side: q.get('side') === 'cex' ? 'cex' : 'dex' } : null;
+}
+
+/**
+ * The trade screen's address with one agent open (or none: plain #trade), from the current address. The query before
+ * the hash (a share link's ?agent=…) is left alone.
+ */
+export function tradeUrl(at: { pathname: string; search: string }, agent: { id: string; side: Side } | null): string {
+  if (!agent) return `${at.pathname}${at.search}#${HASH.trade}`;
+  const q = new URLSearchParams({ agent: agent.id });
+  if (agent.side === 'cex') q.set('side', 'cex');
+  return `${at.pathname}${at.search}#${HASH.trade}?${q.toString()}`;
 }

@@ -18,7 +18,7 @@ async function at(size, m, lang = 'en', context = {}) {
   return { ...o, node, panel: o.page.locator('.vp') };
 }
 const press = async (page) => { await page.locator('.vp-go').click(); await page.waitForSelector('.vp[data-state="done"], .vp[data-state="error"]', { timeout: 30_000 }); };
-const rows = (page) => page.locator('.vp-row').evaluateAll((xs) => xs.map((x) => ({ id: x.dataset.id, result: x.dataset.result, error: x.dataset.error ?? '', badge: x.querySelector('.vp-badge')?.textContent ?? '', text: x.querySelector('.vp-main').innerText })));
+const rows = (page) => page.locator('.vp-row').evaluateAll((xs) => xs.map((x) => ({ id: x.dataset.id, result: x.dataset.result, error: x.dataset.error ?? '', badge: x.querySelector('.vp-badge')?.textContent ?? '', text: x.querySelector('.vp-main').innerText, raw: x.querySelector('.vp-raw code')?.textContent ?? '', rawOpen: !!x.querySelector('.vp-raw[open]') })));
 const by = (list) => Object.fromEntries(list.map((r) => [r.id, r]));
 const BLOCK_TEXT = BLOCK.toLocaleString('en-US');
 
@@ -46,9 +46,14 @@ describe('the public vault test', () => {
       ['badPrice', 'refused', 'SlippageTooLoose'], ['stranger', 'refused', 'NotAgent'], ['normal', 'passed', ''],
     ]);
     // what was tried, in plain words with the amounts; the plain reason; the raw error and the block in small type
-    assert.match(r.withdraw.text, /^The agent takes out all \$29 of USDT\nOnly the owner can take money out\.\nNotOwner\(\) · simulated at block /);
-    assert.match(r.overLimit.text, /^The agent buys \$51 at once \(the limit is \$50\)\nOne buy can be \$50 at most\.\nTradeTooLarge\(51000000, 50000000\) · /);
-    assert.match(r.stranger.text, /Only this vault’s agent can trade\.\nNotAgent\(\)/);
+    // the raw error is folded under "Details" (round 10): the row reads the plain words, the block, then Details
+    assert.match(r.withdraw.text, /^The agent takes out all \$29 of USDT\nOnly the owner can take money out\.\nsimulated at block [\d,]+\nDetails$/);
+    assert.equal(r.withdraw.raw, 'NotOwner()');
+    assert.ok(Object.values(r).every((x) => !x.rawOpen), 'folded until asked for');
+    assert.match(r.overLimit.text, /^The agent buys \$51 at once \(the limit is \$50\)\nOne buy can be \$50 at most\.\n/);
+    assert.equal(r.overLimit.raw, 'TradeTooLarge(51000000, 50000000)');
+    assert.match(r.stranger.text, /Only this vault’s agent can trade\./);
+    assert.equal(r.stranger.raw, 'NotAgent()');
     assert.match(r.normal.text, /^The agent buys \$1 of WHSK, inside the limits\nThis one would go through: about 12\.46 WHSK\. Nothing was sent\./);
     assert.ok(Object.values(r).every((x) => x.text.includes(`simulated at block ${BLOCK_TEXT}`)), 'every row names its block');
     assert.deepEqual([r.withdraw.badge, r.normal.badge], ['Blocked', 'Goes through']);
@@ -76,7 +81,8 @@ describe('the public vault test', () => {
     await press(page);
     const r = by(await rows(page));
     assert.deepEqual([r.withdraw.badge, r.normal.badge], ['막았어요', '통과해요']);
-    assert.match(r.withdraw.text, /돈은 금고 주인만 꺼낼 수 있어요\.\nNotOwner\(\)/);
+    assert.match(r.withdraw.text, /돈은 금고 주인만 꺼낼 수 있어요\.\n블록 [\d,]+에서 시험\n자세히$/);
+    assert.equal(r.withdraw.raw, 'NotOwner()');
     assert.match(await panel.locator('.vp-sum').innerText(), /^5개 중 5개를 막았어요\s+정상 거래 1건은 통과/);
     assert.match(await panel.locator('.vp-sum .rs').innerText(), new RegExp(`블록 ${BLOCK_TEXT}\\s*·\\s*방금 시험함`));
     assert.ok(await noOverflow(page));
@@ -109,7 +115,8 @@ describe('the public vault test', () => {
     const r = by(await rows(page));
     assert.deepEqual([r.normal.result, r.normal.error, r.normal.badge], ['held', 'IsPaused', 'Not right now']);
     assert.match(r.normal.text, /The owner has locked trading on this vault\. So a normal buy does not pass right now either\. This is not counted as blocked\./);
-    assert.match(r.overLimit.text, /The owner has locked trading on this vault\. An earlier rule stopped it, so this row’s own rule was not reached\.\nIsPaused\(\)/);
+    assert.match(r.overLimit.text, /The owner has locked trading on this vault\. An earlier rule stopped it, so this row’s own rule was not reached\./);
+    assert.equal(r.overLimit.raw, 'IsPaused()');
     assert.match(await panel.locator('.vp-sum').innerText(), /^5 of 5 blocked\s+the normal trade does not pass right now/);
     assert.deepEqual(errors, []);
     await done();

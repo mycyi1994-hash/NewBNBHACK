@@ -3,7 +3,8 @@
 //     about holding, Moa AI beside it under its own heading (it has no backtest and is never the recommendation),
 //     one row of other agents, and two links onward. It is short on purpose.
 //  2. Marketplace: every agent. Filters for the coin (or all of them), how long it holds (long / mid / short term),
-//     which list (the main list, the classics, the lab, or everything), saved ones and a search by name; a sort that
+//     which list (the main list, which always holds the top of each column for each coin as the board under the
+//     chart shows them; the classics; the lab; or everything), saved ones and a search by name; a sort that
 //     is said in words (Moa's order, the period's result, the smallest worst drop, the name); a page of cards and
 //     "Show more". The lab is never shown without its warning, and hiring from it still asks for the confirmation.
 //  3. Made by people: the ranking of shared agents (src/Shared.tsx `PeopleBoard`), the Moa team's examples included
@@ -22,6 +23,7 @@ import { go, SlidePill } from './motion.tsx';
 import { Modal, StateBox } from './ui.tsx';
 import { useT } from './i18n.ts';
 import { AiSection } from './AiPanel.tsx';
+import { useCexOn } from './cexTrade.ts';
 import { HORIZONS, byMerit, horizonOf, onCex, periodResult, tradesOn, type Agent, type Horizon } from './agents.ts';
 import { agentName } from './AgentCard.tsx';
 import { CoinMark } from './CoinMark.tsx';
@@ -32,6 +34,8 @@ import type { Asset } from './intent.ts';
 import { CardSkel, CexOnlyCard, MarketCard } from './MarketCard.tsx';
 import { AsOf, byTier, dropIn, FOLDED, HoldLine, PeriodSwitch, tiersOf, usePeriod, type ListTier } from './Perf.tsx';
 import { MARKET_TABS, type MarketFilter, type MarketTab } from './marketStart.ts';
+import { columnPicks } from './horizons.ts';
+import { useScoring } from './agentsClient.ts';
 
 type Venue = 'dex' | 'cex';
 const VENUES: Venue[] = ['dex', 'cex'];
@@ -54,7 +58,8 @@ function useCols(): [(el: HTMLDivElement | null) => void, number] {
   const [cols, setCols] = useState(0);
   useLayoutEffect(() => {
     if (!el) return;
-    const read = () => setCols(getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length);
+    // Not while the page is kept out of sight (an agent it opened is on the trade screen): it comes back as it was left.
+    const read = () => { if (el.getClientRects().length) setCols(getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length); };
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
@@ -68,7 +73,7 @@ function useWidth(): [(el: HTMLDivElement | null) => void, number] {
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
     if (!el) return;
-    const read = () => setW(el.getBoundingClientRect().width);
+    const read = () => { if (el.getClientRects().length) setW(el.getBoundingClientRect().width); };
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
@@ -82,6 +87,7 @@ function useWidth(): [(el: HTMLDivElement | null) => void, number] {
  *  - mid (the owner's 1210 window, with Moa open): the same first row; under it how long it holds, the search and
  *    "Filters", which holds the list, the sort and saved ones.
  *  - phone: the side and "Filters"; under them the coins. Everything else is in the Filters sheet.
+ * The first tab's row (the side, the coin, the period) follows the same fit, so the period stays on that row.
  * Before the first measure it is laid out wide.
  */
 type Fit = 'wide' | 'mid' | 'phone';
@@ -114,7 +120,7 @@ function CoinPills({ coins, value, onChange, all }: { coins: string[]; value: st
 }
 
 export default function Agents({ agents, failed, onRetry, onHire, onOpen, onRecommend, onBuild, onArbitrage, at, startTab, startFilter, startKey }: {
-  agents: Agent[] | null; failed: boolean; onRetry: () => void; onHire: (a: Agent) => void; onOpen: (a: Agent) => void; onRecommend: () => void;
+  agents: Agent[] | null; failed: boolean; onRetry: () => void; onHire: (a: Agent) => void; onOpen: (a: Agent, side?: Venue) => void; onRecommend: () => void;
   onBuild: () => void;
   /** "See the numbers" on the two exchange-only strategies: open the Trade screen's Arbitrage tab for that coin. */
   onArbitrage?: (asset: string) => void;
@@ -128,6 +134,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
   startKey?: number;
 }) {
   const { t, lang } = useT();
+  const scoring = useScoring();
   const coinOf = (c: string | undefined) => { const u = (c ?? '').toUpperCase(); return COINS.includes(u) ? u : ALL; };
   const horizonIn = (h: string | undefined): Horizon | typeof ALL => HORIZONS.find((x) => x === h) ?? ALL;
   const [tab, setTab] = useState<MarketTab>(() => MARKET_TABS.find((x) => x === startTab) ?? (startFilter ? 'market' : 'start'));
@@ -163,6 +170,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
   const dex = useMemo(() => (agents ?? []).filter((a) => a.runnable && tradesOn(a) === 'dex'), [agents]);
   const pool = useMemo(() => (venue === 'cex' ? dex.filter(onCex) : dex), [dex, venue]);
   const cex = venue === 'cex';
+  const cexOn = useCexOn();   // exchange orders on this server (off in production)
   const coins = useMemo(() => (agents ? COINS.filter((c) => dex.some((a) => a.base === c)) : COINS), [agents, dex]);
   /** The one coin the first tab is about: the coin picked, or the first one while "all" is picked. */
   const board = coins.includes(coin) ? coin : coins[0] ?? COINS[0];
@@ -174,7 +182,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
     return next;
   });
   const act = cex ? (a: Agent) => beginCex({ kind: 'agent', agent: a }) : onHire;
-  const card = (a: Agent, tag?: ReactNode, feat?: boolean) => <MarketCard key={a.id} a={a} period={period} feat={feat} tag={tag} cex={cex} starred={stars.has(a.id)} onStar={() => star(a.id)} onOpen={onOpen} onHire={act} />;
+  const card = (a: Agent, tag?: ReactNode, feat?: boolean) => <MarketCard key={a.id} a={a} period={period} feat={feat} tag={tag} cex={cex} starred={stars.has(a.id)} onStar={() => star(a.id)} onOpen={(x) => onOpen(x, venue)} onHire={act} />;
   const only = (asset: string) => (['arb2', 'carry'] as const).map((kind) => <CexOnlyCard key={kind} kind={kind} asset={asset} onNumbers={() => onArbitrage?.(asset)} onStart={() => beginCex({ kind, asset: asset as Asset })} />);
   const tierTagOf = (tier: ListTier) => <span className={`mc-tag tip-tap${tier === 'lab' ? ' warn' : tier === 'default' ? '' : ' plain'}`} tabIndex={0} data-tier={tier} data-tip={tier === 'lab' ? t.tierLabWarn : t.tierWhy[tier]}>{t.tierName[tier]}</span>;
 
@@ -187,12 +195,15 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
 
   /* ---------- tab 2: the marketplace ---------- */
   const tierOfId = useMemo(() => tiersOf(pool), [pool]);
+  // The main list always holds the top of each column for each coin, as the board under the chart shows them (round
+  // 10: on ETH it was the default alone, "에이전트 1", beside 40 more in the other lists).
+  const columnTops = useMemo(() => new Set(columnPicks(pool).map((a) => a.id)), [pool]);
   const needle = q.trim().toLowerCase();
   const saved = savedOnly && stars.size > 0;
   // Everything but the list picked: so an empty list can say how many matches the other lists hold.
   const matches = useMemo(() => pool.filter((a) => (pickCoin === ALL || a.base === pickCoin) && (horizon === ALL || horizonOf(a) === horizon) && (!saved || stars.has(a.id)) && (!needle || agentName(t, a).toLowerCase().includes(needle))), [pool, pickCoin, horizon, saved, stars, needle, t]);
   const found = useMemo(() => {
-    const list = matches.filter((a) => inPick(pick, tierOfId.get(a.id) ?? 'classic'));
+    const list = matches.filter((a) => inPick(pick, tierOfId.get(a.id) ?? 'classic') || (pick === 'main' && columnTops.has(a.id)));
     const res = (a: Agent) => periodResult(a, period)?.total ?? -Infinity;
     const coinAt = (a: Agent) => COINS.indexOf(a.base);
     const byName = (a: Agent, b: Agent) => agentName(t, a).localeCompare(agentName(t, b), lang);
@@ -200,7 +211,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
       : sort === 'result' ? (a, b) => res(b) - res(a) || byName(a, b)
       : sort === 'drop' ? (a, b) => dropIn(a.equity, period) - dropIn(b.equity, period) || byName(a, b)
       : byName);
-  }, [matches, pick, tierOfId, sort, period, t, lang]);
+  }, [matches, pick, tierOfId, columnTops, sort, period, t, lang]);
   const elsewhere = matches.length - found.length;
   const filtering = !!needle || saved || horizon !== ALL || pick !== 'main' || pickCoin !== ALL;
   const picks = others.slice(0, picksOf(pickCols));
@@ -213,7 +224,8 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
   // A new question starts at the first page again.
   useEffect(() => { setPages(1); }, [venue, pickCoin, horizon, pick, sort, needle, saved]);
 
-  const cexLine = cex && <p className="mp-cex-line" role="note"><Icon name="info" size={16} /><span><b>{t.amCexLine}</b> {t.amCexNote}</span></p>;
+  // One plain line, as the dock says it: while this server sends no exchange orders, that is all there is to know.
+  const cexLine = cex && <p className="mp-cex-line" role="note" data-trading={cexOn ? 'on' : 'off'}><Icon name="info" size={16} /><span>{cexOn ? <><b>{t.amCexLine}</b> {t.amCexNote}</> : <b>{t.amCexOff}</b>}</span></p>;
   const note = <p className="mp-note"><span>{t.amFoot}</span><AsOf at={at} t={t} /></p>;
   const venueSwitch = (
     <div className="mp-venue" role="group" aria-label={t.amVenueLabel}>
@@ -264,10 +276,12 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
       <div className="mp-tabs" role="tablist" aria-label={t.amTabsLabel}>
         {MARKET_TABS.map((x) => <button key={x} role="tab" id={`mp-tab-${x}`} data-tab={x} aria-selected={tab === x} className={tab === x ? 'on' : ''} onClick={() => x !== tab && go(() => { setTab(x); setPages(1); })}>{t.amTab[x]}</button>)}
       </div>
+      {/* Round 10: a freshly started server is still scoring the lists (agentsClient.ts): said, never scored here. */}
+      {!agents && !failed && scoring && <p className="hz-scoring" role="status">{t.s10Scoring}</p>}
 
       {tab === 'start' && (
         <div className="mp-panel" role="tabpanel" aria-labelledby="mp-tab-start">
-          <div className="mp-filters mp-startbar">
+          <div className="mp-filters mp-startbar" data-fit={fit}>
             {venueSwitch}
             <CoinPills coins={coins} value={board} onChange={setCoin} />
             <PeriodSwitch value={period} onChange={setPeriod} />

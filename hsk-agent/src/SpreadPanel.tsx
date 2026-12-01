@@ -10,6 +10,10 @@
 // that exchange orders are on in beta (and, on the carry, when the perpetual's own switch is off). Under the cards: the
 // recorded gap against the vault's own round-trip band (buy and sell back on HSKSwap at $100: what the vault can act on),
 // and the last funding settlements per coin.
+// On a narrow tab (the owner's 1210 window, a phone) each card is a compact row (its name, one line, the number now,
+// its state and its action) that opens to the amounts, costs and rules; side by side on a wide tab they are open.
+// The hunter cannot be hired before a day of records: in place of a button that cannot be pressed, the card says
+// when it opens.
 // Every number is read or recorded; one that was not read says so. A figure that depends on something still to happen
 // (the gap closing, an exchange sale the vault cannot make) says so on its label and is never green.
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -17,6 +21,7 @@ import type { Agent } from './agents.ts';
 import type { Asset } from './intent.ts';
 import { useT } from './i18n.ts';
 import ReadStamp from './ReadStamp.tsx';
+import { Icon } from './Icons.tsx';
 import { authHeaders, useSession } from './account.ts';
 import { book, type HiredAgent } from './runner.ts';
 import { hiredNow } from './store.ts';
@@ -24,7 +29,7 @@ import * as cex from './cex.ts';
 import { breakEvenDays, carryMoney, carryOf } from './carry.ts';
 import { startCex } from './cexStart.tsx';
 import { useCexSwitch } from './cexTrade.ts';
-import { gapHistory, gapOf, hunterAgent, hunterRun, hunterState, KEEP_DAYS, lastOf, liveSpread, POOL_FEE, REF_USD, roundTrip, TAKER_FEE, tripAmounts, vaultStats, vaultTrip, type GapPoint, type Spread } from './spread.ts';
+import { gapHistory, gapOf, hunterAgent, hunterRun, hunterState, KEEP_DAYS, lastOf, liveSpread, MIN_MOVES, POOL_FEE, REF_USD, roundTrip, TAKER_FEE, tripAmounts, usualGross, usualSeries, usualTrip, vaultStats, type GapPoint, type Spread } from './spread.ts';
 
 /** The three strategies, in card order. `hunt` is the spread hunter (agent id `spread-<ASSET>`). */
 export const ARB_KINDS = ['hunt', 'arb2', 'carry'] as const;
@@ -41,26 +46,30 @@ const usd = (v: number) => (v >= 1_000_000 ? `$${(v / 1e6).toFixed(1)}M` : `$${M
 const money = (v: number) => { const a = Math.abs(v); return `${v > 0 ? '+' : v < 0 ? '−' : ''}$${a > 0 && a < 0.095 ? a.toFixed(3) : a.toFixed(2)}`; };
 
 /**
- * The gap over time against the vault's round trip (buy and sell back on HSKSwap at $100), drawn either side of zero:
- * a dot below the band is a record where the pool was cheaper than the exchange by more than that round trip, what
- * the vault could act on. Above zero the pool was dearer, which the vault cannot trade.
+ * The gap over time against the vault's round trip (buy and sell back on HSKSwap at $100), drawn either side of the
+ * pool's usual gap (round 10: each pool keeps a steady gap to the exchange, so the band sits on it, not on zero): a dot
+ * below the band is a record where the pool was cheaper than usual by more than that round trip, what the vault could
+ * act on. Records before the usual gap is known have no band. `all` is the whole record, so the usual gap at the start
+ * of the window is measured from the records before it.
  */
-function GapChart({ pts, from, to }: { pts: GapPoint[]; from: number; to: number }) {
+function GapChart({ pts, all, from, to }: { pts: GapPoint[]; all: GapPoint[]; from: number; to: number }) {
   const { t } = useT();
   const W = 600, H = 150, P = 6;
-  const rows = pts.map((p) => ({ t: p.t, g: gapOf(p)!, band: [-roundTrip(p), roundTrip(p)] as [number, number] })).filter((r) => r.g !== undefined);
+  const shown = new Set(pts);
+  const rows = usualSeries(all).filter((x) => shown.has(x.p)).map(({ p, g, base }) => ({ t: p.t, g, band: base === undefined ? undefined : [base - roundTrip(p), base + roundTrip(p)] as [number, number] }));
   if (rows.length < 2) return null;
-  const lo = Math.min(...rows.map((r) => Math.min(r.g, r.band[0]))), hi = Math.max(...rows.map((r) => Math.max(r.g, r.band[1])));
+  const banded = rows.filter((r): r is typeof r & { band: [number, number] } => !!r.band);
+  const lo = Math.min(...rows.map((r) => Math.min(r.g, r.band?.[0] ?? r.g))), hi = Math.max(...rows.map((r) => Math.max(r.g, r.band?.[1] ?? r.g)));
   const pad = (hi - lo) * 0.12 || 0.001, y0 = lo - pad, y1 = hi + pad;
   const x = (tt: number) => ((tt - from) / (to - from || 1)) * W;
   const y = (v: number) => P + (1 - (v - y0) / (y1 - y0)) * (H - 2 * P);
-  const band = `${rows.map((r, i) => `${i ? 'L' : 'M'}${x(r.t).toFixed(1)},${y(r.band[1]).toFixed(1)}`).join('')}${[...rows].reverse().map((r) => `L${x(r.t).toFixed(1)},${y(r.band[0]).toFixed(1)}`).join('')}Z`;
+  const band = banded.length ? `${banded.map((r, i) => `${i ? 'L' : 'M'}${x(r.t).toFixed(1)},${y(r.band[1]).toFixed(1)}`).join('')}${[...banded].reverse().map((r) => `L${x(r.t).toFixed(1)},${y(r.band[0]).toFixed(1)}`).join('')}Z` : '';
   const line = rows.map((r, i) => `${i ? 'L' : 'M'}${x(r.t).toFixed(1)},${y(r.g).toFixed(1)}`).join('');
-  const out = rows.filter((r) => r.g < r.band[0]);
+  const out = banded.filter((r) => r.g < r.band[0]);
   return (
     <div className="sx-chart">
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={t.sxHistory}>
-        <path d={band} className="sx-band" />
+        {band && <path d={band} className="sx-band" />}
         <line x1="0" x2={W} y1={y(0)} y2={y(0)} className="sx-zero" vectorEffect="non-scaling-stroke" />
         <path d={line} className="sx-line" fill="none" vectorEffect="non-scaling-stroke" />
         {out.map((r) => <circle key={r.t} cx={x(r.t)} cy={y(r.g)} r="2.6" className="sx-dot cheap" vectorEffect="non-scaling-stroke" />)}
@@ -155,7 +164,8 @@ export default function SpreadPanel({ asset, onHire, focus }: {
 
   const all = Array.isArray(hist) ? hist : [];
   const shown = useMemo(() => lastOf(all, days * 86_400_000), [all, days]);
-  const stats = useMemo(() => vaultStats(shown), [shown]);
+  // The footer reads the window against the usual gap measured from the whole record (as the hunter does).
+  const stats = useMemo(() => { const win = new Set(shown); return vaultStats(all, (p) => win.has(p)); }, [all, shown]);
   const hunter = useMemo(() => hunterAgent(asset, all), [asset, all]);
   const run = useMemo(() => hunterRun(all), [all]);
   const hs = hunterState(all);
@@ -173,7 +183,11 @@ export default function SpreadPanel({ asset, onHire, focus }: {
   }, [asset, ses?.address]);
 
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (focus) root.current?.querySelector(`[data-kind="${focus}"]`)?.scrollIntoView({ block: 'nearest' }); }, [focus]);
+  // The card opened to its details on a narrow tab (CSS shows every card whole where they stand side by side).
+  const [open, setOpen] = useState<ArbKind | null>(focus ?? null);
+  useEffect(() => { if (focus) { setOpen(focus); root.current?.querySelector(`[data-kind="${focus}"]`)?.scrollIntoView({ block: 'nearest' }); } }, [focus]);
+  const cardClass = (kind: ArbKind) => `sx-card${open === kind ? ' open' : ''}`;
+  const toggle = (kind: ArbKind) => <button className="sx-tog" aria-expanded={open === kind} onClick={() => setOpen(open === kind ? null : kind)}>{open === kind ? t.p10Less : t.p10More}<Icon name="down" size={14} /></button>;
 
   // The time axis covers what was recorded inside the window: with only an hour of records the hour fills the chart.
   const to = Date.now(), from = Math.max(to - days * 86_400_000, shown[0]?.t ?? 0);
@@ -184,18 +198,24 @@ export default function SpreadPanel({ asset, onHire, focus }: {
   const s = now === 'loading' ? null : now;
 
   /* ----- card 1: what a round trip from the vault costs and leaves, for the amount picked ----- */
-  const trip = s?.state ? vaultTrip(s, s.state, amount) : undefined;
-  // Why the hunter waits, from the record it decides on (the last recorded gap), not from the live read above.
+  // Measured from the pool's usual gap (spread.ts `usualGap`, from the record): a steady gap is not a discount. Without
+  // a usual gap there is no figure (it is not assumed to be zero).
+  const usual = Array.isArray(hist) ? run.usual : undefined;
+  const cheaper = s && usual !== undefined ? usualGross(s.gap, usual) > 0 : false;
+  const trip = s?.state && usual !== undefined ? usualTrip(s.gap, usual, s.state, amount) : undefined;
+  const at100 = s?.state && usual !== undefined ? usualTrip(s.gap, usual, s.state, REF_USD) : undefined;
+  // Why the hunter waits, from the record it decides on (the last recorded gap against the usual one), not from the live read above.
   const lastRec = run.pts[run.pts.length - 1];
-  const lastGap = lastRec ? gapOf(lastRec)! : 0;
-  const waitWhy = !lastRec || lastGap >= 0 ? t.sxWaitDear : lastGap >= -roundTrip(lastRec) ? t.sxWaitSmall : run.reverted ? t.sxWaitSmall : t.sxWaitRecord;
+  const lastD = lastRec && usual !== undefined ? gapOf(lastRec)! - usual : 0;
+  const waitWhy = !lastRec ? t.s10WaitDear : usual === undefined ? t.s10WaitUsual : lastD >= 0 ? t.s10WaitDear : lastD >= -roundTrip(lastRec) ? t.sxWaitSmall
+    : run.moves < MIN_MOVES ? t.s10WaitQuiet : !run.reverted ? t.sxWaitRecord : t.sxWaitSmall;
   const mineBook = mine ? book(mine) : null;
   const lastFill = mine?.fills[mine.fills.length - 1];
   const lastBuy = mine ? [...mine.fills].reverse().find((f) => f.side === 'buy') : undefined;
   const link = (f: { explorerUrl?: string } | undefined, text: string) => (f?.explorerUrl ? <a href={f.explorerUrl} target="_blank" rel="noreferrer">{text} ↗</a> : text);
   const hunterLine = hist === null ? <span className="skel" style={{ display: 'inline-block', height: 14, width: '70%' }} />
     : hist === 'error' ? t.sxHistErr
-    : hs.building ? t.sxHunterBuilding(span(hs.spanMs))
+    : hs.building ? t.p10Collecting(span(hs.spanMs))
     : mine && mineBook && mineBook.qty > 0 && lastBuy ? link(lastBuy, t.sxMineHolding(when(lastBuy.at)))
     : mine && lastFill ? link(lastFill, t.sxMineLast(lastFill.side, when(lastFill.at)))
     : mine ? t.sxMineWait(run.holding && run.since ? t.sxPaperHolding(when(run.since)) : waitWhy)
@@ -229,12 +249,13 @@ export default function SpreadPanel({ asset, onHire, focus }: {
     <div className="sx" ref={root}>
       <div className="sx-cards">
         {/* 1. From the vault, today: the spread hunter. */}
-        <article className="sx-card" data-kind="hunt" data-asset={asset} data-rt={s?.roundTrip} data-net={s?.vaultNet} data-gross={s?.gross}>
+        <article className={cardClass('hunt')} data-kind="hunt" data-asset={asset} data-rt={at100?.cost} data-net={at100?.left} data-gross={at100?.gross} data-usual={usual} data-moves={Array.isArray(hist) ? run.moves : undefined}>
           <header>
             <span className="sx-tag ok">{t.sxVaultTag}</span>
             <h3>{t.sxKind.hunt.name}</h3>
-            <p>{t.sxKind.hunt.line}</p>
+            <p>{t.s10HuntLine}</p>
           </header>
+          {toggle('hunt')}
           <div className="sx-num">
             <div className="sx-now" aria-label={t.sxNow}>
               <small>{t.sxNow}{s ? ` · ${t.sxVs(s.venue)}` : ''}</small>
@@ -244,8 +265,10 @@ export default function SpreadPanel({ asset, onHire, focus }: {
               </>}
               {/* the pool price above: the block it was read at (it rides on the read itself) and how long ago */}
               {s?.at !== undefined && <ReadStamp block={s.block} at={s.at} />}
+              {/* what the conditional figure rests on: the pool's usual gap, and whether anyone trades it */}
+              {Array.isArray(hist) && hist.length > 0 && <p className="sx-usual">{usual !== undefined && <>{t.s10Usual(pc(usual))} · </>}{t.s10Moves(run.moves)}</p>}
             </div>
-            {s && (s.side === 'poolCheap' ? <>
+            {s && (hist === null ? <div className="skel" style={{ height: 30, width: '70%' }} /> : usual === undefined ? <p className="sx-none">{t.s10UsualUnknown}</p> : cheaper ? <>
               <div className="sx-pick">
                 <span>{t.sxAmount}</span>
                 <div className="seg" role="group" aria-label={t.sxAmount}>
@@ -255,27 +278,30 @@ export default function SpreadPanel({ asset, onHire, focus }: {
               </div>
               {trip ? (
                 <div className="sx-trip" data-amount={amount}>
-                  <small>{t.sxIfCloses}</small>
+                  <small>{t.s10IfUsual}</small>
                   <b className="sx-left" data-v={trip.left}>{money(trip.left * amount)}</b>
-                  {/* how that number comes about: the gap in money, less what the two swaps cost */}
-                  <span className="sx-cost" data-v={trip.cost} data-gross={s.gross}>{t.sxTripSum(money(s.gross * amount).replace('+', ''), money(trip.cost * amount).replace('+', ''))}</span>
+                  {/* how that number comes about: how much cheaper than usual, in money, less what the two swaps cost */}
+                  <span className="sx-cost" data-v={trip.cost} data-gross={trip.gross}>{t.s10TripSum(money(trip.gross * amount).replace('+', ''), money(trip.cost * amount).replace('+', ''))}</span>
                 </div>
               ) : <p className="sx-none">{t.sxNoDepth}</p>}
-            </> : <p className="sx-flat">{t.sxNotCheaper}</p>)}
+            </> : <p className="sx-flat">{t.s10NotCheaperUsual}</p>)}
           </div>
-          <button className="b-primary b-block sx-go" disabled={!hunter.runnable} onClick={() => onHire(hunter)}>{t.sxHire}</button>
+          {/* No button that cannot be pressed: before a day of records the card says when it opens. */}
+          {hunter.runnable ? <button className="b-primary b-block sx-go" onClick={() => onHire(hunter)}>{t.sxHire}</button>
+            : Array.isArray(hist) && hs.building ? <p className="sx-go sx-opens">{t.p10ArbOpens}</p> : null}
           <p className="sx-state" data-state={hunterState1}><i aria-hidden /><span>{hunterLine}</span></p>
           {Array.isArray(hist) && !hs.building && <p className="sx-rec">{hunter.trades === 0 ? t.sxNoBuysYet : t.sxPast(hunter.trades, span(hunter.days * 86_400_000), pc(hunter.total - hunter.hold, 1))}</p>}
-          {more([t.sxRuleIn, t.sxExit])}
+          {more([t.s10RuleIn, t.s10Exit])}
         </article>
 
         {/* 2. Both venues at once: needs exchange orders (off unless the server's owner switched them on). */}
-        <article className="sx-card" data-kind="arb2" data-asset={asset}>
+        <article className={cardClass('arb2')} data-kind="arb2" data-asset={asset}>
           <header>
             <span className="sx-tag">{t.sxNeedsCex}</span>
             <h3>{t.sxKind.arb2.name}</h3>
             <p>{s?.side === 'poolDear' ? t.sxArb2Dear : t.sxKind.arb2.line}</p>
           </header>
+          {toggle('arb2')}
           <div className="sx-num">
             <small>{t.sxPer100}</small>
             {now === 'loading' ? <div className="skel" style={{ height: 30, width: '50%' }} />
@@ -291,12 +317,13 @@ export default function SpreadPanel({ asset, onHire, focus }: {
         </article>
 
         {/* 3. Funding carry: needs perpetual orders and margin on the exchange. */}
-        <article className="sx-card" data-kind="carry" data-asset={asset}>
+        <article className={cardClass('carry')} data-kind="carry" data-asset={asset}>
           <header>
             <span className="sx-tag">{t.sxNeedsCex}</span>
             <h3>{t.sxKind.carry.name}</h3>
             <p>{t.sxKind.carry.line}</p>
           </header>
+          {toggle('carry')}
           {!perp ? <div className="sx-num"><p className="sx-flat">{t.sxNoPerp(asset)}</p></div> : (
             <div className="sx-num">
               {fh === undefined ? <div className="skel" style={{ height: 30, width: '80%' }} />
@@ -331,8 +358,8 @@ export default function SpreadPanel({ asset, onHire, focus }: {
           {hist === null ? <div className="skel-block" style={{ height: 150 }} />
             : hist === 'error' ? <p className="sx-none">{t.sxHistErr}</p>
             : shown.length < 2 ? <p className="sx-none">{shown.length ? t.sxFew(shown.length) : t.sxNoRecords}</p>
-            : <GapChart pts={shown} from={from} to={to} />}
-          {shown.length >= 2 && <p className="sx-hist-foot">{t.sxOutside(stats.beat, stats.n)} · {t.sxEvery}</p>}
+            : <GapChart pts={shown} all={all} from={from} to={to} />}
+          {shown.length >= 2 && <p className="sx-hist-foot">{t.s10Outside(stats.beat, stats.n)} · {t.sxEvery}</p>}
         </section>
         <section className="sx-funds" aria-label={t.sxFunding}>
           <header><b>{t.sxFunding}</b><span className="sx-legend">{t.sxFundEvery}</span></header>

@@ -1541,7 +1541,7 @@ button.mc-title:hover .mc-name b { text-decoration: underline; text-underline-of
   .bd-strip small { flex: 0 1 auto; min-width: 0; font-size: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .bd-strip-edge { flex: none; height: 26px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: 999px; background: var(--fill); font-size: 13px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
   .bd-steps { gap: 6px; }
-  .bd-steps b { font-size: 13px; } .bd-steps li:not(.now) b { display: none; }
+  .bd-steps b { font-size: 13px; }
   .bd-cards { grid-template-columns: minmax(0, 1fr); }
   .bd-steps-k { width: 22px; height: 22px; font-size: 12px; }
   .bd-steps button { column-gap: 5px; row-gap: 8px; }
@@ -2104,20 +2104,23 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
    their own cells, and the row takes a second line before anything is clipped. */
 @keyframes ping { 0% { transform: scale(1); opacity: .5; } 80%, 100% { transform: scale(2.8); opacity: 0; } }
 .mine-page { container: mine / inline-size; }
+/* a wide monitor: the page takes the room (round 10: at 2000 it was a narrow pile in the middle of the window) */
+.page.mine-page { max-width: 1440px; }
 .mine-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; min-width: 0; }
-/* a narrow page: the portfolio (the total) first, the rows under it; with nobody at work, the agent to start first */
+/* a phone: the portfolio (the total) first, the rows under it; with nobody at work, the agent to start first */
 .mine-grid > .pf { order: -1; }
 .mine-grid.none > .pf { order: 0; }
-@container mine (min-width: 940px) {
-  .mine-grid { grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; }
+/* from 560px of page (the owner's 1210 window with Moa open, and up) the portfolio stands beside the rows */
+@container mine (min-width: 560px) {
+  .mine-grid { grid-template-columns: minmax(0, 1fr) clamp(208px, 27cqi, 320px); gap: 14px; }
   .mine-grid > .pf { order: 0; position: sticky; top: 76px; }
 }
 /* the bar of agent chips lists the same agents: it is not shown on this page */
 .main:has(> .mine-page) > .agent-bar { display: none; }
-.slots { container: slots / inline-size; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.slots { container: slots / inline-size; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .slot { position: relative; border: 1px solid var(--line-card); border-radius: var(--r-panel); background: var(--bg); transition: box-shadow var(--d2) var(--ease), border-color var(--d1) linear; }
 .slot.mine:hover, .slot.mine.on { box-shadow: 0 1px 2px rgba(0, 0, 0, .04), 0 10px 28px rgba(0, 0, 0, .06); }
-.slot.mine::before { content: ''; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--agent); }
+.slot.mine::before { content: ''; position: absolute; left: -1px; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--agent); }
 .slot.mine.st-paused::before, .slot.mine.st-done::before { opacity: .35; }
 /* three states at a glance: running is in its own colour with a ring that turns; waiting for you is amber and still;
    paused is grey and quiet */
@@ -2127,24 +2130,44 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 .slot.mine.st-paused .slot-name .tbl-link, .slot.mine.st-done .slot-name .tbl-link { color: var(--ink-2); }
 .slot.run { background: linear-gradient(100deg, color-mix(in srgb, var(--agent) 5%, var(--bg)) 0%, var(--bg) 38%); }
 .slot-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 12px 14px 12px 16px; }
-/* a hired agent, wide: one line (who, spent of budget, value now, result, actions) */
-.slot.mine .slot-row { grid-template-columns: 40px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, .9fr) minmax(0, .9fr) auto; grid-template-areas: 'face main money holds pnl acts'; column-gap: 16px; }
-.slot.mine .slot-face { grid-area: face; } .slot.mine .slot-main { grid-area: main; } .slot.mine .slot-money { grid-area: money; }
-.slot.mine .slot-holds { grid-area: holds; } .slot.mine .slot-pnl { grid-area: pnl; } .slot.mine .tbl-actions { grid-area: acts; }
-.slot.mine .slot-none { grid-column: 4 / 6; grid-row: 1; }
-/* middle (the owner's 1210 window): who and the actions on top; the three figures under them */
-@container slots (max-width: 760px) {
-  .slot.mine .slot-row { grid-template-columns: 40px minmax(0, 1.1fr) minmax(0, 1fr) auto; grid-template-areas: 'face main main acts' 'face money holds pnl'; row-gap: 10px; column-gap: 14px; align-items: start; }
-  .slot.mine .slot-face { align-self: start; }
-  .slot.mine .slot-none { grid-column: 3 / 5; grid-row: 2; }
-  .slot.mine .slot-pnl { align-items: flex-end; text-align: right; }
+/* a hired agent on a narrow list (beside the portfolio at 1210, a phone): who and its two controls on top, then its
+   state, then the figures on one line, as in the tab under the chart. The control's word is its tip there. */
+.slot.mine .slot-row { grid-template-columns: 34px minmax(0, 1fr) auto; grid-template-areas: 'face main acts' '. figs figs'; gap: 6px 10px; align-items: start; padding: 10px 8px 10px 14px; }
+.slot.mine .slot-face { grid-area: face; width: 34px; height: 34px; border-radius: 11px; } .slot.mine .slot-main { grid-area: main; gap: 2px; padding-top: 1px; }
+.slot.mine .tbl-actions { grid-area: acts; } .slot.mine .slot-figs { grid-area: figs; }
+.slot.mine .slot-face.orbit::before { border-radius: calc(11px + 4px); }
+.slot-figs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
+.slot-figs > .slot-num { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+.slot-figs .slot-money > small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.slot-figs .slot-num small { font-size: 11.5px; line-height: 18px; font-weight: 600; }
+.slot-figs .slot-num b { font-size: 13.5px; line-height: 18px; }
+.slot-figs .slot-pnl b { font-size: 13.5px; }
+.slot-figs .slot-money .gauge { align-self: center; width: 40px; height: 4px; }
+/* holding: spent of budget and the result on the first line, what the coins are worth (and how many) under them */
+.slot-figs > .slot-pnl { order: 1; }
+.slot-figs > .slot-holds { order: 2; flex-basis: 100%; }
+.slot.mine .slot-act { width: 32px; padding: 0; justify-content: center; }
+.slot.mine .slot-act-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.slot.mine .slot-act.ask { width: auto; padding: 0 12px; }
+/* a wide list (a wide monitor): one line per agent, each figure in its own labelled cell, the controls in words */
+@container slots (min-width: 760px) {
+  .slot.mine .slot-row { grid-template-columns: 38px minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, .9fr) minmax(0, .9fr) 176px; grid-template-areas: 'face main money holds pnl acts'; gap: 0 16px; align-items: center; padding: 10px 12px 10px 16px; }
+  .slot.mine .slot-face { width: 38px; height: 38px; }
+  .slot.mine .slot-figs { display: contents; }
+  .slot.mine .slot-money { grid-area: money; } .slot.mine .slot-holds { grid-area: holds; } .slot.mine .slot-pnl { grid-area: pnl; }
+  .slot.mine .slot-none { grid-column: 4 / 6; grid-row: 1; }
+  .slot-figs > .slot-num { flex-direction: column; align-items: stretch; gap: 2px; order: 0; flex-basis: auto; }
+  .slot-figs .slot-money > small { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .slot-figs .slot-num small { font-size: 12px; line-height: 16px; font-weight: 400; }
+  .slot-figs .slot-num b { font-size: 14.5px; line-height: 20px; }
+  .slot-figs .slot-pnl b { font-size: 15.5px; }
+  .slot-figs .slot-money .gauge { align-self: auto; width: auto; max-width: 160px; height: 5px; }
+  .slot.mine .tbl-actions { justify-content: flex-end; }
+  .slot.mine .slot-act { width: auto; padding: 0 12px; }
+  .slot.mine .slot-act-txt { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+  .slot.mine .slot-act[data-tip]::after { display: none; }
 }
-/* a phone: who on top, the three figures, then the actions */
 @container slots (max-width: 440px) {
-  .slot.mine .slot-row { grid-template-columns: 36px minmax(0, 1fr) minmax(0, 1fr) minmax(0, .9fr); grid-template-areas: 'face main main main' 'money money holds pnl' 'acts acts acts acts'; row-gap: 10px; column-gap: 10px; }
-  .slot.mine .slot-face { width: 36px; height: 36px; border-radius: 11px; }
-  .slot.mine .slot-none { grid-column: 3 / 5; grid-row: 2; }
-  .slot.mine .tbl-actions { justify-content: flex-end; margin: 0 -4px -4px; }
   .slot.ready .slot-row, .slot.add .slot-row { grid-template-columns: 40px minmax(0, 1fr); }
   .slot.ready .slot-go, .slot.add .slot-go { grid-column: 1 / -1; }
 }
@@ -2166,13 +2189,8 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 .slot-name .tbl-link { min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .slot-name b, .slot-name .tbl-link { font-size: 15px; line-height: 21px; font-weight: 700; color: var(--ink-title); letter-spacing: -0.005em; }
 .slot-main .state { font-size: 13px; color: var(--ink-2); flex-wrap: wrap; row-gap: 4px; }
-.state-text { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .slot-rules { font-size: 13px; color: var(--ink-2); }
 /* running, said in words next to the status: it reads in a still screenshot, without motion and without colour */
-.run-pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px 0 8px; border-radius: 999px; font-size: 12px; font-weight: 700; flex: none; white-space: nowrap; }
-.run-pill i { position: relative; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.run-pill.on { background: #e6f4ea; color: #137333; box-shadow: inset 0 0 0 1px rgba(19, 115, 51, .14); }
-.run-pill.on i::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: inherit; animation: ping 2s var(--ease) infinite; }
 .slot-main small { font-size: 12.5px; line-height: 18px; }
 .slot-num { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .slot-num small { font-size: 12px; line-height: 16px; color: var(--ink-3); }
@@ -2256,8 +2274,10 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 .pf-spent .gauge { height: 6px; }
 @container (min-width: 440px) {
   .pf-body { grid-template-columns: 168px minmax(0, 1fr); align-items: center; justify-items: stretch; gap: 22px; padding: 16px 20px; }
-  .pf-side .pf-ring { max-width: 168px; }
+  .pf-side .pf-ring { max-width: 176px; }
   .pf-side .pf-center > b { font-size: 21px; line-height: 26px; }
+  /* a result and its share that do not fit the ring's centre on one line take two, inside the ring */
+  .pf-side .pf-c-sub { flex-wrap: wrap; justify-content: center; row-gap: 0; }
 }
 .pf-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px 20px 20px; border-top: 1px solid var(--line); }
 .pf-empty h3 { font-size: 15.5px; line-height: 22px; font-weight: 700; color: var(--ink-title); letter-spacing: -0.005em; }
@@ -2286,7 +2306,7 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
   .vault-card .vc-nums { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .slot-face.orbit::before, .run-pill i::after, .pf-dot::after, .pf-live i::after, .pf-orbit { animation: none; }
+  .slot-face.orbit::before, .pf-dot::after, .pf-live i::after, .pf-orbit { animation: none; }
   .pf-orbit-dot { display: none; }
 }
 
@@ -2508,6 +2528,37 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 }
 .sx-card { word-break: keep-all; overflow-wrap: anywhere; }
 .sx-card > header { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sx-tog { display: none; }
+.sx-opens { margin: 0; display: flex; align-items: center; justify-content: center; min-height: 40px; padding: 0 14px; border: 1px dashed var(--line-btn); border-radius: 12px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--ink-2); text-align: center; }
+/* A narrow tab (the owner's 1210 window, a phone): three compact rows, each its name and line, the number now, its
+   state and its action; "더 보기" opens one to its amounts, costs and rules (round 10: the three tall cards were a
+   pile of about 1,100px at 1210). */
+@container dock (max-width: 699px) {
+  .sx-cards { gap: 8px; }
+  .sx-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'head tog' 'num num' 'state go'; align-items: center; gap: 8px 12px; padding: 12px 12px 12px 14px; }
+  .sx-card > header { grid-area: head; flex-flow: row wrap; align-items: center; gap: 2px 8px; }
+  .sx-card > header h3 { margin: 0; font-size: 15px; line-height: 21px; }
+  .sx-card > header p { flex-basis: 100%; }
+  .sx-card > .sx-num { grid-area: num; } .sx-card > .sx-state { grid-area: state; } .sx-card > .sx-rec, .sx-card > .sx-more { grid-column: 1 / -1; }
+  .sx-card > .sx-go { grid-area: go; justify-self: end; width: auto; min-width: 0; }
+  .sx-card > button.sx-go { height: 36px; padding: 0 16px; font-size: 14px; }
+  .sx-card > .sx-opens { min-height: 34px; max-width: 220px; padding: 0 12px; font-size: 12.5px; }
+  .sx-tog { grid-area: tog; align-self: start; justify-self: end; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 10px; border: 0; border-radius: 8px; background: none; font-size: 13px; font-weight: 600; color: var(--ink-2); white-space: nowrap; }
+  .sx-tog:hover { background: var(--hover); color: var(--ink-title); }
+  .sx-tog svg { transition: transform var(--d2) var(--ease); }
+  .sx-card.open .sx-tog svg { transform: rotate(180deg); }
+  /* closed: the number on one line; the amounts, the costs, the rates, the record and the rules wait behind "더 보기" */
+  .sx-card:not(.open) :is(.sx-pick, .sx-trip, .sx-rates, .sx-rec, .sx-more, .sx-num > .sx-sub, .sx-now > .rs) { display: none; }
+  .sx-card:not(.open) .sx-num { flex-flow: row wrap; align-items: baseline; gap: 0 8px; }
+  .sx-card:not(.open) .sx-now > small { flex-basis: auto; }
+  .sx-card:not(.open) .sx-now > b, .sx-card:not(.open) .sx-big:not(.none):not(.words) { font-size: 20px; line-height: 26px; }
+  .sx-card:not(.open) .sx-big.words { font-size: 16px; line-height: 22px; }
+}
+/* a phone: the action under the state line, the whole width */
+@container dock (max-width: 440px) {
+  .sx-card { grid-template-areas: 'head tog' 'num num' 'state state' 'go go'; }
+  .sx-card > .sx-go { justify-self: stretch; width: 100%; } .sx-card > .sx-opens { max-width: none; }
+}
 .sx-card h3 { margin: 2px 0 0; font-size: 16px; line-height: 22px; font-weight: 800; letter-spacing: -0.01em; color: var(--ink-title); }
 .sx-card > header p { margin: 0; font-size: 13px; line-height: 19px; color: var(--ink-2); }
 .sx-tag { align-self: flex-start; display: inline-flex; align-items: center; height: 22px; padding: 0 9px; border-radius: 999px; background: #f1f2f4; color: var(--ink-2); font-size: 12px; font-weight: 700; }
@@ -2519,6 +2570,7 @@ button.lps-step-head:hover .lps-step-edit { background: var(--fill-2); color: va
 .sx-now > b { font-size: 22px; line-height: 28px; font-weight: 800; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: var(--ink-title); }
 .sx-side { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .sx-now > .rs { margin-top: 2px; }
+.sx-now > .sx-usual { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; line-height: 16px; color: var(--ink-2); word-break: keep-all; }
 .sx-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
 .sx-cap { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .sx-trip, .sx-rates { display: flex; flex-direction: column; margin: 0; padding: 10px 12px; border-radius: 12px; background: #f6f7f9; }
@@ -3120,6 +3172,9 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 /* behind holding: an outline in ink, the words say it (a column of red pills read as losses everywhere) */
 .pf-vs.behind { background: none; box-shadow: inset 0 0 0 1px var(--line-btn); color: var(--ink-2); }
 .pf-vs.even { background: #f1f2f4; color: var(--ink-2); }
+/* Round 10: a result that rests on very few trades is grey, whatever it says (Perf.tsx VsHold `few`). */
+.pf-vs.few, .mc .pf-vs.few, .rk-row .pf-vs.few { background: #f1f2f4; box-shadow: none; color: var(--ink-2); }
+.pf-few { flex-basis: 100%; font-size: 12px; line-height: 16px; color: var(--ink-3); white-space: normal; word-break: keep-all; }
 /* the Moa AI row when the last model call failed */
 
 /* ---------- Moa's chat about my own agents (src/MineCards.tsx): the card of my agents, and a change proposed as a card ---------- */
@@ -3217,6 +3272,7 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .hz-main > b { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; font-size: 14px; line-height: 19px; font-weight: 700; color: var(--ink-title); }
 .hz-name { min-width: 0; overflow-wrap: break-word; word-break: keep-all; }
 .hz-main > b > :not(.hz-name) { flex: none; }
+.hz-scoring { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding: 8px 12px; border-radius: 10px; background: #f1f2f4; font-size: 13px; line-height: 18px; color: var(--ink-2); word-break: keep-all; }
 .hz-money { display: flex; align-items: center; gap: 6px; min-width: 0; height: 20px; font-size: 13.5px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hz-money > .ct, .hz-money > b { flex: none; font-weight: 800; color: var(--ink-title); }
 .hz-money em { min-width: 0; font-style: normal; font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
@@ -3506,6 +3562,7 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .md-none dd { font-weight: 500; color: var(--ink-3); }
 .md-pnl.pos dd, .md-pnl.pos dd small { color: var(--pos); }
 .md-pnl.neg dd, .md-pnl.neg dd small { color: var(--neg); }
+.md-pnl .md-paper { padding: 0 6px; border-radius: 999px; background: #f1f2f4; color: var(--ink-2); font-weight: 700; }
 .md-add { margin-top: 6px; }
 .md-add button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 12px; border: 1px dashed #cdd0d6; border-radius: 12px; background: none; text-align: left; color: var(--ink-2); transition: background-color var(--d1) linear, border-color var(--d1) linear; }
 .md-add button:hover { background: var(--hover); border-color: var(--line-btn); }
@@ -3804,9 +3861,11 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .mp-fbtn { flex: none; display: inline-flex; align-items: center; gap: 7px; height: 40px; padding: 0 14px; border: 1px solid var(--line-btn); border-radius: 999px; background: var(--bg); font-size: 14px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
 .mp-fbtn:hover { background: var(--hover); color: var(--ink-title); }
 .mp-fbtn.on { border-color: var(--ink-title); box-shadow: inset 0 0 0 1px var(--ink-title); color: var(--ink-title); }
-.mp-bar[data-fit='mid'] { gap: 8px; }
-.mp-bar[data-fit='mid'] .mp-venue button, .mp-bar[data-fit='mid'] .mp-coins button, .mp-bar[data-fit='mid'] .pf-switch button { padding: 0 10px; }
-.mp-bar[data-fit='mid'] .mp-coins button { gap: 5px; }
+/* the first tab's row (side, coin, period) is laid out the same way, so its period stays on that row at 1210 (round 10) */
+.mp-bar[data-fit='mid'], .mp-startbar[data-fit='mid'] { gap: 8px; }
+.mp-bar[data-fit='mid'] .mp-venue button, .mp-bar[data-fit='mid'] .mp-coins button, .mp-bar[data-fit='mid'] .pf-switch button,
+.mp-startbar[data-fit='mid'] .mp-venue button, .mp-startbar[data-fit='mid'] .mp-coins button, .mp-startbar[data-fit='mid'] .pf-switch button { padding: 0 10px; }
+.mp-bar[data-fit='mid'] .mp-coins button, .mp-startbar[data-fit='mid'] .mp-coins button { gap: 5px; }
 .mp-tools[data-fit='mid'] { flex-wrap: nowrap; gap: 8px; }
 .mp-tools[data-fit='mid'] .mp-search { flex: 1 1 120px; min-width: 110px; max-width: none; }
 .mp-tools[data-fit='mid'] .mp-hz button { padding: 0 11px; }
@@ -3855,11 +3914,54 @@ a.aip-onchain:hover { background: color-mix(in srgb, #8b3fe0 17%, var(--bg)); }
 .coin-btc::before { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7.6 5.6v8.8M7.6 5.6h3.3a2.1 2.1 0 0 1 0 4.2H7.6M7.6 9.8h3.8a2.3 2.3 0 0 1 0 4.6H7.6M9.3 4.1v1.5M9.3 14.4v1.5M11.1 4.1v1.5M11.1 14.4v1.5'/%3E%3C/svg%3E") center / 100% no-repeat, linear-gradient(135deg, #ffc67a, #f7931a); }
 .coin-eth::before { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='1.9' stroke-linecap='round'%3E%3Cpath d='M6.3 6h7.4M7.7 10h4.6M6.3 14h7.4'/%3E%3C/svg%3E") center / 100% no-repeat, linear-gradient(135deg, #b5c3ff, #627eea); }
 .coin-hsk::before { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 5.6v8.8M13 5.6v8.8M7 10h6'/%3E%3C/svg%3E") center / 100% no-repeat, linear-gradient(135deg, #c7a6ff, #6d4ce0); }
-/* My agents on a narrower page: the portfolio is a strip over the rows, its ring small beside the figures */
-@container mine (max-width: 939px) {
+/* My agents on a phone: the portfolio is a strip over the rows, its ring small beside the figures */
+@container mine (max-width: 559px) {
   .pf-side .pf-body { grid-template-columns: 144px minmax(0, 1fr); justify-items: stretch; align-items: center; gap: 18px; padding: 14px 18px; }
   .pf-side .pf-ring { max-width: 144px; }
   .pf-side .pf-center > b { font-size: 18px; line-height: 22px; }
   .pf-side .pf-center small { font-size: 11px; line-height: 14px; }
   .pf-side .pf-c-sub { gap: 4px; font-size: 11.5px; } .pf-side .pf-c-sub em { font-size: 10.5px; }
 }
+/* My agents from 560px of page: the portfolio is a column beside the rows (208–320px): its switch spans the column and
+   the ring is a little smaller, so the column ends well before the rows do */
+@container mine (min-width: 560px) {
+  .pf-side .pf-head { padding: 12px 14px 12px 16px; }
+  .pf-side .pf-switch { margin-left: 0; flex: 1 1 100%; } .pf-side .pf-switch button { flex: 1; }
+  .pf-side .pf-body { gap: 12px; padding: 14px 16px 16px; }
+  .pf-side .pf-ring { max-width: 176px; }
+  .pf-side .pf-center > b { font-size: 21px; line-height: 26px; }
+  /* a result and its share that do not fit the ring's centre on one line take two, inside the ring */
+  .pf-side .pf-c-sub { flex-wrap: wrap; justify-content: center; row-gap: 0; }
+}
+
+/* ---------- round 10, team C: consistency ----------
+   One primary button: .btn-primary (the sheets, the chat) looks exactly like .b-primary (the rows, the dock).
+   "Holding now" is one dot colour everywhere (the accent, as on the market cards): green stays for money.
+   Text that must not leave a syllable alone on a line: feed titles, toasts, hints, chat lines, the detail's chips. */
+.btn-primary { height: 36px; gap: 6px; padding: 0 16px; font-weight: 700; }
+.ar-live { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.hc-title b, .chart-wheel-hint, .toast { word-break: keep-all; overflow-wrap: break-word; text-wrap: balance; }
+.note-text, .md-ev-text, .fu, .md-note { word-break: keep-all; overflow-wrap: break-word; text-wrap: pretty; }
+/* the detail's "잘 통할 때 / 힘들 때" chips wrap instead of cutting the sentence off */
+.dt-chips span { align-items: flex-start; white-space: normal; overflow: visible; text-overflow: clip; word-break: keep-all; overflow-wrap: break-word; line-height: 19px; }
+.dt-chips span svg { margin-top: 2px; }
+/* a long English name takes a second line rather than an ellipsis ("Big Turtle Gua…") */
+.hz-name { white-space: normal; word-break: keep-all; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* the builder: a result that rests on a handful of trades says so first, in plain ink */
+.bd-verdict.few { background: var(--fill); color: var(--ink-title); font-weight: 500; }
+.bd-verdict.few b { font-weight: 700; }
+/* the vault test: the contract's own error text, folded under 자세히 */
+.vp-raw { margin-top: 2px; }
+.vp-raw summary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: var(--ink-3); font-size: 11.5px; list-style: none; }
+.vp-raw summary::-webkit-details-marker { display: none; }
+.vp-raw summary::after { content: '▾'; font-size: 10px; }
+.vp-raw[open] summary::after { content: '▴'; }
+.vp-raw code { display: block; margin-top: 2px; }
+/* Moa AI's log: its raw record is one quiet link */
+.aip-log-raw { margin-left: 6px; color: var(--ink-3); font-size: 12.5px; }
+/* Moa AI in the market: resting, its card has one button (its record); holding nothing, it says what 0% means */
+.aip-card.off .mc-foot { grid-template-columns: minmax(0, 1fr); }
+.aip-zero { max-width: 220px; margin-top: 4px; font-style: normal; font-size: 12.5px; line-height: 17px; color: var(--ink-2); word-break: keep-all; }
+/* My agents in demo: the dock's line, in the portfolio's facts */
+.pf-demo { margin: 0; font-weight: 600; color: var(--warn); word-break: keep-all; }
+p.pf-demo { font-size: 12.5px; line-height: 17px; }

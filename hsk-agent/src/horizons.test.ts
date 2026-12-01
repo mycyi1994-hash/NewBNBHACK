@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HORIZON, SHORT_MAX_DAYS, SWING_MAX_DAYS, TIER, horizonForDays, horizonOf, medianHoldDays, tradesOn, onCex, CEX_ONLY, type Agent, type RuleId } from './agents.ts';
-import { ALWAYS_IN, byHorizon, columnOf, columns, HORIZONS, layoutFor, listedOn, catalogFor, orderColumn, ROWS } from './horizons.ts';
+import { HORIZON, SHORT_MAX_DAYS, SWING_MAX_DAYS, TIER, tierOf, horizonForDays, horizonOf, medianHoldDays, tradesOn, onCex, CEX_ONLY, type Agent, type RuleId } from './agents.ts';
+import { ALWAYS_IN, byHorizon, columnOf, columnPicks, columns, HORIZONS, layoutFor, listedOn, catalogFor, orderColumn, ROWS } from './horizons.ts';
 
 const DAY = 86_400;
 /** A flat year of daily points, so tiers and period results have something to read. */
@@ -111,4 +111,22 @@ test('the layout follows the panel width: four columns, three with the mix under
   // The interface scales with the root font size, and so do the cut-offs.
   assert.equal(layoutFor(1100, 14.5), 'mid');
   assert.deepEqual(ROWS, { wide: 4, mid: 3, phone: 3 });
+});
+
+test('the top of each column, per coin and never a lab agent, is what the marketplace main list always holds', () => {
+  const list = (['BTC', 'ETH'] as const).flatMap((base) => RULES.map((rule) => fake({ rule, base, id: `${rule}-${base}` })));
+  const picks = columnPicks(list);
+  for (const base of ['BTC', 'ETH']) {
+    const cols = columns(list.filter((a) => a.base === base));
+    const mine = picks.filter((a) => a.base === base);
+    assert.ok(mine.length >= 1 && mine.length <= 3, `${base}: at most one per column`);
+    for (const a of mine) {
+      const h = columnOf(a)!;
+      assert.equal(a.id, cols[h].find((x) => tierOf(x) !== 'lab')!.id, `${base} ${h}: the column's first agent that is not in the lab`);
+    }
+    for (const h of HORIZONS) if (cols[h].some((x) => tierOf(x) !== 'lab')) assert.ok(mine.some((a) => columnOf(a) === h), `${base} ${h}: a pick`);
+  }
+  assert.ok(picks.every((a) => tierOf(a) !== 'lab'), 'no lab agent');
+  assert.equal(new Set(picks.map((a) => a.id)).size, picks.length, 'none twice');
+  assert.deepEqual(columnPicks([]), []);
 });

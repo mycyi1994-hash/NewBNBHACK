@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { afterStop, book, budgetUsed, decide, leftToSpend, nextCheck, settle, shortBuy, statusOf, DAY, type DecideOpts, type HiredAgent, type Signal } from './runner.ts';
-import { fillPlan, startAmounts, suggestedDay } from './hireSteps.ts';
+import { fillPlan, inOutPer, startAmounts, suggestedDay } from './hireSteps.ts';
 import { parseIntent } from './intent.ts';
 
 const H = 3_600_000;
@@ -178,4 +178,36 @@ test('the hire sheet says what the runner does: slices, how many, and a daily li
   let n = 0;
   for (let k = 0; k < 20; k++) { const before = h.fills.length; h = pass(h, { kind: 'position', live: true }, T0 + k * 300_000, 100, { maxTradeUsd: 8 }); n += h.fills.length - before; }
   assert.equal(n, fillPlan(10, 100, 8).parts);
+});
+
+test('round 10: an in/out agent asking first fills its budget in one yes (or the vault’s per-trade limit); on its own, $10 slices', () => {
+  assert.equal(inOutPer('ask', 100), 100, 'one approval for $100, not ten');
+  assert.equal(inOutPer('ask', 100, 40), 40, 'never above the vault’s per-trade limit');
+  assert.equal(inOutPer('auto', 100), 10);
+  assert.equal(inOutPer('auto', 5), 5);
+  assert.deepEqual(startAmounts('ema', 100, Infinity, { mode: 'ask', inOut: true }), { perBuyUsd: 100, budgetUsd: 100 });
+  assert.deepEqual(startAmounts('ema', 100, 30, { mode: 'ask', inOut: true }), { perBuyUsd: 30, budgetUsd: 100 });
+  assert.deepEqual(startAmounts('basket', 100, 30, { mode: 'ask', inOut: true }), { perBuyUsd: 100, budgetUsd: 100 }, 'a weight agent is saved as its budget');
+  assert.deepEqual(startAmounts('daily', 100, Infinity, { mode: 'ask' }), { perBuyUsd: 10, budgetUsd: 100 }, 'a collect agent still buys $10 a day');
+  // the runner then asks for the whole budget at once: one order, one approval
+  const h = hired({ mode: 'ask', ...startAmounts('ema', 100, Infinity, { mode: 'ask', inOut: true }) });
+  const d = decide(h, { kind: 'position', live: true, price: 50 }, T0);
+  assert.equal(d.type, 'order');
+  assert.equal(d.type === 'order' ? d.order.usd : 0, 100);
+  assert.equal(fillPlan(h.perBuyUsd, h.budgetUsd).parts, 1);
+});
+
+test('round 10: a demo approval becomes a "모의" fill at the pool price, less the fee; a sell never sells more than held', async () => {
+  const { paperFill, hasPaper } = await import('./runner.ts');
+  const h = hired({ mode: 'ask' });
+  const buy = paperFill(h, { side: 'buy', usd: 50 }, 100, T0, 0.003)!;
+  assert.deepEqual(buy, { at: T0, side: 'buy', usd: 50, qty: (50 * 0.997) / 100, paper: true });
+  assert.equal(paperFill(h, { side: 'buy', usd: 50 }, undefined, T0, 0.003), undefined, 'no price read: nothing is filled');
+  const held = { ...h, fills: [buy] };
+  assert.ok(hasPaper(held) && !hasPaper(h));
+  assert.equal(book(held).qty, buy.qty, 'the books show the position');
+  const sell = paperFill(held, { side: 'sell', qty: 99 }, 110, T0 + 1, 0.003)!;
+  assert.equal(sell.qty, buy.qty, 'never more than it holds');
+  assert.ok(Math.abs(sell.usd - buy.qty * 110 * 0.997) < 1e-12);
+  assert.equal(paperFill(h, { side: 'sell', qty: 1 }, 110, T0, 0.003), undefined, 'nothing held: nothing sold');
 });

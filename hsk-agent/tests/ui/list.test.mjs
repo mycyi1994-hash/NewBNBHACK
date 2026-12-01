@@ -14,8 +14,10 @@ const readLists = (page) => page.evaluate(() => [{
   rows: [...document.querySelectorAll('.hz-col .hz-row[data-agent]')].filter((li) => li.querySelector('.hz-money .ct') && !li.classList.contains('ai')).map((li) => ({
     name: li.querySelector('.hz-name')?.textContent ?? '',
     amount: li.querySelector('.hz-money .ct-v')?.textContent ?? '',
-    badge: li.querySelector('.pf-vs')?.textContent ?? '',
-    cls: li.querySelector('.pf-vs')?.className ?? '',
+    // Round 10: a result on very few trades reads "거래 2번뿐" in grey; the comparison it stands for rides on the badge
+    // (data-vs, data-cls) and is checked like any other.
+    badge: li.querySelector('.pf-vs')?.dataset.vs ?? li.querySelector('.pf-vs')?.textContent ?? '',
+    cls: li.querySelector('.pf-vs')?.dataset.cls ?? li.querySelector('.pf-vs')?.className ?? '',
   })),
 }]);
 

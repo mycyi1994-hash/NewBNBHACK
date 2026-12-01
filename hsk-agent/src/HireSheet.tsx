@@ -25,11 +25,12 @@ import { newId } from './runner.ts';
 import { sharedLabel, whoText } from './Shared.tsx';
 import { Icon } from './Icons.tsx';
 import { AiBadge } from './AiPanel.tsx';
+import { markRule } from './Shared.tsx';
 import { book, budgetUsed, spendsOnce, type Amounts, type HireChoice, type HiredAgent, type Mode } from './runner.ts';
 import { hiredName, money } from './hiredText.ts';
 import { setLimits, setSession, setStopLoss, type SendResult } from './account.ts';
 import { WaitDots } from './motion.tsx';
-import { BUDGET_STEPS, fillPlan, mayDouble, PER_STEPS, startAmounts, suggestedDay, walletSteps } from './hireSteps.ts';
+import { BUDGET_STEPS, fillPlan, inOutPer, mayDouble, PER_STEPS, startAmounts, suggestedDay, walletSteps } from './hireSteps.ts';
 import { readCexStatus, type CexStatus } from './cexStart.tsx';
 import { amountProblem, MAX_AMOUNT, wonText, type AmountProblem } from './amountInput.ts';
 import { loadRunnerStatus } from './RunnerPanel.tsx';
@@ -106,13 +107,17 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
       const budget = acc?.kind === 'accumulate' ? scheduleOf(acc).totalUsd ?? acc.budgetUsd ?? per * 10 : per * 10;
       return { perBuyUsd: per, budgetUsd: Math.max(per, budget) };
     }
-    return target.budgetUsd ? startAmounts(target.agent.rule, target.budgetUsd, maxTrade) : { perBuyUsd: Math.min(10, maxTrade), budgetUsd: 100 };
+    // An in/out agent opened asking first fills its budget in one yes (hireSteps.ts `inOutPer`); on the exchange it is always on its own.
+    const how = { mode: onCex ? 'auto' as const : 'ask' as const, inOut: target.agent.kind === 'position' };
+    return startAmounts(target.agent.rule, target.budgetUsd ?? 100, maxTrade, how);
   }, [target, maxTrade]);
   const open = target.kind === 'edit' && target.to ? target.to : start;
   const [per, setPer] = useState(open.perBuyUsd);
   const [budget, setBudget] = useState(open.budgetUsd);
 
-  const setPerKeep = (v: number) => { setPer(v); if (budget < v) setBudget(BUDGET.find((b) => b >= v) ?? v); };
+  // Until the owner sets the per-buy amount by hand, an in/out agent's slice follows its mode and budget (effect below).
+  const [perTouched, setPerTouched] = useState(false);
+  const setPerKeep = (v: number) => { setPerTouched(true); setPer(v); if (budget < v) setBudget(BUDGET.find((b) => b >= v) ?? v); };
   const startMode: Mode = onCex ? 'auto' : target.kind === 'edit' ? target.hired.mode : 'ask';
   const [mode, setMode] = useState<Mode>(startMode);
   const real = !!vault?.configured;
@@ -180,6 +185,11 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   // Moa AI is a weight agent too, sized by the share its AI sets; on auto only while the server's AI is on.
   const isAiRule = rule === 'aiPilot';
   const weighted = !!rule && (isWeightRule(rule) || isAiRule);
+  // A new in/out hire: asking first, one slice of the whole budget (or the vault's per-trade limit); on its own, $10 at a time.
+  useEffect(() => {
+    if (perTouched || onCex || target.kind !== 'agent' || target.agent.kind !== 'position' || weighted) return;
+    setPer(inOutPer(mode, budget, maxTrade));
+  }, [mode, budget, maxTrade]); // eslint-disable-line react-hooks/exhaustive-deps
   // A weight agent has no per-buy amount (it is saved as its budget), so only its budget is checked.
   // On the exchange: the wallet's switch is on, the server runs agents, and the amounts fit the wallet's exchange limits.
   const cexMine = cex?.mine;
@@ -283,7 +293,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
       <div className="hire" data-venue={onCex ? 'cex' : 'dex'}>
         {rule && !isAiRule && (
           <div className="hire-who">
-            <Face rule={rule} base={base} size="lg" />
+            <Face rule={target.kind === 'agent' && target.agent.shared && target.agent.made ? markRule({ id: target.agent.shared.id, spec: target.agent.made }) : rule} base={base} size="lg" />
             <p>{target.kind === 'agent' && target.agent.made ? ruleLines(t, target.agent)[0] : t.agPlain[rule]}</p>
           </div>
         )}
@@ -339,8 +349,8 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
             {overDay && <small className="hire-over">{t.hsOverDay(money(dayCap!))}</small>}
           </label>
         </div>
-        {atSize && atSize.usd === budget && <p className="hire-sub">{t.hsAtSize(t.pfName[atSize.days] ?? '', `$${money(budget)}`, t.vsHold(pct(atSize.edge)))}</p>}
-        {weighted ? <p className="hire-times">{isAiRule ? t.aiHsWeight : rule && isWeightRule(rule) ? t.hrWeight(Math.round(BAND[rule] * 100)) : t.hsWeight}</p> : budget < per ? <p className="hire-sub warn">{t.hsBudgetLow}</p> : fills ? (
+        {atSize && atSize.usd === budget && !budgetBad && <p className="hire-sub">{t.hsAtSize(t.pfName[atSize.days] ?? '', `$${money(budget)}`, t.vsHold(pct(atSize.edge)))}</p>}
+        {weighted ? <p className="hire-times">{isAiRule ? t.aiHsWeight : rule === 'basket' ? t.hrBasket : rule && isWeightRule(rule) ? t.hrWeight(Math.round(BAND[rule] * 100)) : t.hsWeight}</p> : budget < per ? <p className="hire-sub warn">{t.hsBudgetLow}</p> : fills ? (
           <>
             <p className="hire-times">{t.hrFill(money(fill.slice), money(budget), fill.parts)}</p>
             {fill.parts > 1 && <p className="hire-sub">{auto || onCex ? t.hrFillAuto : t.hrFillAsk}</p>}

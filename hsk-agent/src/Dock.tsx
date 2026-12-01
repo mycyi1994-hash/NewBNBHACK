@@ -57,9 +57,11 @@ export function useMarketAgents(venue: 'cex' | 'dex', market: cex.Market, asset:
     // The market's own agents, then the ones the user made for it. On the HSKSwap tab the same strategies are
     // listed (their signals come from the exchange's daily candles; the trades happen on HSKSwap), plus the agents
     // that buy on a schedule, which only exist there.
-    // From the server's cache in one request (scored every ~5 minutes; `at` says when), else scored here (agentsClient.ts).
-    marketAgents(venue, market, asset).then((x) => { if (alive) { setList(x.list); setListAt(x.at); } }, () => alive && setFailed(true));
-    return () => { alive = false; };
+    // From the server's cache (scored every ~5 minutes; `at` says when), waiting while a freshly started server scores
+    // (agentsClient.ts: never scored here instead). Leaving the market stops the asking.
+    const stop = new AbortController();
+    marketAgents(venue, market, asset, stop.signal).then((x) => { if (alive) { setList(x.list); setListAt(x.at); } }, () => alive && setFailed(true));
+    return () => { alive = false; stop.abort(); };
   }, [venue, market.symbol, asset, again, mine]); // eslint-disable-line react-hooks/exhaustive-deps
   return { list, failed, at: listAt, retry: () => setAgain((n) => n + 1) };
 }
@@ -341,7 +343,7 @@ function Backtest({ a, year, ranked, cursor, note, onSelect, onHire, onAsk }: {
         )}
         {!a.runnable && <p className="bt-demo">{t.whyNot(a.base)}</p>}
         <div className="dt-cta">
-          {a.runnable && <button className="b-primary hire" onClick={() => onHire(year)}>{t.acHire}</button>}
+          {a.runnable && <button className={`${lab ? 'b-secondary' : 'b-primary'} hire`} onClick={() => onHire(year)}>{t.acHire}</button>}
           <button className="b-secondary" onClick={() => onAsk(year)}><Spark size={14} />{t.acAsk}</button>
         </div>
       </section>

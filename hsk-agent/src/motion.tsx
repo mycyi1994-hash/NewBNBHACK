@@ -330,23 +330,16 @@ const DIGITS = '0123456789';
 const num = (s: string) => { const v = Number(s.replace(/[^0-9.-]/g, '')); return Number.isFinite(v) && /\d/.test(s) ? v : null; };
 
 /**
- * A number whose digits roll to their new value. On first show it rolls up from zeros.
- * When the value goes up or down it briefly tints green or red. Text that is not a number
- * ("—", "…") renders as is.
+ * A number whose digits roll to their new value. The first value it shows (on first paint, or after "—" while it was
+ * loading) is simply there: rolling up from zeros made the first screen read "$5⁸0,124" for seconds. Only a real
+ * change of a value already shown rolls, each place from its old digit to its new one. When the value goes up or
+ * down it briefly tints green or red. Text that is not a number ("—", "…") renders as is.
  */
 export function RollNum({ text, className, flash = true }: { text: string; className?: string; flash?: boolean }) {
-  const [shown, setShown] = useState(() => text.replace(/\d/g, '0'));
   const [tick, setTick] = useState<'' | 'up' | 'down'>('');
   const prev = useRef<string | null>(null);
 
-  const shownRef = useRef(shown); shownRef.current = shown;
   useEffect(() => {
-    // Coming from "—" or a different shape: lay the digits down as zeros first, then roll on the next frames.
-    const zeros = text.replace(/\d/g, '0');
-    const shape = (x: string) => x.replace(/\d/g, '0');
-    let raf = 0, raf2 = 0;
-    if (shape(shownRef.current) !== zeros) setShown(zeros);
-    raf = requestAnimationFrame(() => { raf2 = requestAnimationFrame(() => setShown(text)); });
     const a = prev.current !== null ? num(prev.current) : null, b = num(text);
     let timer: ReturnType<typeof setTimeout> | undefined;
     if (flash && a !== null && b !== null && a !== b) {
@@ -354,12 +347,13 @@ export function RollNum({ text, className, flash = true }: { text: string; class
       timer = setTimeout(() => setTick(''), 900);
     }
     prev.current = text;
-    return () => { cancelAnimationFrame(raf); cancelAnimationFrame(raf2); if (timer) clearTimeout(timer); };
+    return () => { if (timer) clearTimeout(timer); };
   }, [text, flash]);
 
   if (!/\d/.test(text)) return <span className={className}>{text}</span>;
-  // Align digits from the right so 99 → 100 rolls each place, not every character.
-  const chars = [...shown];
+  // Each column is keyed by its place from the right, so 99 → 100 rolls each place, not every character. A column new
+  // on screen is drawn at its digit (nothing to move from); a column that was there moves to its new digit.
+  const chars = [...text];
   return (
     <span className={`rn${tick ? ` rn-${tick}` : ''}${className ? ` ${className}` : ''}`} aria-label={text} role="text">
       {chars.map((c, i) => {

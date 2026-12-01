@@ -117,19 +117,40 @@ describe('My agents: one compact row per agent', () => {
         const box = row.getBoundingClientRect();
         return [...row.querySelectorAll('.slot-row *')].filter((el) => {
           const r = el.getBoundingClientRect();
-          if (!r.width) return false;
+          // nothing shown, or a word kept for screen readers only (1px, clipped on purpose: the narrow row's labels)
+          if (!r.width || (r.width <= 1 && r.height <= 1)) return false;
           const clipped = el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflow !== 'visible';
           return clipped || r.right > box.right + 1 || r.left < box.left - 1;
         }).map((el) => `${row.dataset.hired}: ${el.className.baseVal ?? el.className} "${el.textContent.slice(0, 20)}"`);
       }));
       assert.deepEqual(cut, []);
-      if (viewport.width === 1210) {
-        const h = await page.evaluate(() => document.querySelector('.mine-page .mine-grid').getBoundingClientRect().height);
-        assert.ok(h < 1450, `the eight rows and the portfolio take ${Math.round(h)}px (the page was 2,792px in all before)`);
+      // round 10: compact rows (one per agent, as in the tab under the chart), the portfolio beside them from 1200px up,
+      // and the page using the width of a wide monitor
+      const geo = await page.evaluate(() => {
+        const box = (el) => el.getBoundingClientRect();
+        const rows = [...document.querySelectorAll('.mine-page .slot.mine')].map((el) => ({ h: Math.round(box(el).height), traded: !el.querySelector('.slot-none') }));
+        const list = box(document.querySelector('.mine-page .slots')), pf = box(document.querySelector('.mine-page .pf'));
+        return { rows, grid: Math.round(box(document.querySelector('.mine-page .mine-grid')).height), list: { x: list.x, right: list.right, y: list.y, w: list.width }, pf: { x: pf.x, y: pf.y, bottom: pf.bottom } };
+      });
+      const quiet = Math.max(...geo.rows.filter((r) => !r.traded).map((r) => r.h)), tallest = Math.max(...geo.rows.map((r) => r.h));
+      if (viewport.width >= 1200) {
+        assert.ok(geo.pf.x >= geo.list.right - 1 && Math.abs(geo.pf.y - geo.list.y) <= 1, 'the portfolio stands beside the rows, level with the first');
+      } else {
+        assert.ok(geo.pf.bottom <= geo.list.y + 1, 'a phone: the portfolio over the rows');
       }
-      // two controls in sight on each row (pause or resume, and ⋯); the rest is named in the menu
+      const said = geo.rows.map((r) => r.h).join(', ');
+      assert.ok(quiet <= (viewport.width === 2000 ? 76 : 96), `rows before a first trade: ${said}px (they were 130–172px cards)`);
+      assert.ok(tallest <= (viewport.width === 2000 ? 92 : 120), `a row that holds coins takes one more line at most: ${said}px`);
+      if (viewport.width === 1210) assert.ok(geo.grid < 1982 / 2, `the eight rows and the portfolio take ${geo.grid}px: under half of the 1,982px page before`);
+      if (viewport.width === 2000) assert.ok(geo.list.w >= 880, `the rows use the wide window: ${Math.round(geo.list.w)}px (a narrow pile in the middle before)`);
+      // two controls in sight on each row (pause or resume, and ⋯); the rest is named in the menu. Where the row is
+      // narrow (beside the portfolio at 1210, a phone) pause is its icon, named for screen readers and on hover.
       const first = page.locator('.mine-page .slot.mine').first();
       assert.equal(await first.locator('.slot-act').count(), 1);
+      const pause = page.locator('.mine-page .slot.mine .slot-act').filter({ hasText: '멈추기' }).first();
+      assert.equal(await pause.getAttribute('data-tip'), '멈추기');
+      assert.equal(await pause.locator('.slot-act-txt').evaluate((el) => el.getBoundingClientRect().width > 8), viewport.width === 2000, 'the word shows on the wide rows only');
+      assert.equal(await pause.evaluate((el) => el.textContent.trim()), '멈추기', 'its name, also where only the icon shows');
       await first.locator('.menu-trigger').click();
       assert.deepEqual(await first.locator('[role="menuitem"]').allInnerTexts(), ['금액 바꾸기', '기록 보기 (1)', 'Moa에게 묻기', '삭제']);
       await first.locator('[role="menuitem"]', { hasText: '기록 보기' }).click();

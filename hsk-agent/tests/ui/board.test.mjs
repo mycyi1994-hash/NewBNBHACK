@@ -262,7 +262,7 @@ describe('the recommended mix', () => {
     assert.deepEqual(await page.locator('.modal .mixs-amt b').allInnerTexts(), want.map((p) => `$${p[1]}`));
     // The same safety lines as the hire sheet, and that this is a demo. (Changed on purpose, round 9 R4: there is no
     // stop bar on the Trade screen; agents are stopped in My agents.)
-    assert.deepEqual(await page.locator('.modal .hire-checks li').allInnerTexts(), ['Stops when the budget is spent', 'Stop it any time in My agents', 'Only you can withdraw']);
+    assert.deepEqual(await page.locator('.modal .hire-checks li').allInnerTexts(), ['Never holds more than the budget', 'Stop it any time in My agents', 'Only you can withdraw']);
     assert.match(await page.locator('.modal .mixs-ask').innerText(), /asks before every trade/);
     assert.match(await page.locator('.modal .hire-note.demo').innerText(), /demo/i);
     assert.equal(await page.locator('.modal .mixs-seq').count(), 0, 'no wallet is needed in the demo');
@@ -278,8 +278,9 @@ describe('the recommended mix', () => {
     assert.deepEqual(want.map(([rule]) => by(rule).budgetUsd), want.map((p) => p[1] * 2.5));
     if (three) assert.equal(by(want[1][0]).budgetUsd, 75);
     assert.ok(hired.every((h) => h.mode === 'ask' && !h.paused && h.source.type === 'market' && h.asset === 'BTC' && h.fills.length === 0), 'each asks first, and nothing was traded');
-    // The default and Moa AI hold a share of their budget (saved with no per-buy amount); an in/out mid part buys $10 at a time, as the hire sheet saves it.
-    assert.ok(hired.every((h) => (['basket', 'aiPilot', 'donchEns', 'maEns', 'volTarget', 'coreTrend', 'tsmom3'].includes(h.source.rule) ? h.perBuyUsd === h.budgetUsd : h.perBuyUsd === Math.min(10, h.budgetUsd))), 'saved as the hire sheet saves each');
+    // The default and Moa AI hold a share of their budget (saved with no per-buy amount); round 10 (changed on purpose):
+    // an in/out mid part asking first fills its share in one yes (hireSteps.ts inOutPer), as the hire sheet saves it.
+    assert.ok(hired.every((h) => h.perBuyUsd === h.budgetUsd), 'saved as the hire sheet saves each');
     assert.match(await page.locator('.toast').last().innerText(), new RegExp(`${want.length} agents hired`));
     // They are in the one store every hire goes to, so My agents counts them like any other hire.
     await page.waitForFunction((n) => document.querySelector('.tdock-count')?.textContent === String(n), want.length, { timeout: 15_000 });

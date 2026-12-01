@@ -84,7 +84,9 @@ describe('the agent market: tabs', () => {
     assert.deepEqual(await page.locator('.mp-hz button').allInnerTexts(), ['전체', '장기', '중기', '단기']);
     assert.match(await page.locator('.mp-sortsay').innerText(), /Moa 순서예요/);
     await page.locator('.mp-venue [data-venue="cex"]').click();
-    assert.match(await page.locator('.mp-cex-line').innerText(), /API 키는 시작할 때 물어봐요/);
+    // Exchange orders are off on this server: the strip says that one thing, as the dock does (round 10, C5).
+    assert.equal((await page.locator('.mp-cex-line').innerText()).trim(), '이 서버에서는 거래소 주문이 꺼져 있어요 · 미리보기만 돼요');
+    assert.equal(await page.locator('.mp-cex-line').getAttribute('data-trading'), 'off');
     // Exchange orders are off on this server: the CEX side's action previews (round 9, D1-1).
     assert.match(await page.locator('.mp-list .mc .mp-run[data-act="start"]').first().innerText(), /미리보기/);
     assert.deepEqual(await page.locator('.mc.only .mc-name b').allInnerTexts(), ['BTC 양쪽 아비트라지', 'BTC 펀비 받기']);
@@ -277,7 +279,9 @@ describe('the agent market: the marketplace', () => {
     await page.waitForFunction(() => document.querySelector('.mp-labwarn') && [...document.querySelectorAll('.mp-list .mc[data-agent]')].every((c) => c.querySelector('.mc-tag[data-tier="lab"]')), null, { timeout: 10_000 });
     assert.ok(await page.locator('.mp-list .mc[data-agent]').count() >= 1);
     assert.match(await page.locator('.mp-list .mc .mc-tag').first().innerText(), /Lab/);
-    await page.locator('.mp-list .mc .mp-run:not(.ghost)').first().click();
+    const labHire = page.locator('.mp-list .mc .mp-run[data-act="hire"]').first();
+    assert.ok(await labHire.evaluate((el) => el.classList.contains('ghost')), 'a lab agent’s hire is an outline button (round 10)');
+    await labHire.click();
     await page.waitForSelector('.modal .hire-lab', { timeout: 10_000 });
     assert.equal(await page.locator('.modal .hire-lab input[type=checkbox]').isChecked(), false, 'the confirmation is not given for you');
     assert.deepEqual(errors, []);
@@ -327,12 +331,13 @@ describe('the agent market: the marketplace', () => {
     await go(page, 'agents');
     await ready(page);
     await page.locator('.mc.ai').waitFor({ timeout: 30_000 });
-    const shape = () => page.locator('.market-page .mc:not(.mp-skel)').evaluateAll((xs) => xs.map((x) => ({ top: !!x.querySelector(':scope > .mc-top .face'), body: !!x.querySelector(':scope > .mc-body'), acts: x.querySelectorAll(':scope > .mc-foot > button').length })));
+    const shape = () => page.locator('.market-page .mc:not(.mp-skel)').evaluateAll((xs) => xs.map((x) => ({ top: !!x.querySelector(':scope > .mc-top .face'), body: !!x.querySelector(':scope > .mc-body'), acts: x.querySelectorAll(':scope > .mc-foot > button').length, resting: x.matches('.aip-card.off') })));
     const start = await shape();
     assert.ok(start.length >= 3);
-    for (const s of start) assert.deepEqual(s, { top: true, body: true, acts: 2 });
+    for (const { resting, ...s } of start) assert.deepEqual(s, { top: true, body: true, acts: resting ? 1 : 2 });
+    assert.ok(start.some((s) => s.resting), 'this server has no AI key: Moa AI rests, with its record as its one action (round 10)');
     await market(page);
-    for (const s of await shape()) assert.deepEqual(s, { top: true, body: true, acts: 2 });
+    for (const { resting, ...s } of await shape()) assert.deepEqual(s, { top: true, body: true, acts: resting ? 1 : 2 });
     // Cards in a row are the same height.
     await settled(page);
     const heights = await page.locator('.mp-list .mp-grid .mc').evaluateAll((xs) => { const rows = new Map(); for (const x of xs) { const b = x.getBoundingClientRect(); rows.set(Math.round(b.top), [...(rows.get(Math.round(b.top)) ?? []), Math.round(b.height)]); } return [...rows.values()]; });
@@ -374,7 +379,8 @@ describe('the agent market: the exchange side', () => {
     assert.deepEqual(await page.locator('.mc.only .mc-name b').allInnerTexts(), ['BTC Two-Sided Arbitrage', 'BTC Funding Collector']);
     assert.equal(await page.locator('.mc.only .pf-hero, .mc.only .mc-chart').count(), 0, 'no number on them: their numbers are in the Arbitrage tab');
     for (const c of await page.locator('.mc.only').all()) { assert.match(await c.locator('.mc-only-note').innerText(), /Arbitrage tab/); assert.deepEqual(await c.locator('.mc-foot button').allInnerTexts(), ['See the numbers', 'Preview']); }   // orders are off on this server: the action previews (round 9)
-    assert.match(await page.locator('.mp-cex-line').innerText(), /API key is asked for when you start one\. Past results are worked out with HSKSwap’s costs/);
+    // one plain line while exchange orders are off here (round 10, C5); the key and the costs are said where a start happens
+    assert.equal((await page.locator('.mp-cex-line').innerText()).trim(), 'Exchange orders are off on this server · preview only');
     assert.equal(await page.locator('.market-page input, .market-page form, .market-page .cx-card').count(), 0, 'no key field, no form');
     assert.doesNotMatch(await page.locator('.market-page').innerText(), /secret|read-only key|connect/i);
 

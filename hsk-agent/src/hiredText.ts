@@ -1,7 +1,7 @@
 // Words for a hired agent, shared by the bar, the My agents page and Moa's cards.
 import type { Strings } from './i18n.ts';
 import { agentName } from './AgentCard.tsx';
-import { book, lastEvent, pnl, shortBuy, statusOf, DAY, type HiredAgent, type LogEvent, type SkipWhy, type Why } from './runner.ts';
+import { book, hasPaper, lastEvent, pnl, shortBuy, statusOf, DAY, type HiredAgent, type LogEvent, type SkipWhy, type Why } from './runner.ts';
 
 export const money = (v: number) => (Math.abs(v - Math.round(v)) < 0.005 ? String(Math.round(v)) : v.toFixed(2));
 export const qtyText = (q: number) => (q >= 1 ? Number(q.toFixed(4)).toString() : Number(q.toPrecision(4)).toString());
@@ -61,6 +61,8 @@ export function statusCore(t: Strings, h: HiredAgent, now: number): string {
 /** Profit since hiring once something filled; until then, how much of the budget is used. */
 export function moneyLine(t: Strings, h: HiredAgent, price?: number): { text: string; cls: string } {
   const p = pnl(h, price);
+  // A demo's "모의" fills (runner.ts Fill.paper): the result says so, and is never green.
+  if (p !== undefined && hasPaper(h)) return { text: t.s10PaperMoney(signedMoney(p)), cls: '' };
   if (p !== undefined) return { text: signedMoney(p), cls: p > 0.004 ? 'pos' : p < -0.004 ? 'neg' : '' };
   return { text: t.stSpentOf(money(book(h).spent), money(h.budgetUsd)), cls: '' };
 }
@@ -71,7 +73,7 @@ export function eventLine(t: Strings, h: HiredAgent, e: LogEvent): { label: stri
     case 'hired': return { label: t.evHired(money(e.to.perBuyUsd), money(e.to.budgetUsd)) };
     case 'asked': return { label: t.evAsked, detail: `${e.order.side === 'buy' ? t.stAskBuy(money(e.order.usd ?? 0)) : t.stAskSell} ${whyText(t, e.order.why)}` };
     case 'filled': return {
-      label: t.evFilled,
+      label: e.fill.paper ? t.s10PaperFilled : t.evFilled,
       detail: e.fill.side === 'sell' ? t.filledSell(qtyText(e.fill.qty), h.asset, money(e.fill.usd))
         : shortBuy(h, e) ? t.hrFilledShort(money(e.fill.usd), qtyText(e.fill.qty), h.asset) : t.filledBuy(money(e.fill.usd), qtyText(e.fill.qty), h.asset),
       link: e.fill.explorerUrl,

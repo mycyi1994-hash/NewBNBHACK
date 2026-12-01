@@ -1,0 +1,30 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { euro, eunNeun, finalSound, hasFinal, iga } from './korean.ts';
+
+test('the particle follows how the name ends when read aloud', () => {
+  assert.equal(iga('BTC Moa AI'), 'BTC Moa AI가', '"AI" is 에이아이: a vowel (the live hire card said "Moa AI이(가)")');
+  assert.equal(iga('BTC 든든 바구니'), 'BTC 든든 바구니가');
+  assert.equal(iga('BTC 앵커'), 'BTC 앵커가');
+  assert.equal(iga('ETH 롱뷰'), 'ETH 롱뷰가');
+  assert.equal(iga('HSK 꾸준이'), 'HSK 꾸준이가');
+  assert.equal(iga('내 계획'), '내 계획이');
+  assert.equal(iga('USDT'), 'USDT가');
+  assert.equal(iga('HTML'), 'HTML이', 'L is 엘');
+  assert.equal(iga('Moa'), 'Moa가');
+  assert.equal(iga('Long'), 'Long이', '"ng" is ㅇ');
+  assert.equal(iga('BTC 10'), 'BTC 10이', '10 is 십');
+  assert.equal(iga('ETH 2'), 'ETH 2가', '2 is 이');
+  assert.equal(iga('BTC 100'), 'BTC 100이', '100 is 백');
+  assert.equal(iga('***'), '***이(가)', 'a symbol cannot be read: both are shown');
+  assert.equal(eunNeun('BTC Moa AI'), 'BTC Moa AI는');
+  assert.equal(eunNeun('내 계획'), '내 계획은');
+  assert.equal(euro('BTC'), 'BTC로');
+  assert.equal(euro('HTML'), 'HTML로', 'ㄹ takes 로');
+  assert.equal(euro('계획'), '계획으로');
+  assert.equal(finalSound('바구니 '), 0, 'trailing spaces are skipped');
+  assert.equal(finalSound('(앵커)'), finalSound('앵커'), 'a closing bracket is skipped');
+  assert.equal(finalSound(''), null);
+  assert.equal(hasFinal('계획'), true);
+  assert.equal(hasFinal('Moa AI'), false);
+});

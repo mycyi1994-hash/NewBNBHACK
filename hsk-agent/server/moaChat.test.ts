@@ -7,13 +7,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SYSTEM, aiForModel, planShown, systemPrompt } from './moaAgent.ts';
+import { SYSTEM, aiForModel, planShown, showsWeather, systemPrompt } from './moaAgent.ts';
 import { mineTool, plainKey, plainKeys, toolContent, vaultBrief } from './moaTools.ts';
 import { AI_SYSTEM, followerCost } from './aiPilot.ts';
 import { cleanMine, mineSummary } from '../src/chatAgents.ts';
 import { DAY, type HiredAgent } from '../src/runner.ts';
 import { AI_EVERY_MS, BAND, CUT, STEP, gradeAll, heldDecision, madeDecision, paperTrack, type AiDecision, type AiFeed } from '../src/aiPilot.ts';
-import { OPENED, toApiHistory } from '../src/moaClient.ts';
+import { OPENED, WEATHER_MARK, toApiHistory } from '../src/moaClient.ts';
 import { haircutModel, exchangeModel, POOL_FEE, HAIRCUT } from '../src/fills.ts';
 
 /** A field name a person could be shown: a lower-case word run into a capitalised one (valueNowUsd), or snake_case. */
@@ -38,7 +38,6 @@ test('the product description: agents first, the vault, the two ways an agent wo
     /Moa AI is one agent per coin: every 4 hours an AI model decides what share of its budget to hold, and code keeps the limits/,
     /아비트라지 \(Arbitrage\) tab/, /spread hunter/, /Exchange orders are off on this server: nothing is sent to the exchange/,
     /Without a login or a vault it is a demo: agents still decide and ask, but nothing is sent anywhere/,
-    /weather card \(날씨\) under them are yours/, /Never disown them/,
     /In Korean the vault is always 금고, never 볼트/, /Never write a field name, key or code identifier/,
     /Handle every part, one tool call per part/,
   ];
@@ -55,6 +54,20 @@ test('the product description: agents first, the vault, the two ways an agent wo
   // The exchange line follows this server's switch.
   assert.match(systemPrompt({ cexOrders: true }), /Exchange orders are on on this server, in beta/);
   assert.doesNotMatch(systemPrompt({ cexOrders: true }), /Exchange orders are off/);
+  // The weather card is spoken of only when the chat shows one (round 10: the live answer offered to explain a card
+  // that was not on screen). Without it the prompt says there is none; with it, the card is Moa's own and never disowned.
+  assert.doesNotMatch(SYSTEM, /weather card \(날씨\) under them are yours/);
+  assert.match(SYSTEM, /No weather card \(날씨\) is in this chat: never mention one or offer to explain one/);
+  assert.doesNotMatch(SYSTEM, /what the weather card means/);
+  const withCard = systemPrompt({ cexOrders: false, weather: true });
+  assert.match(withCard, /weather card \(날씨\) under them are yours/);
+  assert.match(withCard, /Never disown them/);
+  assert.match(withCard, /a recommended agent, or what the weather card means/);
+  assert.equal(showsWeather(toApiHistory([{ role: 'moa', text: '오늘 코인 날씨예요.' }, { role: 'moa', text: `BTC 맑음 ${WEATHER_MARK}, computed by the app…]` }, { role: 'you', text: '이게 뭐하는 사이트야?' }])), true);
+  assert.equal(showsWeather(toApiHistory([{ role: 'moa', text: '안녕하세요! Moa예요.' }, { role: 'you', text: '이게 뭐하는 사이트야?' }])), false);
+  assert.equal(showsWeather([{ role: 'user', content: `${WEATHER_MARK}` }]), false, 'only Moa\'s own turn counts');
+  // A tool's field is never quoted as a label (the live answer said 금고로 할 수 있는 건 "지금 할 만함"이에요).
+  assert.match(SYSTEM, /Never quote a tool's field as if it were a label on the screen, in any language/);
   // The old description (a plan assistant that never mentioned agents) is gone.
   assert.doesNotMatch(SYSTEM, /You are Moa, an AI money assistant/);
   assert.doesNotMatch(SYSTEM, /Plan shown to the user in the plan panel/);

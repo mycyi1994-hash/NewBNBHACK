@@ -349,6 +349,8 @@ export interface Paper {
   /** Following the recorded targets at the recorded prices, each change paying the side cost (see paperTrack); and just holding. */
   total: number; hold: number; maxDd: number; changes: number;
   equity: { time: number; value: number }[]; bench: { time: number; value: number }[];
+  /** Which fill model the changes paid (fills.ts `FillModel.source`): the coin's measured pool, or the stated haircut. */
+  fill?: FillModel['source'];
 }
 /**
  * What following the recorded targets would have made, from the first decision the model made: between two decisions
@@ -375,7 +377,7 @@ export function paperTrack(ds: AiDecision[], model: FillModel = haircutModel(), 
     bench.push({ time: Math.floor(d.at / 1000), value: d.price! / p0 });
   }
   const since = run[0].at, to = run[run.length - 1].at;
-  return { since, to, days: (to - since) / 86_400_000, total: eq - 1, hold: run[run.length - 1].price! / p0 - 1, maxDd, changes, equity, bench };
+  return { since, to, days: (to - since) / 86_400_000, total: eq - 1, hold: run[run.length - 1].price! / p0 - 1, maxDd, changes, equity, bench, fill: model.source };
 }
 
 /* ---------- the scorecard ---------- */

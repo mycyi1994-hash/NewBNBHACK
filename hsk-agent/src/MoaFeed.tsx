@@ -14,7 +14,7 @@ import { AiBadge, sigName } from './AiPanel.tsx';
 import { AiAlso } from './AiRow.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { Quote } from './market.ts';
-import { STRINGS, useT } from './i18n.ts';
+import { STRINGS, useT, type Strings } from './i18n.ts';
 import { SlidePill, Tick } from './motion.tsx';
 import { Icon as SIcon, Spark } from './Icons.tsx';
 import { limitsText, type VaultInfo } from './parts.tsx';
@@ -26,7 +26,8 @@ import { fmtPrice } from './market.ts';
 import { CopyButton, RichText } from './ui.tsx';
 import { VaultLine } from './VaultCard.tsx';
 import { parse } from './spec.ts';
-import { askMoa, confirmProposal, EXECUTE_WORDS, proposeOrder, toStep, type Exec, type Proposal, type StepKey } from './moaClient.ts';
+import { askMoa, confirmProposal, EXECUTE_WORDS, proposeOrder, toStep, WEATHER_MARK, type Exec, type Proposal, type StepKey } from './moaClient.ts';
+import { endsWithOffer } from './chatOffer.ts';
 import { describe, parseIntent, type Plan } from './intent.ts';
 import { reply as offlineReply } from './moa.ts';
 import type { Execution } from './store.ts';
@@ -37,7 +38,7 @@ import { parseLp, reachOf, widthFor } from './lpTalk.ts';
 import { POOLS } from './dex.ts';
 import { spreadRead, spreadBrief } from './spread.ts';
 import { ASSETS } from './intent.ts';
-import { agentById, beatsHold, holdNumbers, holdTest, isRunnable, tierOf, type Agent } from './agents.ts';
+import { agentById, beatsHold, holdNumbers, holdTest, isRunnable, isWeightRule, needsLabConfirm, tierOf, type Agent } from './agents.ts';
 import { othersFor, rankedFor, recommend, type Level } from './recommend.ts';
 import { AgentCard, agentName, drop, explainAgent, Face, pct } from './AgentCard.tsx';
 import type { HireTarget } from './HireSheet.tsx';
@@ -101,6 +102,18 @@ function coinIn(q: string): string | undefined {
   if (/\bbnb\b/i.test(q)) return 'BNB';
   if (/(doge|도지)/i.test(q)) return 'DOGE';
   return undefined;
+}
+
+/**
+ * What a change of amounts changed, each with its name: "예산 $100 → $50", and "한 번에 $10 → $5" only for an agent that
+ * buys in amounts (a weight agent or Moa AI holds a share of its budget: its per-buy is its budget, so it is not said twice).
+ */
+function changeParts(t: Strings, h: HiredAgent, from: Amounts, to: Amounts): string[] {
+  const weight = h.source.type === 'market' && (h.source.rule === 'aiPilot' || isWeightRule(h.source.rule));
+  const out: string[] = [];
+  if (!weight && from.perBuyUsd !== to.perBuyUsd) out.push(t.chgPer(money(from.perBuyUsd), money(to.perBuyUsd)));
+  if (from.budgetUsd !== to.budgetUsd || !out.length) out.push(t.chgBudget(money(from.budgetUsd), money(to.budgetUsd)));
+  return out;
 }
 
 export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agents, agentsFailed, hired, sending, now, onHire, onEdit, onPause, onResume, onApprove, onDecline, onExecuted, onGoto, onShow, onBuild, onAttention, onClose, onVaultChanged, onChange }: {
@@ -282,7 +295,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
     mineSummary(list, (a) => qs.find((x) => x.asset === a)?.pool, at, (h) => ({ name: hiredName(t, h), aka: [hiredName(STRINGS.en, h), hiredName(STRINGS.ko, h)] }), !v?.configured);
   const mineNow = () => mineOf(hiredRef.current, quotesRef.current, vaultRef.current, Date.now());
   const mineNote = (text: string, kind: 'full' | 'agents' = 'full', delay = 300) => say({ text, mine: kind, follow: [] }, delay);
-  const howText = (a: MineAgent) => (a.kind === 'collect' ? t.caHow.collect : a.kind === 'plan' ? t.caHow.noBuy : a.rule === 'aiPilot' ? t.caHow.ai : t.caHow.candle(t.caPace[a.checks]));
+  const howText = (a: MineAgent) => (a.kind === 'collect' ? t.caHow.collect : a.kind === 'plan' ? t.caHow.noBuy : a.rule === 'aiPilot' ? t.caHow.ai : a.rule === 'basket' ? t.caHowBasket : t.caHow.candle(t.caPace[a.checks]));
   /** The nearest real things to a refused change, as buttons: for a pace that cannot change, pausing or a smaller budget. */
   const refusalChoices = (r: Extract<Checked, { ok: false }>): Choice[] | undefined => {
     const a = r.agent;
@@ -671,8 +684,10 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       if (good.length === 1 && good[0].diffs.length === 1) about.current = good[0].diffs[0].id;
       // What the server's check refused, which the reply names in words: its nearest real things as buttons under it.
       const nearest = (res.refused ?? []).slice(0, 3).flatMap((c) => { const r = checkChange(c, live.agents); return r.ok ? [] : refusalChoices(r) ?? []; });
+      // A reply that ends by offering something, with no card or button of its own, gets the two answers to press.
+      const bare = !plan && !res.executions?.length && !res.proposals?.length && !nearest.length && !good.length && !res.mine && !res.vaultChange && !res.hire && !res.recommend;
       push({
-        role: 'moa', text: res.reply, plan, goal: q, execs: res.executions?.length ? res.executions : undefined, proposals: res.proposals?.length ? res.proposals : undefined, follow: [],
+        role: 'moa', text: res.reply, plan, goal: q, execs: res.executions?.length ? res.executions : undefined, proposals: res.proposals?.length ? res.proposals : undefined, follow: bare && endsWithOffer(res.reply) ? [t.offerYes, t.offerNo] : [],
         choices: nearest.length ? nearest.filter((c, i) => nearest.findIndex((x) => x.label === c.label) === i).slice(0, 3) : undefined,
         mine: res.mine && live.agents.length ? 'full' : undefined, agx: good.length ? good.map((r) => r.change) : undefined,
         change: res.vaultChange && vaultRef.current?.configured ? cleanVaultChange(res.vaultChange) : undefined,
@@ -717,7 +732,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
     push({ role: 'moa', text: offlineReply(p, quotes, lang), plan: p.steps.length ? p : undefined, goal: q, offline: true, follow: [] });
   };
   /** The weather card's numbers in words, for the model: what the app computed and its rule, so Moa can explain its own card. */
-  const skyFacts = (ws: Weather[]) => `[the weather card shown under this line, computed by the app from live HashKey candles and the HSKSwap pool: ${ws.map((w) => `${w.base} ${STRINGS.en.sky[w.sky][1]} (${STRINGS.en.sky[w.sky][2]}): 30-day move ${p1(w.m1)}, price vs its 50-day average ${p1(w.vsMa)}, RSI ${w.rsi.toFixed(0)}, daily range ×${w.volRatio.toFixed(2)} of a month ago${w.gap !== undefined ? `, HSKSwap vs Gate ${w.gap >= 0 ? '+' : ''}${(w.gap * 100).toFixed(2)}%` : ''}`).join('; ')}. The rule: stormy when the daily range is 1.8 times a month ago or more; rainy under the 50-day average or when HSKSwap is 0.3% or more above the exchange; sunny above it with HSKSwap not above the exchange and RSI under 70; else cloudy.]`;
+  const skyFacts = (ws: Weather[]) => `${WEATHER_MARK}, computed by the app from live HashKey candles and the HSKSwap pool: ${ws.map((w) => `${w.base} ${STRINGS.en.sky[w.sky][1]} (${STRINGS.en.sky[w.sky][2]}): 30-day move ${p1(w.m1)}, price vs its 50-day average ${p1(w.vsMa)}, RSI ${w.rsi.toFixed(0)}, daily range ×${w.volRatio.toFixed(2)} of a month ago${w.gap !== undefined ? `, HSKSwap vs Gate ${w.gap >= 0 ? '+' : ''}${(w.gap * 100).toFixed(2)}%` : ''}`).join('; ')}. The rule: stormy when the daily range is 1.8 times a month ago or more; rainy under the 50-day average or when HSKSwap is 0.3% or more above the exchange; sunny above it with HSKSwap not above the exchange and RSI under 70; else cloudy.]`;
   const stop = () => { abort.current?.abort(); setBusy(null); };
 
   // Watching: when a pool moves noticeably against Gate, Moa speaks up on its own.
@@ -769,7 +784,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       if (h) {
         const c = inject.changed;
         // A new hire is an event: its own card, no sentence before it. A change of amounts stays a sentence and the status card.
-        if (c) statusNote(h.id, t.changedSay(hiredName(t, h), `$${money(c.from.perBuyUsd)} · $${money(c.from.budgetUsd)}`, `$${money(c.to.perBuyUsd)} · $${money(c.to.budgetUsd)}`));
+        if (c) statusNote(h.id, t.changedSay(hiredName(t, h), changeParts(t, h, c.from, c.to).join(' · ')));
         else say({ text: '', hired: h.id, follow: [] }, 300);
       }
     }
@@ -827,8 +842,8 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
               <AgentCard agent={n.agent.a} size="chat" actions={<>
                 {/* Evidence first: the main button opens the backtest on the trade screen. Hiring stays one tap away. */}
                 <div className="acard-cta">
-                  <button className="btn-primary" onClick={() => onShow(n.agent!.a)}>{t.acBacktest}</button>
-                  {n.agent.a.runnable && <button className="btn" onClick={() => onHire({ kind: 'agent', agent: n.agent!.a })}>{t.acHire}</button>}
+                  <button className={n.agent.a.runnable ? 'btn' : 'btn-primary'} onClick={() => onShow(n.agent!.a)}>{t.acBacktest}</button>
+                  {n.agent.a.runnable && <button className={needsLabConfirm(n.agent.a) ? 'btn' : 'btn-primary'} onClick={() => onHire({ kind: 'agent', agent: n.agent!.a })}>{t.acHire}</button>}
                 </div>
                 {/* A pick stays the default; the coin's Moa AI is only mentioned. */}
                 {n.agent.rec && <AiAlso coin={n.agent.a.base} onOpen={() => onGoto('agents')} />}
@@ -986,11 +1001,12 @@ function OrderCard({ h, orderId, sending, vault, onApprove, onDecline }: {
         </div>
       )}
       {outcome?.k === 'filled' && (
-        <div className="receipt-mini ok">
+        <div className="receipt-mini ok" data-paper={outcome.fill.paper ? '' : undefined}>
           <span className="rc-ic" aria-hidden><Tick size={14} /></span>
-          <b>{t.receiptOk}</b>
+          <b>{outcome.fill.paper ? t.s10PaperOk : t.receiptOk}</b>
           <span>{outcome.fill.side === 'buy' ? t.filledBuy(money(outcome.fill.usd), qtyText(outcome.fill.qty), h.asset) : t.filledSell(qtyText(outcome.fill.qty), h.asset, money(outcome.fill.usd))}</span>
           {outcome.fill.explorerUrl && <a href={outcome.fill.explorerUrl} target="_blank" rel="noreferrer">{t.viewTx} ↗</a>}
+          {outcome.fill.paper && <small className="order-demo">{t.s10PaperNote}</small>}
         </div>
       )}
       {outcome?.k === 'failed' && (outcome.demo ? <p className="order-demo">{t.obDemoDone}</p> : <div className="receipt-mini fail"><span className="rc-ic" aria-hidden><SIcon name="close" size={14} /></span><b>{t.receiptFail}</b><span>{t.obFailed(outcome.reason)}</span></div>)}

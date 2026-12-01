@@ -36,6 +36,7 @@ import { CountTo, Gauge, Reveal, SlidePill } from './motion.tsx';
 import { HoldLine, VsBadge, VsHold, byTier, periodResult, stakeOf, won, type PeriodDays } from './Perf.tsx';
 import { comboFor, comboMoney, type ComboPart } from './recommend.ts';
 import { StateBox } from './ui.tsx';
+import { useScoring } from './agentsClient.ts';
 
 /**
  * The ONE call that places agents in the three columns and orders them (team N owns the rule: horizons.ts / agents.ts).
@@ -113,16 +114,16 @@ function Row({ a, period, scope, action, onOpen, feed }: { a: Agent; period: Per
             {feed && <AiBadge sm />}
             {/* The share it holds, as a bar beside its name: it fills, and moves when a new decision arrives. */}
             {feed && now !== undefined && <Gauge value={now} label={`${t.aiNow} ${Math.round(now * 100)}%`} />}
-            {a.live && a.kind === 'position' && !feed && <i className="ar-live" role="img" aria-label={t.frHolding} />}
+            {a.live && a.kind === 'position' && !feed && <i className="ar-live" role="img" aria-label={t.frHolding} data-tip={t.frHolding} />}
             {lab && <span className="hz-lab" title={t.tierLabWarn}>{t.tierName.lab}</span>}
           </b>
           {feed ? (
             <span className={`hz-money${feed.trouble && !off ? ' warn' : ''}${off ? ' rest' : ''}`}>
               {off ? <em>{last ? t.d1AiLast(`${Math.round(last.target * 100)}%`, aiWhen(last.at, lang)) : t.d1AiRest}</em>
-                : feed.trouble ? t.aiTrouble : <>{now !== undefined && <CountTo className="end" value={now * 100} from={0} format={(v) => t.hzAiNow(`${Math.round(v)}%`)} />}<em>{t.tkAiNoPast}</em></>}
+                : feed.trouble ? t.aiTrouble : now === 0 ? <em>{t.aiZeroRow}</em> : <>{now !== undefined && <CountTo className="end" value={now * 100} from={0} format={(v) => t.hzAiNow(`${Math.round(v)}%`)} />}<em>{t.tkAiNoPast}</em></>}
             </span>
           ) : (
-            <span className="hz-money">{r ? <><CountTo className="end" value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /><VsHold r={r} short /></> : <em>{t.pfShort}</em>}</span>
+            <span className="hz-money">{r ? <><CountTo className="end" value={stake * (1 + r.total)} from={stake} format={(v) => won(lang, v)} /><VsHold r={r} short few={a} /></> : <em>{t.pfShort}</em>}</span>
           )}
         </span>
       </button>
@@ -196,6 +197,7 @@ export default function HorizonBoard({ side, coin, chart, list, failed, period, 
   onSpread?: () => void; onLp?: () => void;
 }) {
   const { t } = useT();
+  const scoring = useScoring();
   const links = useContext(Links);
   const [ref, layout] = useLayout();
   // The server's switch for exchange orders: off (or not read yet) makes every CEX action a preview.
@@ -223,7 +225,7 @@ export default function HorizonBoard({ side, coin, chart, list, failed, period, 
     if (a.ai && a.ai.state !== 'on') return feed && lastDecision(feed) ? <button className="b-secondary b-sm hz-act" data-log onClick={() => setLog((v) => !v)}>{t.aiLog}</button> : null;
     if (!a.runnable && !a.ai) return <span className="hz-only">{t.wzSignalOnly}</span>;
     if (side === 'cex' && !cexOn) return <button className="b-secondary b-sm hz-act" data-preview onClick={() => act(a)}>{t.d1Preview}</button>;
-    return <button className="b-primary b-sm hz-act" onClick={() => act(a)}>{side === 'cex' ? t.hzStart : t.acHire}</button>;
+    return <button className={`${needsLabConfirm(a) ? 'b-secondary' : 'b-primary'} b-sm hz-act`} onClick={() => act(a)}>{side === 'cex' ? t.hzStart : t.acHire}</button>;
   };
   const rowOf = (a: Agent) => <Row key={a.id} a={a} period={period} scope={`dock-${chart}-${side}`} feed={a.ai && feed ? feed : undefined} action={actionOf(a)} onOpen={() => (a.ai ? setLog((v) => !v) : onOpen(a))} />;
 
@@ -280,6 +282,8 @@ export default function HorizonBoard({ side, coin, chart, list, failed, period, 
         {list && asOf && <> {asOf}</>}
       </p>
       {pinned && <ol className="hz-list hz-pin">{rowOf(pinned)}</ol>}
+      {/* A freshly started server is still scoring: said in words over the skeletons (agentsClient.ts), never scored here. */}
+      {!list && !failed && scoring && <p className="hz-scoring" role="status">{t.s10Scoring}</p>}
       {log && feed && <div className="hz-log"><AiLog f={feed} onClose={() => setLog(false)} /></div>}
       {layout === 'phone' && (
         <div className="hz-tabs" role="group" aria-label={t.hzPick}>

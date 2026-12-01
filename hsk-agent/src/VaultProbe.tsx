@@ -53,9 +53,10 @@ function ResultRow({ r }: { r: Row }) {
       <span className="vp-main">
         <b>{tried(t, r)}</b>
         <span className="vp-why">{line}{more && <> {more}</>}</span>
-        {/* for a technical reader: the contract's error as it gave it, and where it was simulated */}
-        {o.kind !== 'untested' && block && <small className="vp-tech">{o.kind === 'refused' && o.refusal.text && <><code>{o.refusal.text}</code> · </>}<span className="vp-at">{t.vpAt(block)}</span></small>}
-        {o.kind === 'untested' && o.detail && <small className="vp-tech"><code>{o.detail}</code></small>}
+        {/* for a technical reader: where it was simulated, and the contract's error as it gave it, folded under 자세히 */}
+        {o.kind !== 'untested' && block && <small className="vp-tech"><span className="vp-at">{t.vpAt(block)}</span></small>}
+        {o.kind === 'refused' && o.refusal.text && <details className="vp-tech vp-raw"><summary>{t.vpRaw}</summary><code>{o.refusal.text}</code></details>}
+        {o.kind === 'untested' && o.detail && <details className="vp-tech vp-raw"><summary>{t.vpRaw}</summary><code>{o.detail}</code></details>}
       </span>
       <em className="vp-badge">{badge}</em>
     </li>

@@ -1,5 +1,6 @@
 // The Arbitrage tab under the chart: three strategy cards (the spread hunter from the vault, both venues at once,
-// funding carry) in Korean and English at 1440 and 390, the amount picker's arithmetic against the app's own
+// funding carry) in Korean and English at 1440 and 390 (round 10: on a narrow tab, 1210 and 390, each card is a compact
+// row that opens to its details, and the hunter shows when it opens in place of a button that cannot be pressed), the amount picker's arithmetic against the app's own
 // spread engine, the vault's per-trade limit capping the amounts, the hunter's hire path with the explicit tick, and
 // the funding card against a stubbed funding answer (earning, paying, not read, no perpetual).
 // The gap record and the funding numbers are stubbed; the pool is read from the real chain, and the exchange price is
@@ -9,7 +10,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { close, noOverflow, open } from './helpers.mjs';
+import { BASE, close, noOverflow, open } from './helpers.mjs';
 
 after(close);
 
@@ -20,14 +21,14 @@ const WORDS = {
     tab: 'Arbitrage', names: ['Buy low, sell back', 'Both sides at once', 'Collect funding'], vault: 'Works from your vault', cex: 'Needs the exchange',
     off: 'Moa does not send exchange orders yet', start: 'Preview', hire: 'Give it to the hunter', noBuys: /It has not bought yet\. It buys when a chance comes\./,
     earn: '$1,000 earns about $0.30 a day', pay: '$1,000 would pay about $0.60 a day', range: 'Average of 100 settlements, Oct 27 – Nov 29',
-    leftOut: /Not counted: exchange fees, the pool’s gap when buying, margin and liquidation risk on the short\./, records: /\d+ of \d+ records were cheaper than the vault’s round trip/,
+    leftOut: /Not counted: exchange fees, the pool’s gap when buying, margin and liquidation risk on the short\./, records: /\d+ of \d+ records were cheaper than usual by more than the vault’s round trip/,
     be: /^About [\d,]+ days of funding to pay back \$[\d.]+: buying and selling back on HSKSwap$|^The pool’s depth was not read/, never: 'Funding is below zero now: waiting never pays back the costs.',
   },
   ko: {
     tab: '아비트라지', names: ['싸게 사서 되팔기', '양쪽에서 동시에', '펀비 받기'], vault: '금고로 가능', cex: '거래소 필요',
     off: '거래소 주문은 아직 보내지 않아요', start: '미리보기', hire: '헌터에게 맡기기', noBuys: /아직 산 적이 없어요\. 기회가 오면 사요\./,
     earn: '$1,000이면 하루 약 $0.30', pay: '$1,000이면 하루 약 $0.60를 내요', range: '10월 27일~11월 29일 정산 100번 평균',
-    leftOut: /빠진 것: 거래소 수수료, 살 때 풀 가격 차이, 선물 증거금과 청산 위험\./, records: /기록 \d+번 중 \d+번은 금고 왕복 비용보다 쌌어요/,
+    leftOut: /빠진 것: 거래소 수수료, 살 때 풀 가격 차이, 선물 증거금과 청산 위험\./, records: /기록 \d+번 중 \d+번은 평소보다 금고 왕복 비용 이상 쌌어요/,
     be: /^본전까지 약 [\d,]+일 · HSKSwap에서 사고 되파는 비용 \$[\d.]+$|^풀 깊이를 읽지 못해/, never: '지금은 펀딩이 0보다 낮아요. 기다려도 비용을 되찾지 못해요.',
   },
 };
@@ -49,14 +50,19 @@ const settlements = (symbol, rate) => Array.from({ length: 100 }, (_, i) => ({ i
 /** HashKey Global's funding answers: +0.01% every 8 hours on BTC for 100 settlements, −0.02% on ETH. */
 const FUNDING = { BTC: 0.0001, ETH: -0.0002 };
 
-/** The pool as the app's own engine reads it right now, with the numbers for an exchange price 2% above it. */
+/**
+ * The pool as the app's own engine reads it right now, with the numbers for an exchange price 2% above it. Round 10:
+ * the vault's numbers are measured from the pool's usual gap, which in the QUIET record is the pool 0.3% under the
+ * exchange (99.7 against 100).
+ */
+const QUIET_USUAL = 99.7 / 100 - 1;
 function poolNow() {
-  const code = `import { readNow, spreadOf, vaultTrip } from './src/spread.ts';
+  const code = `import { readNow, spreadOf, usualTrip } from './src/spread.ts';
     const r = await readNow('BTC');
     if (!r) { console.log('null'); process.exit(0); }
-    const s = spreadOf({ asset: 'BTC', pool: r.point.pool, exchange: r.point.pool * 1.02, venue: 'HashKey Global', state: r.state });
-    const trips = Object.fromEntries([5, 10, 50, 100].map((u) => [u, vaultTrip(s, r.state, u)]));
-    console.log(JSON.stringify({ pool: r.point.pool, gross: s.gross, roundTrip: s.roundTrip, vaultNet: s.vaultNet, net100: s.sizes.find((z) => z.usd === 100).net, trips }));`;
+    const s = spreadOf({ asset: 'BTC', pool: r.point.pool, exchange: r.point.pool * 1.02, venue: 'HashKey Global', state: r.state, base: ${QUIET_USUAL} });
+    const trips = Object.fromEntries([5, 10, 50, 100].map((u) => [u, usualTrip(s.gap, ${QUIET_USUAL}, r.state, u)]));
+    console.log(JSON.stringify({ pool: r.point.pool, gross: s.gross, usualGross: trips[100]?.gross, roundTrip: s.roundTrip, vaultNet: s.vaultNet, net100: s.sizes.find((z) => z.usd === 100).net, trips }));`;
   const out = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', code], { cwd: ROOT, encoding: 'utf8', timeout: 60_000 });
   try { return JSON.parse(out.stdout.trim().split('\n').pop()); } catch { return null; }
 }
@@ -67,8 +73,8 @@ before(() => { POOL = poolNow(); });
  * The trade screen on `market` with the Arbitrage tab open. The gap record, the funding answers and (when the pool
  * was read) the exchange price are stand-ins; `funding: 'down'` makes the exchange refuse the funding reads.
  */
-async function arb(size, lang, { market = 'BTCUSDT-PERPETUAL', points = QUIET(), funding = FUNDING, storage = {}, vault } = {}) {
-  const o = await open(size, '', { 'moa.lang': lang, 'moa.market': market, ...storage }, { timezoneId: 'UTC' });
+async function arb(size, lang, { market = 'BTCUSDT-PERPETUAL', points = QUIET(), funding = FUNDING, storage = {}, vault, viewport } = {}) {
+  const o = await open(size, '', { 'moa.lang': lang, 'moa.market': market, ...storage }, { timezoneId: 'UTC', ...(viewport ? { viewport } : {}) });
   const { page } = o;
   await page.route('**/api/spread**', (r) => r.fulfill({ json: { points } }));
   await page.route('**/api/v1/futures/historyFundingRate**', (r) => {
@@ -90,6 +96,13 @@ async function arb(size, lang, { market = 'BTCUSDT-PERPETUAL', points = QUIET(),
     await page.route('**/api/auto/status**', (r) => r.fulfill({ json: { alive: true, agents: [] } }));
     await page.route('**/api/auto', (r) => r.fulfill({ json: { agents: [] } }));
   }
+  // The first load (before the stand-ins above) asked the real server about the session, and its answer logs a test
+  // session out whenever it lands. Leave that page first, then give the session back under the stand-ins.
+  if (Object.keys(storage).length) {
+    await page.goto('about:blank');
+    await page.goto(BASE + '/');
+    await page.evaluate((s) => { for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }, storage);
+  }
   await page.reload();
   await page.locator('.tdock-tabs [role=tab]', { hasText: WORDS[lang].tab }).click({ timeout: 60_000 });
   await page.waitForSelector('.sx .sx-card', { timeout: 30_000 });
@@ -100,6 +113,11 @@ async function arb(size, lang, { market = 'BTCUSDT-PERPETUAL', points = QUIET(),
   return o;
 }
 const card = (page, kind) => page.locator(`.sx-card[data-kind="${kind}"]`);
+/** On a narrow tab a card is a compact row: open it to its details (a wide tab shows every card whole, with no toggle). */
+async function openCard(page, kind) {
+  const tog = card(page, kind).locator('.sx-tog');
+  if (await tog.isVisible() && await tog.getAttribute('aria-expanded') !== 'true') await tog.click();
+}
 /** Money as the card writes it. */
 const money = (v) => { const a = Math.abs(v); return `${v > 0 ? '+' : v < 0 ? '−' : ''}$${a > 0 && a < 0.095 ? a.toFixed(3) : a.toFixed(2)}`; };
 const near = (a, b, eps, what) => assert.ok(Math.abs(a - b) <= eps, `${what}: ${a} against ${b}`);
@@ -126,6 +144,7 @@ describe('the Arbitrage tab: three strategies, one card each', () => {
         assert.equal((await hunt.locator('.sx-tag').innerText()).trim(), w.vault);
         assert.equal((await hunt.locator('button.sx-go').innerText()).trim(), w.hire);
         assert.equal(await hunt.locator('button.sx-go').isEnabled(), true);
+        await openCard(page, 'hunt');
         assert.match(await hunt.locator('.sx-rec').innerText(), w.noBuys);
         assert.ok((await hunt.locator('.sx-state').innerText()).trim().length > 5, 'why it waits');
         // 2 and 3: need the exchange, and do not look as if Moa trades there (round 9: with exchange orders off on this
@@ -140,6 +159,7 @@ describe('the Arbitrage tab: three strategies, one card each', () => {
         }
         // 3: the stubbed funding, +0.01% every 8 hours for 100 settlements
         const carry = card(page, 'carry');
+        await openCard(page, 'carry');
         assert.equal((await carry.locator('.sx-big').innerText()).trim(), w.earn);
         assert.equal(await carry.locator('.sx-big').getAttribute('data-side'), 'earn');
         assert.equal(await carry.locator('.sx-big').evaluate((el) => el.classList.contains('pos')), false, 'funding to be earned is not money above the stake: neutral ink');
@@ -174,6 +194,49 @@ describe('the Arbitrage tab: three strategies, one card each', () => {
 });
 const SIZE = { desktop: 1440, phone: 390 };
 
+describe('a narrow tab (the owner’s 1210 window, a phone): three compact rows that open', () => {
+  for (const [name, viewport] of [['1210', { width: 1210, height: 935 }], ['390', { width: 390, height: 844 }]]) {
+    test(`${name}, ko: each card is its name, one line, the number now, its state and its action; 더 보기 opens one at a time`, async () => {
+      const { page, errors, done } = await arb('desktop', 'ko', { viewport, points: SHORT() });
+      const kinds = ['hunt', 'arb2', 'carry'];
+      const heights = async () => page.locator('.sx-card').evaluateAll((xs) => xs.map((x) => Math.round(x.getBoundingClientRect().height)));
+      const closed = await heights();
+      const cap = name === '1210' ? 170 : 240;
+      assert.ok(closed.every((h) => h <= cap), `three compact rows (${closed.join(', ')}px; each was 300–450px)`);
+      for (const kind of kinds) {
+        const c = card(page, kind);
+        assert.ok(await c.locator('h3').isVisible() && await c.locator('header p').isVisible(), `${kind}: its name and line`);
+        assert.ok(await c.locator('.sx-state').isVisible(), `${kind}: its state`);
+        assert.equal(await c.locator('.sx-tog').getAttribute('aria-expanded'), 'false');
+        assert.equal(await c.locator('.sx-more, .sx-rates, .sx-trip, .sx-pick').evaluateAll((xs) => xs.filter((x) => x.getClientRects().length).length), 0, `${kind}: its details wait behind 더 보기`);
+      }
+      assert.ok(await card(page, 'carry').locator('.sx-big').isVisible(), 'the funding card still shows its number closed');
+      // the hunter with less than a day of records: no grey button, it says when it opens
+      const hunt = card(page, 'hunt');
+      assert.equal(await page.locator('.sx-card button:disabled').count(), 0, 'no button that cannot be pressed');
+      assert.equal((await hunt.locator('.sx-opens').innerText()).trim(), '하루치 기록이 쌓이면 열려요');
+      assert.equal((await hunt.locator('.sx-state').innerText()).trim(), '기록을 모으는 중 · 지금까지 2시간');
+      // 더 보기 opens a card to its details; opening another closes the first; 접기 closes it
+      await hunt.locator('.sx-tog').click();
+      assert.equal(await hunt.locator('.sx-tog').getAttribute('aria-expanded'), 'true');
+      assert.equal((await hunt.locator('.sx-tog').innerText()).trim(), '접기');
+      assert.ok(await hunt.locator('.sx-more').isVisible(), 'the rules');
+      await card(page, 'carry').locator('.sx-tog').click();
+      assert.equal(await hunt.locator('.sx-tog').getAttribute('aria-expanded'), 'false');
+      assert.ok(await card(page, 'carry').locator('.sx-rates').isVisible(), 'the funding rates');
+      await card(page, 'carry').locator('.sx-tog').click();
+      assert.deepEqual(await heights(), closed, 'closed again, the same rows');
+      // the three cards stay in one column inside the window
+      const boxes = await page.locator('.sx-card').evaluateAll((xs) => xs.map((x) => { const b = x.getBoundingClientRect(); return { x: Math.round(b.x), y: b.y, right: b.right }; }));
+      assert.ok(boxes[0].x === boxes[2].x && boxes[0].y < boxes[1].y && boxes[1].y < boxes[2].y, 'one column');
+      assert.ok(boxes.every((b) => b.right <= viewport.width + 1));
+      assert.ok(await noOverflow(page), 'no sideways scroll');
+      assert.deepEqual(errors, []);
+      await done();
+    });
+  }
+});
+
 describe('the first card: a round trip from the vault, in money', () => {
   test('the amounts and what each leaves are the spread engine’s own numbers; green only above zero', async (t) => {
     if (!POOL) return t.skip('the pool could not be read from HSK Chain');
@@ -191,9 +254,10 @@ describe('the first card: a round trip from the vault, in money', () => {
       await hunt.locator(`.sx-pick button[data-amount="${usd}"]`).click();
       assert.equal(await hunt.locator('.sx-trip').getAttribute('data-amount'), String(usd));
       const left = Number(await hunt.locator('.sx-left').getAttribute('data-v')), cost = Number(await hunt.locator('.sx-cost').getAttribute('data-v'));
-      near(left, gross - cost, 1e-12, `$${usd}: what is left is the gap less the round trip`);
+      near(left, gross - cost, 1e-12, `$${usd}: what is left is how much cheaper than usual, less the round trip`);
       assert.equal((await hunt.locator('.sx-left').innerText()).trim(), money(left * usd), `$${usd}: the money shown is the share times the amount`);
-      assert.match(await hunt.locator('.sx-cost').innerText(), new RegExp(`the gap \\${money(gross * usd).slice(1)} − round trip costs \\${money(cost * usd).slice(1)}$`));
+      // round 10 (changed on purpose): measured from the pool's usual gap, not from zero
+      assert.match(await hunt.locator('.sx-cost').innerText(), new RegExp(`cheaper than usual by \\${money(gross * usd).slice(1)} − round trip costs \\${money(cost * usd).slice(1)}$`));
       assert.equal(await hunt.locator('.sx-left').evaluate((el) => el.classList.contains('pos')), false, 'a figure that needs the gap to close is never green');
       // the same engine, run outside the browser on the pool as it is now (a swap in between may move it a hair)
       near(cost, POOL.trips[usd].cost, 2e-4, `$${usd}: the round trip cost`);
@@ -204,6 +268,9 @@ describe('the first card: a round trip from the vault, in money', () => {
     assert.ok(costs[0] > costs[1] && costs[1] > costs[2] && costs[2] > 0.006, 'a smaller amount moves the pool less, and never costs under the two fees');
     near(rt, POOL.roundTrip, 2e-4, 'roundTrip, as spreadRead gives it');
     near(net, POOL.vaultNet, 2e-4, 'vaultNet, as spreadRead gives it');
+    near(gross, POOL.usualGross, 2e-4, 'how much cheaper than its usual gap the pool is');
+    assert.ok(gross < POOL.gross, 'less than the whole gap to the exchange: the pool usually sits 0.3% under it');
+    assert.match(await hunt.locator('.sx-usual').innerText(), /^Usual gap −0\.30% · The pool moved 0 times in 24 h$/);
     // the second card: per $100 if the other side were sold on the exchange now, from the same spread
     const big = card(page, 'arb2').locator('.sx-big');
     const n100 = Number(await big.getAttribute('data-v'));
@@ -223,6 +290,7 @@ describe('the first card: a round trip from the vault, in money', () => {
     const session = { 'moa.session.v1': JSON.stringify({ address: OWNER, token: 'ui-test', expiresAt: Date.now() + 3_600_000 }) };
     const { page, errors, done } = await arb('phone', 'ko', { storage: session, vault });
     const hunt = card(page, 'hunt');
+    await openCard(page, 'hunt');
     await hunt.locator('.sx-cap').waitFor({ timeout: 30_000 });
     assert.equal((await hunt.locator('.sx-cap').innerText()).trim(), '금고 한 번 한도 $5');
     assert.deepEqual(await hunt.locator('.sx-pick button').allInnerTexts(), ['$5']);
@@ -277,8 +345,10 @@ describe('hiring the hunter from its card', () => {
 
     const b = await arb('desktop', 'en', { points: SHORT() });
     const young = card(b.page, 'hunt');
-    assert.equal(await young.locator('button.sx-go').isDisabled(), true);
-    assert.match(await young.locator('.sx-state').innerText(), /^Collecting records · 2 h so far \(it needs a day\)$/);
+    // round 10: no button that cannot be pressed; in its place, when the hunter opens (the state line no longer repeats it)
+    assert.equal(await young.locator('button.sx-go').count(), 0, 'no dead button');
+    assert.equal((await young.locator('.sx-opens').innerText()).trim(), 'Opens once a day of records is in');
+    assert.match(await young.locator('.sx-state').innerText(), /^Collecting records · 2 h so far$/);
     assert.equal(await young.locator('.sx-state').getAttribute('data-state'), 'building');
     assert.equal(await young.locator('.sx-rec').count(), 0, 'no result line before there is a record to speak of');
     assert.deepEqual(b.errors, []);
@@ -304,6 +374,7 @@ describe('the funding card', () => {
   test('funding that was not read says so, with no number in its place', async () => {
     const { page, errors, done } = await arb('phone', 'ko', { funding: 'down' });
     const carry = card(page, 'carry');
+    await openCard(page, 'carry');
     assert.equal((await carry.locator('.sx-big').innerText()).trim(), '펀딩비를 읽지 못했어요.');
     assert.deepEqual((await carry.locator('.sx-rates dd').allInnerTexts()).map((x) => x.trim()), ['읽지 못했어요', '읽지 못했어요', '읽지 못했어요']);
     assert.equal(await carry.locator('.sx-range').count(), 0);

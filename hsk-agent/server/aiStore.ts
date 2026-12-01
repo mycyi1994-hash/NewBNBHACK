@@ -8,7 +8,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import type { Hex } from 'viem';
 import type { Asset } from '../src/intent.ts';
-import { AI_EVERY_MS, COINS, NEXT, gradeAll, paperTrack, type AiDecision, type AiFeed, type AiState } from '../src/aiPilot.ts';
+import { AI_EVERY_MS, AI_MARKET, COINS, NEXT, gradeAll, paperTrack, type AiDecision, type AiFeed, type AiState } from '../src/aiPilot.ts';
+import { fillModel } from '../src/agents.ts';
+import * as cex from '../src/cex.ts';
+import type { FillModel } from '../src/fills.ts';
 import { anchorRefs, type AnchorAttempt } from './aiAnchor.ts';
 
 export const KEEP = 3000;
@@ -29,7 +32,15 @@ export interface AiStore {
   putAnchor(a: AnchorAttempt): void;
 }
 
-export function openAiStore(file?: string): AiStore {
+/**
+ * The fill model Moa AI's paper result pays on each change of share (round 10, team S): the coin's own, the one its
+ * rule agents are scored with (agents.ts `fillModel`: the pool fee, the pool's measured drift from the exchange or the
+ * stated haircut, and price impact from the pool's depth, once the server has read the pool). Before the pool is read
+ * it is the stated haircut, as for any agent.
+ */
+export const coinFill = (asset: Asset): FillModel | undefined => { const m = cex.MARKETS.find((x) => x.symbol === AI_MARKET[asset]); return m ? fillModel(m) : undefined; };
+
+export function openAiStore(file?: string, fillOf: (asset: Asset) => FillModel | undefined = coinFill): AiStore {
   let data: Partial<Record<Asset, AiDecision[]>> & { anchors?: AnchorAttempt[] } = {};
   if (file && existsSync(file)) {
     try { const v = JSON.parse(readFileSync(file, 'utf8')) as typeof data; if (v && typeof v === 'object') data = v; } catch { console.error(`[moa] could not read ${file}; Moa AI starts a new record`); }
@@ -63,7 +74,7 @@ export function openAiStore(file?: string): AiStore {
       const next = gradeAll(all, NEXT);
       // Where the decisions sent here are recorded on chain; left out when none of them is.
       const onChain = pick(anchorRefs(anchors()));
-      return { asset, state, every: AI_EVERY_MS, model, ...(t ? { trouble: t } : {}), decisions, paper: paperTrack(all), ...(score ? { score, grades: pick(grades) } : {}), ...(next.score ? { scoreNext: next.score, gradesNext: pick(next.grades) } : {}), count: all.length, ...(Object.keys(onChain).length ? { anchors: onChain } : {}) };
+      return { asset, state, every: AI_EVERY_MS, model, ...(t ? { trouble: t } : {}), decisions, paper: paperTrack(all, fillOf(asset)), ...(score ? { score, grades: pick(grades) } : {}), ...(next.score ? { scoreNext: next.score, gradesNext: pick(next.grades) } : {}), count: all.length, ...(Object.keys(onChain).length ? { anchors: onChain } : {}) };
     },
   };
 }

@@ -65,10 +65,12 @@ export function Ring({ slices, active, onActive, running, children }: {
  * slice reads that agent in the centre. With nobody at work, the agent to start is the row above (one Start button). The figures are the ones the tab under the chart shows (MineDock.tsx):
  * agentRows / totalPnl / book, and the same formatting. With nothing at work it says so and shows the way in.
  */
-export function Portfolio({ rows, hired, vault, quotes, priceOf, active, onActive }: {
+export function Portfolio({ rows, hired, vault, quotes, priceOf, active, onActive, demo = false }: {
   rows: AgentRow[]; hired: Parameters<typeof coinSlices>[1]; vault: VaultInfo | null; quotes: Quote[]; priceOf: PriceOf; now: number;
   /** The agent pointed at, here or on its row. */
   active: string | null; onActive: (id: string | null) => void;
+  /** No vault behind the agents: the 데모 badge and line, the count as a demo count and the ring as budgets (as the tab under the chart). */
+  demo?: boolean;
 }) {
   const { t, lang } = useT();
   const [view, setView] = useState<'agent' | 'coin'>('agent');
@@ -90,7 +92,7 @@ export function Portfolio({ rows, hired, vault, quotes, priceOf, active, onActiv
   // The centre: the slice pointed at, or the whole.
   const hit = on ? slices.find((s) => s.key === on) : undefined;
   const hitRow = hit && mode === 'agent' ? rows.find((r) => r.h.id === hit.key) : undefined;
-  const centerLabel = hit ? (hitRow ? hiredName(t, hitRow.h) : hit.key) : mode === 'agent' || (!has && total === 0) ? t.pfCenterAgents : coins.source === 'vault' ? t.pfCenterVault : t.pfCenterBooks;
+  const centerLabel = hit ? (hitRow ? hiredName(t, hitRow.h) : hit.key) : demo && mode === 'agent' ? t.d1Budget : mode === 'agent' || (!has && total === 0) ? t.pfCenterAgents : coins.source === 'vault' ? t.pfCenterVault : t.pfCenterBooks;
   const centerSub = hit
     ? <span className="pf-c-sub">{share(total > 0 ? hit.value / total : 0)}{hitRow?.pnl !== undefined && <em className={tone(hitRow.pnl)}>{signedUsd(hitRow.pnl)}</em>}</span>
     : tp ? <span className={`pf-c-sub ${tone(tp.usd)}`}><RollNum text={signedUsd(tp.usd)} />{tp.pct !== undefined && <em>{pct(tp.pct)}</em>}</span>
@@ -101,7 +103,9 @@ export function Portfolio({ rows, hired, vault, quotes, priceOf, active, onActiv
     <section className={`pf pf-side${has ? '' : ' pf-none'}`} aria-labelledby="pf-title">
       <header className="pf-head">
         <h2 id="pf-title">{t.pfTitle}</h2>
-        <span className={`pf-live${running ? ' on' : ''}`}><i aria-hidden />{running ? t.pfRunning(running) : t.pfNoneRunning}</span>
+        {demo && <span className="fork-badge">{t.offDemoTag}</span>}
+        {demo && has ? <span className="pf-live" data-demo><i aria-hidden />{t.d1DemoCount(rows.length)}</span>
+          : <span className={`pf-live${running ? ' on' : ''}`}><i aria-hidden />{running ? t.pfRunning(running) : t.pfNoneRunning}</span>}
         {has && (
           <div className="depth-switch has-pill pf-switch" role="tablist" aria-label={t.pfView}>
             <SlidePill dep={view} />
@@ -118,6 +122,8 @@ export function Portfolio({ rows, hired, vault, quotes, priceOf, active, onActiv
           {centerSub}
         </Ring>
         <div className="pf-facts">
+          {/* no vault: the dock's demo line, beside the ring (leading the note when there is one), not as one more band */}
+          {demo && !(has || total > 0) && <p className="pf-demo" role="note">{t.mdDemoLine}</p>}
           {has && (
             <div className="pf-spent">
               <small>{t.thBudget}</small>
@@ -137,7 +143,7 @@ export function Portfolio({ rows, hired, vault, quotes, priceOf, active, onActiv
               ))}
             </ul>
           )}
-          {(has || total > 0) && <p className="pf-note">{mode === 'agent' ? t.pfNoteAgents : coins.source === 'vault' ? t.pfNoteVault : t.pfNoteBooks}</p>}
+          {(has || total > 0) && <p className="pf-note">{demo && <><b className="pf-demo" role="note">{t.mdDemoLine}</b> </>}{mode === 'agent' ? t.pfNoteAgents : coins.source === 'vault' ? t.pfNoteVault : t.pfNoteBooks}</p>}
           <p className="pf-price">{time ? t.pfPriceAt(time) : t.pfPriceWait}</p>
         </div>
       </div>

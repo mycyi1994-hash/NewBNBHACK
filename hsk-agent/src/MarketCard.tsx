@@ -7,7 +7,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import { MorphPaths, Reveal } from './motion.tsx';
 import { useT } from './i18n.ts';
 import { useCexOn } from './cexTrade.ts';
-import type { Agent } from './agents.ts';
+import { needsLabConfirm, type Agent } from './agents.ts';
 import { agentName, ruleLines, Face } from './AgentCard.tsx';
 import { markColor } from './Mark.tsx';
 import { MoneyHero, periodResult, type PeriodDays } from './Perf.tsx';
@@ -101,7 +101,7 @@ export function MarketCard({ a, period, feat, tag, cex, starred, onStar, onOpen,
       </div>
       <footer className="mc-foot">
         <button className="mp-run ghost" onClick={() => onOpen(a)}>{t.mpMore}</button>
-        <button className={`mp-run${cex && !cexOn ? ' ghost' : ''}`} data-act={cex ? 'start' : 'hire'} onClick={() => onHire(a)} disabled={!a.runnable}>{cex ? (cexOn ? t.amCexStart : t.d1Preview) : t.acHire}</button>
+        <button className={`mp-run${(cex && !cexOn) || needsLabConfirm(a) ? ' ghost' : ''}`} data-act={cex ? 'start' : 'hire'} onClick={() => onHire(a)} disabled={!a.runnable}>{cex ? (cexOn ? t.amCexStart : t.d1Preview) : t.acHire}</button>
       </footer>
     </Reveal>
   );

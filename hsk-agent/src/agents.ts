@@ -1218,6 +1218,17 @@ export const needsLabConfirm = (a: Agent) => !a.ai && (tierOf(a) === 'lab' || un
 /** The spread hunter before its first recorded buy: hireable, with nothing yet to show for itself. */
 export const unproven = (a: Pick<Agent, 'rule' | 'trades'>) => a.rule === 'spread' && a.trades === 0;
 
+/** Under this many buys in its whole record, an in/out agent's result rests on very few trades (round 10, team S). */
+export const FEW_TRADES = 10;
+/**
+ * How many buys an in/out agent's result rests on, when that is under FEW_TRADES: its money figures can be luck (롱뷰 on
+ * BTC: two buys in three years, and a big "ahead of holding"). Undefined for an agent with enough trades, and for the
+ * ones whose result is not a string of round trips: weight agents and Moa AI hold a share, collect agents buy on a
+ * schedule, and the spread hunter says its own count.
+ */
+export const fewTrades = (a: Pick<Agent, 'kind' | 'rule' | 'trades'>): number | undefined =>
+  a.kind === 'position' && !isWeightRule(a.rule) && a.rule !== 'aiPilot' && a.rule !== 'spread' && a.trades < FEW_TRADES ? a.trades : undefined;
+
 /* ---------- where an agent trades (DEX or CEX), and what it reads to decide ---------- */
 
 /**

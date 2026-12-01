@@ -244,10 +244,16 @@ describe('made by people: the order and the counts against the wire', () => {
     assert.deepEqual(id(shown), id([...sent].sort((a, b) => b.likes - a.likes)), 'most liked first');
     assert.match(await page.locator('.rk-how').innerText(), /Most liked first\. Likes and hires are real counts, one per wallet\./);
     sameCounts(shown, sent);
+    // a count of zero earns no place and no medal (round 10: four agents tied at 0 likes wore gold, silver and bronze)
+    assert.deepEqual(shown.map((r) => r.n), shown.map((r) => (sent.find((x) => x.id === r.id).likes > 0 ? String(shown.filter((y) => sent.find((x) => x.id === y.id).likes > 0).indexOf(r) + 1) : '–')));
+    assert.equal(shown.find((r) => r.id === 'aaaa000002').n, '–');
+    assert.equal(await page.locator('.rk-row[data-likes="0"].top').count(), 0);
     await sortBy(page, 'hires');
     shown = await read(page);
     assert.deepEqual(id(shown), id([...sent].sort((a, b) => b.hires - a.hires)), 'most hired first');
     sameCounts(shown, sent);
+    assert.equal(shown.find((r) => r.id === 'moaex06').n, '–', 'nobody hired it: no place');
+    assert.equal(await page.locator('.rk-row[data-hires="0"].top').count(), 0);
     await sortBy(page, 'new');
     shown = await read(page);
     assert.deepEqual(id(shown), id([...sent].sort((a, b) => b.createdAt - a.createdAt)), 'newest first');

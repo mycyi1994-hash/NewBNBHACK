@@ -677,3 +677,15 @@ test('an hourly agent\'s period ends at the same midnight as the daily agents\',
   assert.equal(h.to + H, d.to + D, 'both end on the close at the last midnight');
   assert.equal(A.periodResult({ equity: hours, bench: hours }, 365)!.to, hours[hours.length - 1].time, 'a daily curve keeps its last point');
 });
+
+test('round 10: a result that rests on very few buys is flagged, only for in/out agents', async () => {
+  const { fewTrades, FEW_TRADES } = await import('./agents.ts');
+  assert.equal(FEW_TRADES, 10);
+  assert.equal(fewTrades({ kind: 'position', rule: 'tsmom', trades: 2 }), 2, '롱뷰 on BTC: two buys in three years');
+  assert.equal(fewTrades({ kind: 'position', rule: 'trend', trades: 35 }), undefined);
+  assert.equal(fewTrades({ kind: 'position', rule: 'ema', trades: 10 }), undefined, 'ten is enough');
+  assert.equal(fewTrades({ kind: 'position', rule: 'basket', trades: 1 }), undefined, 'a weight agent holds a share: not a string of round trips');
+  assert.equal(fewTrades({ kind: 'position', rule: 'aiPilot', trades: 0 }), undefined);
+  assert.equal(fewTrades({ kind: 'position', rule: 'spread', trades: 1 }), undefined, 'the hunter says its own count');
+  assert.equal(fewTrades({ kind: 'collect', rule: 'daily', trades: 3 }), undefined);
+});

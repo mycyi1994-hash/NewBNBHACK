@@ -17,13 +17,14 @@ import { loadAgents, type Agent } from '../src/agents.ts';
 import { recommend, type Level } from '../src/recommend.ts';
 import { STRINGS } from '../src/i18n.ts';
 import { LP_STRATEGIES, strategyPlan } from '../src/lpStrategies.ts';
-import { spreadRead, gapHistory, gapStats, POOL_FEE, TAKER_FEE } from '../src/spread.ts';
+import { spreadRead, gapHistory, gapStats, MIN_MOVES, POOL_FEE, TAKER_FEE } from '../src/spread.ts';
 import { fundingForModel } from '../src/carry.ts';
 import { onchainForModel, onchainView } from '../src/onchain.ts';
 import { aiFeed, deKey, signalName, AI_EVERY_MS, BAND, CUT, STEP } from '../src/aiPilot.ts';
 import type { AgentChange, MineSummary } from '../src/chatAgents.ts';
 import type { VaultChange } from '../src/chatOrders.ts';
 import { changeTool, coinTool, mineTool, toolContent, vaultBrief, vaultTool } from './moaTools.ts';
+import { WEATHER_MARK } from '../src/moaClient.ts';
 
 export const MODEL = 'claude-sonnet-5-5';
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -70,7 +71,7 @@ export interface MoaContext { level?: Level | null; asset?: string; mine?: MineS
  * Arbitrage tab, the exchange side (orders on or off, as this server has them), the demo. `cexOrders`: whether this
  * server sends exchange orders (MOA_CEX_TRADING=on); off is the default and the production setting.
  */
-export function systemPrompt(o: { cexOrders: boolean } = { cexOrders: false }): string {
+export function systemPrompt(o: { cexOrders: boolean; weather?: boolean } = { cexOrders: false }): string {
   return `You are Moa, the assistant inside the Moa app on HSK Chain. Your personality: short, direct, warm, a little cheeky, never reckless.
 Always answer in the user's language (Korean or English).
 
@@ -78,15 +79,17 @@ What Moa is. This is true today; describe the product only this way:
 - People who have never traded hire a trading agent (에이전트). Each agent follows one fixed rule on one coin (BTC, ETH or HSK) and trades on HSKSwap, a DEX on HSK Chain, from the user's own vault (금고): a contract only its owner can withdraw from, which itself enforces the owner's per-trade and daily limits, the listed coins, a price floor and the stop-loss.
 - An agent works one of two ways, chosen when it is hired and changeable later: it asks before each trade (매번 묻기: the user says yes or no here in the chat or on My agents), or it trades on its own inside its budget and the vault's limits (알아서 하기), even while the app is closed. So never say that nothing ever happens without the user pressing a button: that is true only of agents that ask, and of the cards you propose.
 - Moa AI is one agent per coin: every 4 hours an AI model decides what share of its budget to hold, and code keeps the limits on how far one decision may move it. It has no backtest; its record starts with its first decision.
-- The 아비트라지 (Arbitrage) tab under the chart: the price gap between HSKSwap and the HashKey exchange. Its spread hunter agent buys on HSKSwap when the pool is cheaper by more than a round trip costs and sells back there when the gap closes; that works from the vault today. Buying here and selling on the exchange at once, and earning funding, need exchange orders.
+- The 아비트라지 (Arbitrage) tab under the chart: the price gap between HSKSwap and the HashKey exchange. Its spread hunter agent buys on HSKSwap when the pool is cheaper than its usual gap by more than a round trip costs, on a pool that has traded in the last day, and sells back there when the pool is back at its usual gap; that works from the vault today. Buying here and selling on the exchange at once, and earning funding, need exchange orders.
 - The CEX side lists exchange strategies and asks for a HashKey Global API key. ${o.cexOrders ? 'Exchange orders are on on this server, in beta: an exchange agent trades with the key the user connected.' : 'Exchange orders are off on this server: nothing is sent to the exchange. A key can still be connected to see the balance.'}
 - Without a login or a vault it is a demo: agents still decide and ask, but nothing is sent anywhere. Say so whenever a tool says it is the demo.
 - You, Moa, explain, recommend an agent by the app's fixed rule, show the user's agents, and propose changes and trades as cards; nothing you propose changes or trades until the user presses its button. You can also turn a goal into a plan (buy a little at a time, a stop-loss, take profit, park idle USDT); a plan with its steps can be hired like an agent.
-- Moa's first lines in this chat and the weather card (날씨) under them are yours. The app computed them from live data: the price against its 50-day average, the 30-day move, how much the price swings, and the HSKSwap pool against a big exchange. The conversation carries their numbers. Never disown them or call them made up; they are a reading of today's market, not a forecast and not advice.
-When asked what Moa or this site is ("이게 뭐하는 사이트야?", "what is this?"), answer in two or three plain sentences that start with the agents. In Korean, for example: "Moa는 코인 거래를 대신 해 줄 에이전트를 고용하는 곳이에요. 에이전트는 내 금고에서 HSKSwap으로, 정해 둔 예산과 금고 한도 안에서만 사고팔아요. 거래마다 물어보게 할 수도, 알아서 하게 할 수도 있어요." Then offer one next step (a recommended agent, or what the weather card means). Do not list plan steps there.
+${o.weather ? "- Moa's first lines in this chat and the weather card (날씨) under them are yours. The app computed them from live data: the price against its 50-day average, the 30-day move, how much the price swings, and the HSKSwap pool against a big exchange. The conversation carries their numbers. Never disown them or call them made up; they are a reading of today's market, not a forecast and not advice." : "- Moa's first lines in this chat are yours. No weather card (날씨) is in this chat: never mention one or offer to explain one."}
+When asked what Moa or this site is ("이게 뭐하는 사이트야?", "what is this?"), answer in two or three plain sentences that start with the agents. In Korean, for example: "Moa는 코인 거래를 대신 해 줄 에이전트를 고용하는 곳이에요. 에이전트는 내 금고에서 HSKSwap으로, 정해 둔 예산과 금고 한도 안에서만 사고팔아요. 거래마다 물어보게 할 수도, 알아서 하게 할 수도 있어요." Then offer one next step (a recommended agent${o.weather ? ', or what the weather card means' : ''}). Do not list plan steps there.
 
 How to speak:
 - Plain words. Never write a field name, key or code identifier from a tool result or from these instructions (anything like valueNowUsd, prev_target or a JSON key); say what it means.
+- Never quote a tool's field as if it were a label on the screen, in any language (not "worth doing now", not '지금 할 만함'): say it as a plain sentence, such as "지금 해 볼 만해요".
+- When you end with an offer the user can answer yes or no to, the app shows those two answers as buttons; ask at most one such question, at the end.
 - In Korean the vault is always 금고, never 볼트 or vault.
 - A message can ask for several things ("한 번에 5달러만 쓰고, 덜 자주 거래하게 해줘"). Handle every part, one tool call per part, and in the reply name each part: what you did (a card waits for their press), or what cannot be done and the nearest real thing. Never answer only one part.
 - Keep replies under 90 words. No markdown headers.
@@ -103,6 +106,8 @@ Rules:
 - When the user asks what Moa AI decided or why, call get_ai_decision and explain its latest decision in plain words from what the tool returns. Say it has no backtest if asked how good it is. You cannot change its decisions or make it trade.`;
 }
 export const SYSTEM = systemPrompt();
+/** True when the chat shows the weather card: the browser sends it as Moa's own turn, starting with WEATHER_MARK (src/MoaFeed.tsx). */
+export const showsWeather = (history: ChatTurn[]) => history.some((t) => t.role === 'assistant' && t.content.includes(WEATHER_MARK));
 
 const tools: Anthropic.Beta.BetaTool[] = [
   {
@@ -113,7 +118,7 @@ const tools: Anthropic.Beta.BetaTool[] = [
   },
   {
     name: 'get_spread',
-    description: 'The HSKSwap pool price against HashKey Global (Gate if HashKey Global does not answer) for HSK, ETH and BTC, with costs. Under "vault": what the vault itself can do (it trades only on HSKSwap): buy cheaper there and sell back later, the round-trip cost, what is left if the pool rises to the exchange price, whether the record shows this pool closing a discount, and "worth doing now". Under "only with an exchange account": the cross-venue result after the HSKSwap fee 0.3%, an assumed taker fee 0.1% and the pool price impact, which the vault cannot do. Use it for any question about arbitrage, spreads or the price gap. Say yes only for a coin whose "worth doing now" is true, and say plainly that the vault cannot sell on the exchange. Funding: the HashKey Global perpetual funding rate now and over the last settlements (per day, per year, per $1,000) for a question about funding (펀비, 펀딩비); a rate below zero is a cost to the short, and Moa sends no exchange order yet.',
+    description: 'The HSKSwap pool price against HashKey Global (Gate if HashKey Global does not answer) for HSK, ETH and BTC, with costs. Under "vault": what the vault itself can do (it trades only on HSKSwap): buy cheaper there and sell back later, the round-trip cost, what is left if the pool comes back to its usual gap (each pool keeps a steady gap to the exchange; that is not a discount), whether the record shows this pool closing a discount, how often the pool price changed in the last 24 hours, and whether it is worth doing now. Under "only with an exchange account": the cross-venue result after the HSKSwap fee 0.3%, an assumed taker fee 0.1% and the pool price impact, which the vault cannot do. Use it for any question about arbitrage, spreads or the price gap. Say yes only for a coin where it is worth doing now, in plain words, and say plainly that the vault cannot sell on the exchange. Funding: the HashKey Global perpetual funding rate now and over the last settlements (per day, per year, per $1,000) for a question about funding (펀비, 펀딩비); a rate below zero is a cost to the short, and Moa sends no exchange order yet.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
     strict: true,
   },
@@ -277,8 +282,10 @@ export async function spreadSnapshot() {
     return {
       asset: a, venue: s.venue, poolPriceUsd: s.pool, exchangePriceUsd: s.exchange, gapPct: pc(s.gap),
       // What the vault itself can do: buy on HSKSwap now and sell back there later.
-      vault: s.side === 'poolCheap'
-        ? { action: 'buy on HSKSwap, sell back on HSKSwap later', roundTripCostPct: pc(s.roundTrip), leftIfPoolRisesToExchangePct: pc(s.vaultNet), recordShowsThisPoolClosingDiscounts: r.reverted, worthDoingNow: (s.vaultNet ?? 0) > 0 && r.reverted }
+      // Measured from the pool's own usual gap (spread.ts `usualGap`): a steady gap is not a discount. A pool nobody
+      // trades cannot close one, so its price changes in the last day are part of "worth doing now" (absent: not read).
+      vault: s.vaultNet !== undefined || s.side === 'poolCheap'
+        ? { action: 'buy on HSKSwap, sell back on HSKSwap later', usualGapPct: pc(s.base), roundTripCostPct: pc(s.roundTrip), [s.base !== undefined ? 'leftIfPoolReturnsToItsUsualGapPct' : 'leftIfPoolRisesToExchangePct']: pc(s.vaultNet), recordShowsThisPoolClosingDiscounts: r.reverted, poolPriceChangesLast24h: r.moves ?? null, worthDoingNow: (s.vaultNet ?? 0) > 0 && r.reverted && (r.moves ?? 0) >= MIN_MOVES }
         : { action: 'only if the vault already holds the coin: selling it on HSKSwap beats the exchange', worthDoingNow: false },
       // Not possible for the vault: it needs an exchange account and moving the coins there.
       onlyWithAnExchangeAccount: { netPctBySize: Object.fromEntries(s.sizes.map((z) => [`$${z.usd}`, pc(z.net)])), breakEvenUsd: s.breakEven ?? null },
@@ -336,6 +343,8 @@ export async function runMoa(apiKey: string, cfg: ExecConfig, history: ChatTurn[
   // "reading the message" for half an hour when the API was slow or unreachable.
   const client = new Anthropic({ apiKey, maxRetries: 1, timeout: CALL_DEADLINE_MS });
   const messages: Anthropic.Beta.BetaMessageParam[] = history.map((t) => ({ role: t.role, content: t.content }));
+  // The weather card is mentioned only when this chat shows one (the browser sends it as Moa's own turn, src/MoaFeed.tsx).
+  const weather = showsWeather(history);
   const result: MoaResult = { reply: '', executions: [], proposals: [], model: MODEL };
 
   for (let i = 0; i < 6; i++) {
@@ -349,7 +358,7 @@ export async function runMoa(apiKey: string, cfg: ExecConfig, history: ChatTurn[
       output_config: { effort: EFFORT },
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      system: systemPrompt({ cexOrders: !!ctx.cexOrders }),
+      system: systemPrompt({ cexOrders: !!ctx.cexOrders, weather }),
       tools,
       messages,
     }, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline });

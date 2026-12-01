@@ -20,7 +20,7 @@ import { Icon } from './Icons.tsx';
 import { pct } from './AgentCard.tsx';
 import { isRunning, Mark, ruleLine } from './AgentLive.tsx';
 import { RollNum } from './motion.tsx';
-import { budgetUsed, type HiredAgent } from './runner.ts';
+import { budgetUsed, hasPaper, type HiredAgent } from './runner.ts';
 import { perBuyOf } from './perBuy.ts';
 import { hiredName, money, qtyText, skipText, statusText, whyText } from './hiredText.ts';
 import { agentRows, totalPnl, type AgentRow, type PriceOf } from './portfolio.ts';
@@ -79,7 +79,8 @@ function feedLine(t: Strings, lang: Lang, h: HiredAgent, x: FeedItem): { text: s
     case 'filled': {
       // The link is the one the chart's marks use: only for a fill whose record holds a transaction (realFills.ts).
       const link = fillMarks(h).find((m) => m.at === e.fill.at && m.side === e.fill.side)?.link;
-      return { text: e.fill.side === 'buy' ? t.mdBought(money(e.fill.usd)) : t.mdSold(money(e.fill.usd)), tail: `${qtyText(e.fill.qty)} ${h.asset}`, link, tone: 'trade' };
+      const said = e.fill.side === 'buy' ? t.mdBought(money(e.fill.usd)) : t.mdSold(money(e.fill.usd));
+      return { text: e.fill.paper ? t.s10PaperTag(said) : said, tail: `${qtyText(e.fill.qty)} ${h.asset}`, link, tone: 'trade' };
     }
     case 'asked': return { text: e.order.side === 'buy' ? t.stAskBuy(money(e.order.usd ?? 0)) : t.stAskSell, tail: `${whyText(t, e.order.why)} ${t.mdWaitsYou}`, tone: 'ask' };
     case 'failed': return e.demo ? { text: t.mdDemoNotSent, tone: 'calm' } : { text: t.mdNotSent(plainError(t, e.reason)), tone: 'bad' };
@@ -257,7 +258,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
                     {/* Before its first trade there is nothing to value and nothing made: said once, not as two dashes. */}
                     {r.pnl === undefined && r.qty === 0 ? <div className="md-none"><dt>{t.scValue} · {t.thPnl}</dt><dd>{t.pfNoTrade}</dd></div> : <>
                       <div className="md-val"><dt>{t.scValue}</dt><dd>{r.qty > 0 ? <>${money(r.coins)}<small data-tip={r.atCost ? t.pfAtCost : undefined}>{qtyText(r.qty)} {h.asset}</small></> : t.scNone}</dd></div>
-                      <div className={`md-pnl ${tone(r.pnl)}`}><dt>{t.thPnl}</dt><dd>{r.pnl !== undefined ? <>{signedUsd(r.pnl)}{r.pnlPct !== undefined && <small>{pct(r.pnlPct)}</small>}</> : t.scNone}</dd></div>
+                      <div className={`md-pnl ${hasPaper(h) ? '' : tone(r.pnl)}`} data-paper={hasPaper(h) ? '' : undefined}><dt>{t.thPnl}</dt><dd>{r.pnl !== undefined ? <>{signedUsd(r.pnl)}{r.pnlPct !== undefined && <small>{pct(r.pnlPct)}</small>}{hasPaper(h) && <small className="md-paper">{t.s10PaperShort}</small>}</> : t.scNone}</dd></div>
                     </>}
                   </dl>
                   <span className="md-ctl">

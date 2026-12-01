@@ -4,14 +4,19 @@ import type { RuleId } from './agents.ts';
 import type { Refusal } from './chatAgents.ts';
 import type { CexTradeWhy } from './cexTrade.ts';
 import { more } from './ruleText.ts';
+import { BASKET_HOW } from './quantText.ts';
+import { euro, finalSound, hasFinal, iga as igaRead } from './korean.ts';
 
 export type Lang = 'en' | 'ko';
 
-/** Korean particles: 을/를 and 이/가 by whether the word ends in a consonant (Latin letters are read as ending in a vowel). */
-const batchim = (w: string) => { const c = w.charCodeAt(w.length - 1); return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 !== 0; };
+/** An English comparison with holding from a signed amount ("+$348", "−$20"): "$348 better", "$20 worse" (it always sits beside the holding figure or under its label). */
+const vsWords = (d: string) => (/^[−-]/.test(d) ? `${d.slice(1)} worse` : `${d.replace(/^\+/, '')} better`);
+
+/** Korean particles: 을/를 and 이/가 by whether the word is read ending in a consonant (Latin acronyms and numbers as read aloud: src/korean.ts). */
+const batchim = hasFinal;
 const obj = (w: string) => `${w}${batchim(w) ? '을' : '를'}`;
 const subj = (w: string) => `${w}${batchim(w) ? '이' : '가'}`;
-const ro = (w: string) => { const c = w.charCodeAt(w.length - 1); return `${w}${batchim(w) && (c - 0xac00) % 28 !== 8 ? '으로' : '로'}`; };
+const ro = euro;
 
 /* ---------- round 6, team A: Moa AI's decisions on chain, and a hired agent's real trades on the chart ---------- */
 const r6aEn = {
@@ -638,7 +643,7 @@ const boardKo: typeof boardEn = {
   cbLeft: (names, amt) => `${names} ${amt}은 지난 결과가 없어 뺐어요.`,
   cbNoResult: '이 기간은 지난 결과가 없어요.',
   cbHire: '조합으로 맡기기', cbStart: '조합으로 시작',
-  cbNone: (c) => (c === 'HSK' ? 'HSK는 매일 사기 하나만 권해요. 섞어도 같은 것이라 조합은 없어요.' : `${c}은(는) 조합이 없어요. 금고는 BTC, ETH, HSK만 거래해요.`),
+  cbNone: (c) => (c === 'HSK' ? 'HSK는 매일 사기 하나만 권해요. 섞어도 같은 것이라 조합은 없어요.' : `${eun(c)} 조합이 없어요. 금고는 BTC, ETH, HSK만 거래해요.`),
   cbNoMid: (c) => `${c}에는 지금 덜 출렁인 중기 에이전트가 없어서, 조합이 기본값 하나예요.`,
   cbSheetTitle: '추천 조합으로 맡기기',
   cbTotal: '전체 예산', cbSplit: '이렇게 나눠요',
@@ -684,7 +689,7 @@ const d1En = {
   d1AiLast: (share: string, when: string) => `Last decision: ${share} in the coin · ${when}`,
   d1AiResting: 'not deciding now',
   /** The short comparison on a row: "+$80 vs hold". */
-  d1VsShort: (d: string) => `${d} vs hold`,
+  d1VsShort: (d: string) => vsWords(d),
   /** A period that beat holding while still losing money: not a win, so not green. */
   d1Less: 'lost less', d1LessTip: 'Lost less than holding, but the money still went down.',
   /** The ring's label where there is no vault: these are budgets, not money in a vault. */
@@ -731,7 +736,7 @@ const mineEn = {
   mdEmptyLine: 'It buys and sells by its rule, only with the money you give it.',
   mdStartHint: (c: string) => `Moa’s default for ${c}`,
   mdBrowse: 'See all agents',
-  mdSafe: ['Only you can withdraw', 'It stops when the budget is spent', 'Pause or delete any time'],
+  mdSafe: ['Only you can withdraw', 'It never holds more than the budget', 'Pause or delete any time'],
   mdDemoLine: 'This is a demo. No order is sent anywhere.',
   mdDemoSafe: 'Demo: no money moves',
   mdLoginTitle: 'Log in to hire for real',
@@ -755,7 +760,7 @@ const mineKo: typeof mineEn = {
   mdEmptyLine: '내가 정한 돈 안에서, 규칙대로 대신 사고팔아요.',
   mdStartHint: (c) => `Moa가 고른 ${c} 기본이에요`,
   mdBrowse: '에이전트 둘러보기',
-  mdSafe: ['출금은 나만 할 수 있어요', '예산을 다 쓰면 멈춰요', '언제든 멈추거나 삭제할 수 있어요'],
+  mdSafe: ['출금은 나만 할 수 있어요', '예산보다 많이 들고 있지 않아요', '언제든 멈추거나 삭제할 수 있어요'],
   mdDemoLine: '지금은 데모예요. 주문은 어디에도 보내지 않아요.',
   mdDemoSafe: '데모라 돈이 움직이지 않아요',
   mdLoginTitle: '로그인하면 진짜로 맡길 수 있어요',
@@ -862,7 +867,7 @@ const cwEn = {
   hsCexUnread: 'Your exchange limits could not be read.',
   hsCexBeta: 'Beta: never run against the real exchange. Start small.',
   hsCexNoFee: 'No creator fee is paid on exchange orders.',
-  hsCexChecks: ['Stops when the budget is spent', 'Pause it any time from My agents', 'Every order stays inside your exchange limits'],
+  hsCexChecks: ['Never holds more than the budget', 'Pause it any time from My agents', 'Every order stays inside your exchange limits'],
   cexTag: 'CEX', cexTagTip: 'Trades on the HashKey exchange',
   cwAutoFailed: 'The server could not take this exchange agent. It is paused.',
   rmBodyCex: 'Its settings and records will be removed from this browser. Orders already made at the exchange stay as they are.',
@@ -954,7 +959,7 @@ const cwKo: typeof cwEn = {
   hsCexUnread: '거래소 한도를 읽지 못했어요.',
   hsCexBeta: '베타: 실제 거래소에서 돌려 보지 않았어요. 작은 금액으로 시작하세요.',
   hsCexNoFee: '거래소 주문에는 만든 사람 수수료가 붙지 않아요.',
-  hsCexChecks: ['예산을 다 쓰면 멈춰요', '내 에이전트에서 언제든 멈출 수 있어요', '모든 주문은 내 거래소 한도 안에서만 나가요'],
+  hsCexChecks: ['예산보다 많이 들고 있지 않아요', '내 에이전트에서 언제든 멈출 수 있어요', '모든 주문은 내 거래소 한도 안에서만 나가요'],
   cexTag: 'CEX', cexTagTip: 'HashKey 거래소에서 거래해요',
   cwAutoFailed: '서버가 이 거래소 에이전트를 받지 못했어요. 멈춰 뒀어요.',
   rmBodyCex: '설정과 기록이 이 브라우저에서 지워져요. 거래소에서 이미 한 주문은 그대로예요.',
@@ -1072,6 +1077,20 @@ const d2Ko: typeof d2En = {
   vvNoteHash: (h) => `이 거래의 판단 기록(해시): ${h}`,
 };
 
+/* ---------- team P, round 10: page layouts (the Arbitrage tab's compact cards) ---------- */
+const p10En = {
+  /** In place of a hire button that could not be pressed: when the hunter can be hired. */
+  p10ArbOpens: 'Opens once a day of records is in',
+  p10Collecting: (span: string) => `Collecting records · ${span} so far`,
+  /** A strategy card on a narrow tab opens to its amounts, costs and rules, and closes again. */
+  p10More: 'More', p10Less: 'Less',
+};
+const p10Ko: typeof p10En = {
+  p10ArbOpens: '하루치 기록이 쌓이면 열려요',
+  p10Collecting: (span) => `기록을 모으는 중 · 지금까지 ${span}`,
+  p10More: '더 보기', p10Less: '접기',
+};
+
 /* ---------- round 9, team N: the numbers (the funding card's break-even, a DCA's comparison, the cost basis) ---------- */
 const r9nEn = {
   // The funding card (src/SpreadPanel.tsx, src/carry.ts `breakEvenDays`).
@@ -1089,6 +1108,54 @@ const r9nKo: typeof r9nEn = {
   sxBreakEvenUnread: '풀 깊이를 읽지 못해 본전까지 며칠인지 몰라요.',
   pfVsDca: (v) => `매일 똑같이 샀다면 ${v}`,
   nCostBasis: (usd) => `거래 비용은 예산 ${usd} 기준`,
+};
+
+// ---- Team S, round 10: strategy honesty (the spread hunter's usual gap, demo paper fills, few trades, cold start) ----
+const r10sEn = {
+  // The hunter's card (src/SpreadPanel.tsx): every gap is read against the pool's own usual gap (src/spread.ts `usualGap`).
+  s10HuntLine: 'Buys on HSKSwap when it is cheaper than usual. Sells when it is back to usual.',
+  s10Usual: (g: string) => `Usual gap ${g}`,
+  s10UsualUnknown: 'This pool’s usual gap is not known yet, so there is no figure.',
+  s10Moves: (n: number) => `The pool moved ${n} ${n === 1 ? 'time' : 'times'} in 24 h`,
+  s10IfUsual: 'Left if it returns to usual',
+  s10TripSum: (gap: string, cost: string) => `cheaper than usual by ${gap} − round trip costs ${cost}`,
+  s10NotCheaperUsual: 'HSKSwap is not cheaper than usual right now. Nothing to buy.',
+  s10WaitUsual: 'Waiting · measuring this pool’s usual gap',
+  s10WaitDear: 'Waiting · HSKSwap is not cheaper than usual',
+  s10WaitQuiet: 'Waiting · this pool has hardly traded in the last day',
+  s10RuleIn: 'Buys only when the pool is cheaper than its usual gap by more than a round trip, has closed such a gap before, and traded at least 3 times in the last day.',
+  s10Exit: 'Sells when the pool is back at its usual gap. After 3 days at most, or 5% under its buy.',
+  s10Outside: (m: number, n: number) => `${m} of ${n} records were cheaper than usual by more than the vault’s round trip`,
+  // A result that rests on very few trades (src/Perf.tsx VsHold, agents.ts `fewTrades`).
+  // While a freshly started server scores the lists (src/agentsClient.ts `useScoring`): said, never scored in the browser.
+  s10Scoring: 'Scoring the agents. The server just started, so this can take a few minutes.',
+  // Demo fills (runner.ts Fill.paper): an approved order recorded at the pool price, nothing sent.
+  s10PaperOk: 'Done (demo)', s10PaperFilled: 'Filled (demo)', s10PaperTag: (x: string) => `Demo · ${x}`,
+  s10PaperMoney: (x: string) => `${x} demo`, s10PaperShort: 'demo',
+  s10PaperNote: 'Demo: nothing was sent. Recorded at the pool price now, less the 0.3% fee.',
+  s10FewShort: (n: number) => (n === 0 ? 'no trades' : n === 1 ? 'only 1 trade' : `only ${n} trades`),
+  s10FewLine: (n: number, span: string) => (n === 0 ? `No trades in ${span}` : `Only ${n} ${n === 1 ? 'trade' : 'trades'} in ${span}: this may be luck`),
+};
+const r10sKo: typeof r10sEn = {
+  s10HuntLine: '평소보다 쌀 때 HSKSwap에서 사요. 평소로 돌아오면 팔아요.',
+  s10Usual: (g) => `평소 차이 ${g}`,
+  s10UsualUnknown: '이 풀의 평소 차이를 아직 몰라서 계산하지 않았어요.',
+  s10Moves: (n) => `지난 24시간 풀 가격이 ${n}번 움직였어요`,
+  s10IfUsual: '평소로 돌아오면 남는 돈',
+  s10TripSum: (gap, cost) => `평소보다 싼 만큼 ${gap} − 왕복 비용 ${cost}`,
+  s10NotCheaperUsual: '지금은 평소보다 싸지 않아요. 살 때가 아니에요.',
+  s10WaitUsual: '기다리는 중 · 이 풀의 평소 차이를 재고 있어요',
+  s10WaitDear: '기다리는 중 · 평소보다 싸지 않아요',
+  s10WaitQuiet: '기다리는 중 · 이 풀은 지난 하루 거래가 거의 없어요',
+  s10RuleIn: '평소 차이보다 왕복 비용 이상 싸고, 이 풀이 그런 차이를 닫은 적이 있고, 지난 하루 3번 이상 거래됐을 때만 사요.',
+  s10Exit: '풀이 평소 차이로 돌아오면 팔아요. 길어도 3일, 5% 떨어지면 바로 팔아요.',
+  s10Outside: (m, n) => `기록 ${n}번 중 ${m}번은 평소보다 금고 왕복 비용 이상 쌌어요`,
+  s10Scoring: '점수 계산 중이에요. 서버가 막 켜져서 몇 분 걸릴 수 있어요.',
+  s10PaperOk: '모의로 했어요', s10PaperFilled: '모의 체결', s10PaperTag: (x) => `모의 · ${x}`,
+  s10PaperMoney: (x) => `${x} 모의`, s10PaperShort: '모의',
+  s10PaperNote: '모의예요: 아무 주문도 보내지 않았어요. 지금 풀 가격에 수수료 0.3%를 빼고 기록했어요.',
+  s10FewShort: (n) => (n === 0 ? '거래 없음' : `거래 ${n}번뿐`),
+  s10FewLine: (n, span) => (n === 0 ? `${span} 동안 거래가 없었어요` : `${span} 동안 거래 ${n}번뿐이라 운일 수 있어요`),
 };
 
 // ---- Team F, round 9: the first screen, the app shell and the flows (Trade, App, HireSheet input, Account, Builder) ----
@@ -1123,12 +1190,48 @@ const shellKo: typeof shellEn = {
   buHire: '맡기기',
 };
 
+/* ---------- round 10, team C: copy and consistency (one sentence per fact, calm states, the right particle) ---------- */
+const c10En = {
+  // The default basket's pace, said the same way in the chat and the hire sheet as on its card (quantText.ts BASKET_HOW).
+  caHowBasket: BASKET_HOW.en as string,
+  hrBasket: `It holds a share of this budget in the coin. It ${BASKET_HOW.en}. It never holds more than the budget at cost.`,
+  // The parts of the chat's line after a change of amounts (changedSay): only what changed, with its name ("budget $100 → $50").
+  chgBudget: (a: string, b: string) => `budget $${a} → $${b}`,
+  chgPer: (a: string, b: string) => `per buy $${a} → $${b}`,
+  // A builder result resting on a handful of trades: said first, and the number in plain ink.
+  bqFewEdge: (p: string) => `${p} vs just holding`,
+  // Moa AI holding nothing: what 0% means.
+  aiZeroRow: '0% now · holding no coin',
+  aiZeroLine: 'It holds no coin right now. Its budget stays in USDT until it decides otherwise.',
+  aiLogRaw: 'Raw record',
+  // The market's exchange strip while exchange orders are off on this server.
+  amCexOff: 'Exchange orders are off on this server · preview only',
+  // Live chat: a reply that ends by offering something gets the two answers as buttons.
+  offerYes: 'Yes, please', offerNo: 'No, thanks',
+  // The vault test: the contract's own error text, folded away.
+  vpRaw: 'Details',
+};
+const c10Ko: typeof c10En = {
+  caHowBasket: BASKET_HOW.ko,
+  hrBasket: `이 예산 중 일부를 코인으로 들어요. ${BASKET_HOW.ko}. 산 값으로 예산보다 많이 들지 않아요.`,
+  chgBudget: (a, b) => `예산 $${a} → $${b}`,
+  chgPer: (a, b) => `한 번에 $${a} → $${b}`,
+  bqFewEdge: (p) => `그냥 들고 있을 때보다 ${p}`,
+  aiZeroRow: '지금 0% · 코인 없이 기다리는 중',
+  aiZeroLine: '지금은 코인을 하나도 들지 않아요. 예산은 다시 정할 때까지 USDT로 있어요.',
+  aiLogRaw: '원본 기록',
+  amCexOff: '이 서버에서는 거래소 주문이 꺼져 있어요 · 미리보기만 돼요',
+  offerYes: '네, 부탁해요', offerNo: '괜찮아요',
+  vpRaw: '자세히',
+};
+
 const en = {
   ...caEn,
+  ...r10sEn,
   ...r9nEn,
   // Moa AI (src/aiPilot.ts)
   aiTag: 'AI', aiSecTitle: 'Moa AI', aiSecSub: 'An AI decides how much to hold. Code keeps the limits.',
-  aiNoKey: 'AI connection needed', aiNoKeySub: 'This server has no AI key: Moa AI makes no decisions and cannot be hired.',
+  aiNoKey: 'Resting', aiNoKeySub: 'Moa AI is resting on this server. It makes no decisions.',
   aiOff: 'AI switched off', aiOffSub: 'Switched off on this server: no decisions, and agents following it do not trade.',
   aiNow: 'Holds now', aiWaiting: 'No decision yet. The first comes when the next 4-hour candle closes.',
   aiPaper: 'paper result', aiPaperNone: 'No past results. Recorded from now.',
@@ -1138,7 +1241,7 @@ const en = {
   aiScoreNote: (noPrice: number) => `Each decision is graded twice against just holding the coin: at the next decision (about 4 hours on) and 24 hours later. Kept decisions too. Fees not counted.${noPrice ? ` ${noPrice} could not be graded a day later: no price on record.` : ''}`,
   aiGrade: (h: 'next' | 'day', v: 'ahead' | 'behind' | 'same', pts: string) => `${h === 'day' ? 'A day later' : 'At the next decision'}: ${v === 'same' ? 'same as holding' : `${pts} pts ${v === 'ahead' ? 'better' : 'worse'} than holding`}`,
   aiLog: 'Decision log', aiLogTitle: (coin: string) => `Moa AI · ${coin} decisions`, aiLogEmpty: 'No decisions recorded yet.', aiLogClose: 'Close',
-  aiLogSub: (n: number) => `${n} recorded on this server, newest first. Read-only; anyone can check them at /api/ai/decisions.`,
+  aiLogSub: (n: number) => `${n} decisions, newest first. Anyone can read this record.`,
   aiAsked: (p: string) => `AI asked ${p}`, aiKept: 'kept',
   aiGuard: { clamped: 'kept within 0–100%', stepped: 'limited to 25 points', banded: 'under 10 points: no change' } as Record<'clamped' | 'stepped' | 'banded', string>,
   aiHeld: { off: 'AI off', stale: 'old data', noData: 'no data', timeout: 'late answer', callFailed: 'call failed', refusal: 'declined', invalid: 'answer out of form' } as Record<string, string>,
@@ -1413,7 +1516,7 @@ const en = {
   } as Record<RuleId, string>,
   hsTimes: (n: number) => (n === 1 ? 'Buys once with this budget' : `Up to ${n} buys with this budget`),
   hsWeight: 'It holds a share of this budget in the coin and buys or sells the difference when that share moves 10 points or more. It never holds more than the budget.',
-  hsChecks: ['Stops when the budget is spent', 'Stop it any time in My agents', 'Only you can withdraw'],
+  hsChecks: ['Never holds more than the budget', 'Stop it any time in My agents', 'Only you can withdraw'],
   mpClassic: 'Classics', mpClassicSub: 'Older single-setting rules. Newer research does better; kept to learn from.',
   dkTopTab: 'Agents',
   dkTopSub: (m: number, n: number) => `${m} of ${n} on this coin · working ones first`, dkTopNone: (n: number) => `None of the ${n} agents on this coin beat just holding in its past results. Compare them all in the full list.`, dkSeeAll: (n: number) => `See all ${n}`,
@@ -1447,7 +1550,6 @@ const en = {
   sxVaultTag: 'Works from your vault', sxNeedsCex: 'Needs the exchange', sxNoCexOrders: 'Moa does not send exchange orders yet', sxStart: 'Start', sxMore: 'Details', sxNotRead: 'Not read',
   sxAmount: 'Amount', sxCap: (a: string) => `Your vault allows $${a} a trade`, sxIfCloses: 'Left if the gap closes', sxTripSum: (gap: string, cost: string) => `the gap ${gap} − round trip costs ${cost}`,
   sxHire: 'Give it to the hunter', sxNotCheaper: 'HSKSwap is not cheaper right now. Nothing to buy.', sxNoDepth: 'Pool depth not readable: no net number',
-  sxHunterBuilding: (span: string) => `Collecting records · ${span} so far (it needs a day)`,
   sxWaitDear: 'Waiting · HSKSwap is not cheaper', sxWaitSmall: 'Waiting · the gap is smaller than a round trip', sxWaitRecord: 'Waiting · it has not seen this pool close a gap yet',
   sxPaperHolding: (when: string) => `Holding since ${when} · a new hire joins at the next buy`,
   sxMineWait: (why: string) => `Hired · ${why}`, sxMineHolding: (when: string) => `Yours holds the coin since ${when}`,
@@ -1486,9 +1588,9 @@ const en = {
   pfMarksLabel: 'Beat just holding?', pfMarkTip: (p: string, v: string) => `${p}: ${v}`, pfNoData: 'not enough history',
   pfVerdict: { ahead: 'ahead of holding', even: 'about the same as holding', behind: 'behind holding' } as Record<'ahead' | 'even' | 'behind', string>,
   pfVerdictShort: { ahead: 'ahead', even: 'even', behind: 'behind' } as Record<'ahead' | 'even' | 'behind', string>,
-  pfVs: (d: string) => `${d} vs hold`, pfVsEven: 'same as holding',
+  pfVs: (d: string) => vsWords(d), pfVsEven: 'same as holding',
   // Ahead of holding but still under what was put in: said as a smaller loss, in grey.
-  pfVsLess: (d: string) => `lost ${d} less`,
+  pfVsLess: (d: string) => `${d} better`,
   // Moa AI's row under the chart (Horizons.tsx), and the line under Moa's pick in the chat (AiRow.tsx).
   tkAiSub: 'An AI decides every 4 hours', tkAiNoPast: 'no past results', tkAiAlso: 'There is also Moa AI, where an AI decides',
   // The line over a list where no agent earned "ahead": the period on screen first, then the whole record.
@@ -1626,7 +1728,7 @@ const en = {
   hsStep: (i: number, n: number) => `Check your wallet… (${i}/${n})`, hsHireSave: 'Save and hire',
   autoBadge: 'Auto', autoFilled: (n: string) => `${n} traded on its own`, autoFailed: 'The server could not take this agent. It will ask you first instead.',
   hsVault: 'My limits', hsVaultOff: 'No vault connected (demo)',
-  hsNote: 'It stops buying when the budget is used up. Stop it any time in My agents.',
+  hsNote: 'It never holds more than the budget. Stop it any time in My agents.',
   hsDemo: 'This is a demo. Approving sends no real trade.',
   hsDouble: (max: string) => `On cheap days it can buy up to twice the amount ($${max}).`, hsPerHint: 'Any amount. Type it or step through.',
   hsSpent: (s: string) => `$${s} already spent`, hsHire: 'Hire', hsSave: 'Save changes', hsPlan: 'Plan', hsNoBuy: 'This plan has no buying step, so the agent only guards coins it bought.',
@@ -1647,7 +1749,7 @@ const en = {
   riskLine: (dd: string, weak: string) => `In its past results the worst drop was ${dd}. ${weak}`,
   whyNot: (b: string) => `${b} has no pool on HSKSwap, so your vault can’t buy or sell it. Moa shows its alerts and past results as a demo.`,
   agentsLoading: 'Scoring the agents, one moment…', agentsFailed: 'I couldn’t load the candles to score agents. Try again in a moment.',
-  hiredSay: (n: string) => `${n} is at work`, changedSay: (n: string, a: string, b: string) => `${n}: ${a} → ${b}.`,
+  hiredSay: (n: string) => `${n} is at work`, changedSay: (n: string, parts: string) => `${n}: ${parts}.`,
   pausedSay: (n: string) => `Paused ${n}. It won’t send any more orders.`, resumedSay: (n: string) => `${n} is working again.`,
   vaCash: (u: string) => `Your vault holds $${u} in USDT.`, vaHold: (s: string, q: string, v: string, c: string, g: string) => `${s} ${q}: worth $${v} now, cost $${c}${g ? ` (${g})` : ''}`,
   vaNoCoins: 'No coins at the moment.', vaRules: (r: string) => `Your limits: ${r}.`, vaStopDue: 'Its stop-loss is due.',
@@ -1987,7 +2089,7 @@ const en = {
   wzLoadFail: 'Could not load the daily prices for this coin.', wzReader: 'Read by fixed patterns, not guessed: you see every condition before it counts.',
   bqCoin: 'Which coin?', bqStart: 'How do you want to start?', bqRule: 'When should it buy and sell?', bqName: 'Give it a name',
   bqHeld: 'Held 3 years', bqOthers: 'Other coins', bq3y: '3-year return', bqIf: (m: string) => `With ${m}`,
-  bqModes: { classic: 'Proven strategy', words: 'Say it in words', blank: 'From scratch' } as Record<'classic' | 'words' | 'blank', string>,
+  bqModes: { classic: 'Known strategy', words: 'Say it in words', blank: 'From scratch' } as Record<'classic' | 'words' | 'blank', string>,
   bqWordsPh: 'e.g. buy above the 200-day average, sell below it', bqRead: 'Read it',
   bqReadOk: (n: number) => `Got it: ${n} condition${n === 1 ? '' : 's'}.`, bqReadNo: 'I didn’t catch that. Try an example.',
   bqSellAuto: 'Sells when the buy rule stops holding.', bqAdvanced: 'Edit details', bqSimple: 'Done',
@@ -2055,18 +2157,21 @@ const en = {
   ...r9rEn,
   ...r9aEn,
   ...d2En,
+  ...p10En,
+  ...c10En,
 };
 
 /** Korean copula after a word: 비 → 예요, 구름 → 이에요. */
-const iya = (w: string) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return c >= 0 && c < 11172 && c % 28 === 0 ? '예요' : '이에요'; };
+const iya = (w: string) => (finalSound(w) === 0 ? '예요' : '이에요');
 
 /** The subject particle for a Korean name: 이 after a final consonant, 가 after a vowel, 이(가) when it cannot tell. */
-const iga = (n: string) => { const c = n.charCodeAt(n.length - 1); return c >= 0xac00 && c <= 0xd7a3 ? `${n}${(c - 0xac00) % 28 ? '이' : '가'}` : `${n}이(가)`; };
+const iga = igaRead;
 const ko: typeof en = {
   ...caKo,
+  ...r10sKo,
   ...r9nKo,
   aiTag: 'AI', aiSecTitle: 'Moa AI', aiSecSub: 'AI가 얼마나 들지 정하고, 한도는 코드가 지켜요.',
-  aiNoKey: 'AI 연결 필요', aiNoKeySub: '이 서버에 AI 키가 없어요. Moa AI가 판단하지 않고, 고용할 수 없어요.',
+  aiNoKey: '쉬는 중', aiNoKeySub: '이 서버에서는 Moa AI가 쉬고 있어요. 판단하지 않아요.',
   aiOff: 'AI 꺼짐', aiOffSub: '이 서버에서 꺼 두었어요. 판단하지 않고, 따르는 에이전트도 거래하지 않아요.',
   aiNow: '지금 비중', aiWaiting: '아직 판단 전이에요. 다음 4시간 캔들이 닫히면 첫 판단을 해요.',
   aiPaper: '모의 결과', aiPaperNone: '지난 결과 없음. 지금부터 기록해요.',
@@ -2076,7 +2181,7 @@ const ko: typeof en = {
   aiScoreNote: (noPrice) => `판단마다 두 번 채점해요: 다음 판단 때(약 4시간 뒤)와 24시간 뒤. 유지한 판단도 포함, 수수료 제외.${noPrice ? ` ${noPrice}개는 가격 기록이 없어 하루 뒤 채점을 못 했어요.` : ''}`,
   aiGrade: (h, v, pts) => `${h === 'day' ? '하루 뒤' : '다음 판단 때'}: ${v === 'same' ? '보유와 같음' : `보유보다 ${pts}%p ${v === 'ahead' ? '나음' : '못함'}`}`,
   aiLog: '판단 기록', aiLogTitle: (coin) => `Moa AI · ${coin} 판단 기록`, aiLogEmpty: '아직 기록된 판단이 없어요.', aiLogClose: '닫기',
-  aiLogSub: (n) => `이 서버에 기록된 ${n}개, 최신순. 읽기 전용이고 누구나 /api/ai/decisions에서 확인할 수 있어요.`,
+  aiLogSub: (n) => `판단 ${n}개, 최신순. 이 기록은 누구나 볼 수 있어요.`,
   aiAsked: (p) => `AI 제안 ${p}`, aiKept: '유지',
   aiGuard: { clamped: '0–100% 안으로', stepped: '한 번에 25%p까지', banded: '10%p 미만이라 그대로' },
   aiHeld: { off: 'AI 꺼짐', stale: '오래된 데이터', noData: '데이터 없음', timeout: '답이 늦음', callFailed: '호출 실패', refusal: '답하지 않음', invalid: '형식이 안 맞음' },
@@ -2197,7 +2302,7 @@ const ko: typeof en = {
   dpDone: (a) => `${a} USDT가 금고에 들어왔어요`, dpGas: '지갑에서 확인을 누르면 소액의 HSK 네트워크 수수료가 나가요.',
   wdTitle: '출금', wdLead: (a) => `내 지갑 ${a}(으)로 바로 들어가요. 출금은 내 지갑만 할 수 있고, Moa와 에이전트는 할 수 없어요.`,
   wdWhat: '출금할 자산', wdInVault: (a) => `금고에 ${a}`, wdAll: '전부', wdSend: '내 지갑으로 출금',
-  wdDone: (a) => `${a}이(가) 지갑으로 돌아왔어요`, wdNothing: '금고가 비어 있어서 출금할 것이 없어요.',
+  wdDone: (a) => `${iga(a)} 지갑으로 돌아왔어요`, wdNothing: '금고가 비어 있어서 출금할 것이 없어요.',
   vcNeedLogin: '로그인', vcAskLogin: '로그인 필요', vcMakingTag: '만드는 중', vcWait: '확인 중', vcLoginShort: '로그인하면 실제로 거래해요', vcLoginLine: '지갑으로 로그인하면 내 금고가 생겨요. 그 전에는 에이전트가 묻기까지만 하고 거래는 보내지 않아요.',
   vcMaking: '금고를 만드는 중', vcEmptyShort: 'USDT를 입금하면 시작해요',
   hsVaultLogin: '로그인하면 내 금고를 써요 (그 전에는 데모)', hsLogin: '로그인 전에는 데모예요. 승인해도 실제 거래는 보내지 않아요.',
@@ -2350,7 +2455,7 @@ const ko: typeof en = {
   },
   hsTimes: (n) => (n === 1 ? '이 예산으로 한 번 사요' : `최대 ${n}번 나눠 사요`),
   hsWeight: '이 예산 중 일부를 코인으로 들고, 비중이 10%p 넘게 바뀌면 차이만큼 사고팔아요. 예산보다 많이 들지 않아요.',
-  hsChecks: ['예산을 다 쓰면 멈춰요', '내 에이전트에서 언제든 멈춰요', '출금은 나만 할 수 있어요'],
+  hsChecks: ['예산보다 많이 들고 있지 않아요', '내 에이전트에서 언제든 멈춰요', '출금은 나만 할 수 있어요'],
   mpClassic: '클래식', mpClassicSub: '설정 하나짜리 옛 규칙이에요. 새 연구가 더 나아서, 배울 거리로 남겨 뒀어요.',
   dkTopTab: '에이전트',
   dkTopSub: (m, n) => `이 코인 ${n}개 중 ${m}개 · 지금 일하는 에이전트 먼저`, dkTopNone: (n) => `이 코인의 에이전트 ${n}개 중 지난 결과에서 그냥 들고 있는 것보다 더 번 에이전트가 없어요. 전체 목록에서 비교해 보세요.`, dkSeeAll: (n) => `전체 ${n}개 보기`,
@@ -2383,7 +2488,6 @@ const ko: typeof en = {
   sxVaultTag: '금고로 가능', sxNeedsCex: '거래소 필요', sxNoCexOrders: '거래소 주문은 아직 보내지 않아요', sxStart: '시작하기', sxMore: '자세히', sxNotRead: '읽지 못했어요',
   sxAmount: '금액', sxCap: (a) => `금고 한 번 한도 $${a}`, sxIfCloses: '차이가 닫히면 남는 돈', sxTripSum: (gap, cost) => `차이 ${gap} − 왕복 비용 ${cost}`,
   sxHire: '헌터에게 맡기기', sxNotCheaper: '지금은 HSKSwap이 더 싸지 않아요. 살 때가 아니에요.', sxNoDepth: '풀 깊이를 못 읽어서 비용 뺀 값이 없어요',
-  sxHunterBuilding: (span) => `기록을 모으는 중 · 지금까지 ${span} (하루치가 필요해요)`,
   sxWaitDear: '기다리는 중 · HSKSwap이 더 싸지 않아요', sxWaitSmall: '기다리는 중 · 차이가 왕복 비용보다 작아요', sxWaitRecord: '기다리는 중 · 이 풀이 차이를 닫는 걸 아직 못 봤어요',
   sxPaperHolding: (when) => `${when}부터 들고 있어요 · 새로 맡기면 다음 기회부터 사요`,
   sxMineWait: (why) => `맡겼어요 · ${why}`, sxMineHolding: (when) => `내 헌터가 ${when}부터 들고 있어요`,
@@ -2556,9 +2660,9 @@ const ko: typeof en = {
   hsNoSafety: '둘 다 끄면 에이전트가 금고에 있는 돈 전체로 거래할 수 있어요. 에이전트의 예산만 한도가 돼요.',
   hsWallet: (n) => (n === 1 ? '맡길 때 지갑에서 확인을 한 번 눌러야 금고에 저장돼요.' : `맡길 때 지갑에서 확인을 ${n}번 눌러야 금고에 저장돼요.`),
   hsStep: (i, n) => `지갑을 확인하세요… (${i}/${n})`, hsHireSave: '저장하고 맡기기',
-  autoBadge: '자동', autoFilled: (n) => `${n}이(가) 알아서 거래했어요`, autoFailed: '서버가 이 에이전트를 받지 못했어요. 대신 매번 물어볼게요.',
+  autoBadge: '자동', autoFilled: (n) => `${iga(n)} 알아서 거래했어요`, autoFailed: '서버가 이 에이전트를 받지 못했어요. 대신 매번 물어볼게요.',
   hsVault: '내 한도', hsVaultOff: '금고 미연결 (데모)',
-  hsNote: '예산을 다 쓰면 더 사지 않아요. 내 에이전트에서 언제든 멈춰요.',
+  hsNote: '예산보다 많이 들고 있지 않아요. 내 에이전트에서 언제든 멈춰요.',
   hsDemo: '데모예요. 승인해도 실제 거래는 보내지 않아요.',
   hsDouble: (max) => `싼 날은 최대 2배($${max})까지 사요.`, hsPerHint: '금액은 자유예요. 직접 입력하거나 단계로 조절하세요.',
   hsSpent: (s) => `이미 $${s} 썼어요`, hsHire: '맡기기', hsSave: '바꾸기', hsPlan: '계획', hsNoBuy: '이 계획에는 사는 단계가 없어서, 에이전트가 산 코인만 지킬 수 있어요.',
@@ -2579,7 +2683,7 @@ const ko: typeof en = {
   riskLine: (dd, weak) => `지난 결과에서 가장 크게 빠졌을 때 ${dd}였어요. ${weak}`,
   whyNot: (b) => `${b}는 HSKSwap에 풀이 없어서 금고로 사고팔 수 없어요. 알림과 지난 결과만 보여 주는 데모예요.`,
   agentsLoading: '에이전트 점수를 계산하는 중이에요. 잠깐만요…', agentsFailed: '에이전트 점수를 낼 캔들을 불러오지 못했어요. 잠시 후 다시 해 주세요.',
-  hiredSay: (n) => `${n}에게 맡겼어요`, changedSay: (n, a, b) => `${n}: ${a} → ${b}로 바꿨어요.`,
+  hiredSay: (n) => `${n}에게 맡겼어요`, changedSay: (n, parts) => `${n}: ${parts}로 바꿨어요.`,
   pausedSay: (n) => `${n} 멈췄어요. 주문을 더 보내지 않아요.`, resumedSay: (n) => `${n} 다시 일해요.`,
   vaCash: (u) => `금고에 USDT가 $${u} 있어요.`, vaHold: (s, q, v, c, g) => `${s} ${q}개: 지금 $${v}, 산 값 $${c}${g ? ` (${g})` : ''}`,
   vaNoCoins: '지금 들고 있는 코인은 없어요.', vaRules: (r) => `내가 정한 한도: ${r}.`, vaStopDue: '손절 조건에 닿았어요.',
@@ -2917,7 +3021,7 @@ const ko: typeof en = {
   wzLoadFail: '이 코인의 하루 가격을 불러오지 못했어요.', wzReader: '정해진 규칙으로 읽고 짐작하지 않아요. 읽은 조건은 모두 보여 드려요.',
   bqCoin: '어떤 코인으로 할까요?', bqStart: '어떻게 시작할까요?', bqRule: '언제 사고 팔까요?', bqName: '이름을 지어 주세요',
   bqHeld: '3년 들고 있었다면', bqOthers: '다른 코인', bq3y: '3년 수익', bqIf: (m) => `${m}이면`,
-  bqModes: { classic: '검증된 전략에서 시작', words: '말로 설명하기', blank: '처음부터' },
+  bqModes: { classic: '잘 알려진 전략에서 시작', words: '말로 설명하기', blank: '처음부터' },
   bqWordsPh: '예: 200일 평균선 위면 사고, 아래면 팔아', bqRead: '읽어 보기',
   bqReadOk: (n) => `조건 ${n}개를 알아들었어요.`, bqReadNo: '잘 못 알아들었어요. 예시를 눌러 보세요.',
   bqSellAuto: '사는 조건이 깨지면 팔아요.', bqAdvanced: '자세히 고치기', bqSimple: '다 고쳤어요',
@@ -2986,6 +3090,8 @@ const ko: typeof en = {
   ...r9rKo,
   ...r9aKo,
   ...d2Ko,
+  ...p10Ko,
+  ...c10Ko,
 };
 
 export const STRINGS = { en, ko };

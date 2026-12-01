@@ -86,6 +86,9 @@ test('every refusal has words', () => {
   }
   const r = checkChange({ action: 'pace', agent: 'bas', every: 'hour' }, mine);
   assert.ok(!r.ok && /BTC Basket cannot be told another pace/.test(refusalText(r)));
+  // The basket's pace is the sentence its card and hire sheet use (quantText BASKET_HOW), not "once a day, when its candle closes".
+  assert.match(refusalText(r), /it looks once a month and trades only when its share moves 25 points or more/);
+  assert.doesNotMatch(refusalText(r), /candle closes/);
 });
 
 test('propose_agent_on_coin: a new hire of the same rule, only where the market has it', () => {

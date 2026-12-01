@@ -4,7 +4,7 @@
 // at once or has to go through the sheet, where the wallet is asked.
 import { isWeightRule, type RuleId } from './agents.ts';
 import type { VaultInfo } from './parts.tsx';
-import type { Amounts, HiredAgent } from './runner.ts';
+import type { Amounts, HiredAgent, Mode } from './runner.ts';
 
 /** Steps for the − and + buttons of "amount per buy" and "total budget". */
 export const PER_STEPS = [1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 2000, 5000];
@@ -41,14 +41,21 @@ export function editSteps(vault: VaultInfo | null, h: Pick<HiredAgent, 'asset' |
 }
 
 /**
- * The amounts a new hire starts with for a budget, as the hire sheet saves them: an agent that holds a share of its
- * budget (a weight rule, Moa AI) has no per-buy amount, so it is saved as the budget; the others buy $10 at a time,
- * or less when the budget or the vault's per-trade limit is smaller. For a collect agent that is each day's buy, until
- * the budget is spent; for an in/out agent it is the slice it fills its budget with, one per run, while its signal is on.
+ * The slice an in/out agent fills its budget with (round 10, team S). Asking first: the whole budget, or the vault's
+ * per-trade limit when that is smaller, so one yes fills it (in $10 slices a $100 budget was ten approvals). On its own:
+ * $10 at a time, one per run, as before.
  */
-export function startAmounts(rule: RuleId, budgetUsd: number, maxTradeUsd = Infinity): Amounts {
+export const inOutPer = (mode: Mode, budgetUsd: number, maxTradeUsd = Infinity) => (mode === 'ask' ? Math.min(budgetUsd, maxTradeUsd) : Math.min(10, maxTradeUsd, budgetUsd));
+
+/**
+ * The amounts a new hire starts with for a budget, as the hire sheet saves them: an agent that holds a share of its
+ * budget (a weight rule, Moa AI) has no per-buy amount, so it is saved as the budget; an in/out agent (`inOut`) fills
+ * its budget in the slice `inOutPer` gives for its mode; the others buy $10 at a time, or less when the budget or the
+ * vault's per-trade limit is smaller (for a collect agent that is each day's buy, until the budget is spent).
+ */
+export function startAmounts(rule: RuleId, budgetUsd: number, maxTradeUsd = Infinity, how: { mode?: Mode; inOut?: boolean } = {}): Amounts {
   const weighted = isWeightRule(rule) || rule === 'aiPilot';
-  return { perBuyUsd: weighted ? budgetUsd : Math.min(10, maxTradeUsd, budgetUsd), budgetUsd };
+  return { perBuyUsd: weighted ? budgetUsd : how.inOut ? inOutPer(how.mode ?? 'auto', budgetUsd, maxTradeUsd) : Math.min(10, maxTradeUsd, budgetUsd), budgetUsd };
 }
 
 /**
