@@ -60,11 +60,16 @@ export interface CreatorRef { address: Address; feeBps: number }
  * `agent` is the hired agent's id in the app; on a version-3 vault the trade is made for it (its on-chain budget, its
  * approved creator). Without one the trade is the vault's plain `trade` (agent id 0), as a chat order is.
  */
-export interface TradeRequest { asset: Asset; side: 'buy' | 'sell'; amount: number; note: string; creator?: CreatorRef; agent?: string }
+/**
+ * `partial`: a hired agent's buy (the auto runner's, or one its owner approved): when the vault holds less USDT than
+ * asked but at least $1, it buys with what the vault holds instead of failing, and the result says what was asked
+ * (`askedUsdt`). Chat orders and an arbitrage's vault leg are exact and leave it out.
+ */
+export interface TradeRequest { asset: Asset; side: 'buy' | 'sell'; amount: number; note: string; creator?: CreatorRef; agent?: string; partial?: boolean }
 /** The on-chain id of a hired agent: keccak256 of its id in the app. */
 export const agentIdOf = (id: string | undefined): Hex => (id ? keccak256(stringToHex(id)) : zeroHash);
 export type TradeResult =
-  | { ok: true; txHash: Hex; explorerUrl: string; amountIn: string; amountOut: string; tokenIn: string; tokenOut: string; block: string; creatorFeeUsdt?: string; feeNote?: FeeNote }
+  | { ok: true; txHash: Hex; explorerUrl: string; amountIn: string; amountOut: string; tokenIn: string; tokenOut: string; block: string; creatorFeeUsdt?: string; feeNote?: FeeNote; askedUsdt?: string }
   | { ok: false; reason: string };
 /** Why a shared agent's trade paid its creator nothing: the vault is older than creator fees, or its owner did not approve this creator. */
 export type FeeNote = 'oldVault' | 'notApproved';
@@ -402,18 +407,23 @@ export async function vaultStatus(cfg: ExecConfig) {
 }
 
 /**
- * What the auto runner needs from a vault at each check and nothing more: locked or not, the per-trade limit, and
- * each coin held with whether its stop-loss is due. Five reads that travel as one request (vaultStatus is about 25).
+ * What the auto runner needs from a vault at each check and nothing more: locked or not, the per-trade limit (and the
+ * agent session's on version 3), what is left of the daily limit, and each coin held with whether its stop-loss is due.
+ * A handful of reads that travel as one request (vaultStatus is about 25). Whether the vault has a session is read from
+ * its code once and kept.
  */
 export async function vaultLook(cfg: ExecConfig) {
   if (!cfg.vault) return { configured: false as const };
   const pub = clientOf(cfg);
   const read = (functionName: string, args: unknown[] = []) => pub.readContract({ address: cfg.vault!, abi, functionName, args }) as Promise<unknown>;
-  const [paused, maxTrade, ...held] = await Promise.all([read('paused'), read('maxTradeUsdt'), ...Object.values(TOKENS).map((t) => read('position', [t.address]))]);
+  const sessions = await hasFunction(cfg, cfg.vault, 'function sessionMaxTradeUsdt()');
+  const [paused, maxTrade, remaining, sesMax, ...held] = await Promise.all([read('paused'), read('maxTradeUsdt'), read('remainingToday'), sessions ? read('sessionMaxTradeUsdt') : Promise.resolve(undefined), ...Object.values(TOKENS).map((t) => read('position', [t.address]))]);
   return {
     configured: true as const,
     paused: paused as boolean,
     maxTradeUsdt: limit(maxTrade),
+    remainingTodayUsdt: limit(remaining),
+    ...(sesMax !== undefined ? { sessionMaxTradeUsdt: limit(sesMax) } : {}),
     holdings: Object.values(TOKENS).map((t, i) => {
       const [qty, cost, value, stop] = held[i] as readonly [bigint, bigint, bigint, bigint];
       return { symbol: t.symbol, amount: formatUnits(qty, t.decimals), stopDue: stop > 0n && cost > 0n && value < stop };
@@ -561,6 +571,21 @@ export async function platformFee(cfg: ExecConfig): Promise<number> {
   } catch { return 0; }
 }
 
+/** The least a short buy may be: $1 (USDT, 6 decimals). */
+export const MIN_PARTIAL_USDT = 1_000_000n;
+/**
+ * What an order can take from the vault: all it asks when the vault holds that much; for a partial buy that the vault
+ * cannot pay in full, what it holds if that is at least $1; otherwise null (the order is not sent).
+ */
+export function fitToHeld(isBuy: boolean, amountIn: bigint, held: bigint, partial?: boolean): bigint | null {
+  if (held >= amountIn) return amountIn;
+  // Selling all of a coin: the amount comes from a JavaScript number (the book's quantity), whose last digits can round
+  // a hair above what the vault holds (1241.337855110502 for 1241.337855110501972273). A shortfall of a millionth or
+  // less is that rounding, not a missing coin: sell what is held.
+  if (!isBuy && held > 0n && amountIn - held <= amountIn / 1_000_000n) return held;
+  return isBuy && partial && held >= MIN_PARTIAL_USDT ? held : null;
+}
+
 async function sendTrade(cfg: ExecConfig, req: TradeRequest): Promise<TradeResult> {
   if (!cfg.agentKey) return { ok: false, reason: 'Execution is not configured: no agent key on this server.' };
   if (!cfg.vault) return { ok: false, reason: 'No vault: log in with your wallet first, and your vault is made for you.' };
@@ -568,7 +593,8 @@ async function sendTrade(cfg: ExecConfig, req: TradeRequest): Promise<TradeResul
   if (!(req.amount > 0)) return { ok: false, reason: 'Amount must be positive.' };
   const token = TOKENS[req.asset];
   const isBuy = req.side === 'buy';
-  const amountIn = isBuy ? parseUnits(req.amount.toFixed(6), 6) : parseUnits(req.amount.toFixed(token.decimals), token.decimals);
+  let amountIn = isBuy ? parseUnits(req.amount.toFixed(6), 6) : parseUnits(req.amount.toFixed(token.decimals), token.decimals);
+  let askedUsdt: string | undefined;
   const chain = chainOf(cfg);
   const pub = createPublicClient({ chain, transport: http(cfg.rpcUrl) });
   let key: Hex = cfg.agentKey;
@@ -592,10 +618,12 @@ async function sendTrade(cfg: ExecConfig, req: TradeRequest): Promise<TradeResul
     const wallet = createWalletClient({ account, chain, transport: http(cfg.rpcUrl) });
     const tokenIn = isBuy ? USDT : token.address;
     const held = await pub.readContract({ address: tokenIn, abi: balanceAbi, functionName: 'balanceOf', args: [cfg.vault] });
-    if (held < amountIn) {
+    const fit = fitToHeld(isBuy, amountIn, held, req.partial);
+    if (fit === null) {
       const have = formatUnits(held, isBuy ? 6 : token.decimals), unit = isBuy ? 'USDT' : token.symbol;
       return { ok: false, reason: `The vault holds ${have} ${unit}, less than this order needs.${isBuy ? ' Deposit USDT first.' : ''}` };
     }
+    if (fit < amountIn) { askedUsdt = formatUnits(amountIn, 6); amountIn = fit; }
     // Only a vault of version 3 knows agents, budgets and creator fees: an older one is sent the plain trade, never
     // the new call. On version 3 the vault pays the creator the owner approved for this agent, at most at the
     // approved rate; the server asks for no more than the creator's published fee, and nothing when the approved
@@ -646,6 +674,7 @@ async function sendTrade(cfg: ExecConfig, req: TradeRequest): Promise<TradeResul
       tokenOut: isBuy ? token.symbol : 'USDT',
       block: receipt.blockNumber.toString(),
       ...(shared ? { creatorFeeUsdt: formatUnits(paid, 6), ...(paid > 0n ? {} : { feeNote: (fees ? 'notApproved' : 'oldVault') as FeeNote }) } : {}),
+      ...(askedUsdt ? { askedUsdt } : {}),
     };
   } catch (e) {
     return { ok: false, reason: `The vault refused or the transaction failed: ${explain(e)}` };

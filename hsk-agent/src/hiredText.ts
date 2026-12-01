@@ -1,7 +1,7 @@
 // Words for a hired agent, shared by the bar, the My agents page and Moa's cards.
 import type { Strings } from './i18n.ts';
 import { agentName } from './AgentCard.tsx';
-import { book, lastEvent, pnl, statusOf, DAY, type HiredAgent, type LogEvent, type SkipWhy, type Why } from './runner.ts';
+import { book, lastEvent, pnl, shortBuy, statusOf, DAY, type HiredAgent, type LogEvent, type SkipWhy, type Why } from './runner.ts';
 
 export const money = (v: number) => (Math.abs(v - Math.round(v)) < 0.005 ? String(Math.round(v)) : v.toFixed(2));
 export const qtyText = (q: number) => (q >= 1 ? Number(q.toFixed(4)).toString() : Number(q.toPrecision(4)).toString());
@@ -14,18 +14,24 @@ export function hiredName(t: Strings, h: HiredAgent): string {
 
 export function whyText(t: Strings, w: Why): string {
   switch (w.k) {
-    case 'signalOn': return t.whySignalOn;
+    case 'signalOn': return w.held ? t.hrWhyFill(money(w.held)) : t.whySignalOn;
     case 'signalOff': return t.whySignalOff;
     case 'weight': return t.whyWeight(w.pct);
     case 'daily': return t.whyDaily(String(Math.round(w.mult * 100) / 100));
     case 'plan': return t.whyPlan;
-    case 'stop': return t.whyStop(w.pct);
+    case 'stop': return w.key.startsWith('vault-stop') ? t.hrWhyVaultStop : t.whyStop(w.pct);
     case 'take': return t.whyTake(w.pct);
   }
 }
 
 export function skipText(t: Strings, w: SkipWhy): string {
-  return w.k === 'belowMa' ? t.skipBelowMa : w.k === 'tooSmall' ? t.skipTooSmall : t.skipOverMax(money(w.max));
+  switch (w.k) {
+    case 'belowMa': return t.skipBelowMa;
+    case 'tooSmall': return t.skipTooSmall;
+    case 'overMax': return t.skipOverMax(money(w.max));
+    case 'dayLimit': return t.hrSkipDayLimit;
+    case 'afterStop': return t.hrSkipAfterStop(t.hrWhen(w.until));
+  }
 }
 
 /**
@@ -39,6 +45,8 @@ export function statusCore(t: Strings, h: HiredAgent, now: number): string {
   if (st === 'paused') return t.stPaused;
   if (st === 'done') return t.stDone;
   if (st === 'confirm') return h.pending?.side === 'buy' ? t.stAskBuy(money(h.pending.usd ?? 0)) : t.stAskSell;
+  // Resting on auto, after the vault's stop-loss or a refused order, until its next scheduled check.
+  if (h.rest && now < h.rest.until) return h.rest.why === 'stop' ? t.hrStAfterStop : t.hrStRetry;
   if (h.source.type === 'market' && h.source.kind === 'position') return st === 'working' ? t.stHolding : t.stWaitSignal;
   if (st === 'working') {
     const e = lastEvent(h, 'filled', 'skipped', 'declined', 'failed');
@@ -64,7 +72,8 @@ export function eventLine(t: Strings, h: HiredAgent, e: LogEvent): { label: stri
     case 'asked': return { label: t.evAsked, detail: `${e.order.side === 'buy' ? t.stAskBuy(money(e.order.usd ?? 0)) : t.stAskSell} ${whyText(t, e.order.why)}` };
     case 'filled': return {
       label: t.evFilled,
-      detail: e.fill.side === 'buy' ? t.filledBuy(money(e.fill.usd), qtyText(e.fill.qty), h.asset) : t.filledSell(qtyText(e.fill.qty), h.asset, money(e.fill.usd)),
+      detail: e.fill.side === 'sell' ? t.filledSell(qtyText(e.fill.qty), h.asset, money(e.fill.usd))
+        : shortBuy(h, e) ? t.hrFilledShort(money(e.fill.usd), qtyText(e.fill.qty), h.asset) : t.filledBuy(money(e.fill.usd), qtyText(e.fill.qty), h.asset),
       link: e.fill.explorerUrl,
     };
     case 'declined': return { label: t.evDeclined };

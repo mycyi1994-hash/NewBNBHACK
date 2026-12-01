@@ -77,6 +77,8 @@ describe('key flows', () => {
     const { page, done } = await open('desktop');
     await page.waitForSelector('.chart-card', { timeout: 30_000 });
     await page.locator('.segmented.venue button').nth(1).click();
+    // The pool strip is folded behind its switch (round 9, F1): open it, so the chart is measured with it above.
+    await page.locator('.pool-switch').click({ timeout: 30_000 });
     await page.waitForSelector('.pr', { timeout: 60_000 });
     // The pool's candles arrive a moment after its row (0.4 to 1.5 s measured): measure the chart once it is drawn.
     await page.waitForSelector('.chart-main', { timeout: 60_000 });

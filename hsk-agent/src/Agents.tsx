@@ -7,7 +7,8 @@
 //     is said in words (Moa's order, the period's result, the smallest worst drop, the name); a page of cards and
 //     "Show more". The lab is never shown without its warning, and hiring from it still asks for the confirmation.
 //  3. Made by people: the ranking of shared agents (src/Shared.tsx `PeopleBoard`), the Moa team's examples included
-//     and labelled as examples.
+//     and labelled as examples. It opens on the coin on screen and ranks by the result against holding that coin.
+// The marketplace keeps its controls to two rows at every width (`fitOf`): what does not fit is in one Filters sheet.
 // "DEX 전략 | CEX 전략" (tabs 1 and 2): the same catalog in the same cards. DEX trades on HSKSwap from the user's vault
 // and its action is "Hire". CEX lists what could run from an exchange account (`onCex`: not the pool's spread
 // hunter), each card wearing the exchange's chip, plus the two strategies that exist only there; its action is
@@ -18,7 +19,7 @@
 // Each agent appears once per list. Every number comes from each agent's own curves.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { go, SlidePill } from './motion.tsx';
-import { StateBox } from './ui.tsx';
+import { Modal, StateBox } from './ui.tsx';
 import { useT } from './i18n.ts';
 import { AiSection } from './AiPanel.tsx';
 import { HORIZONS, byMerit, horizonOf, onCex, periodResult, tradesOn, type Agent, type Horizon } from './agents.ts';
@@ -61,6 +62,31 @@ function useCols(): [(el: HTMLDivElement | null) => void, number] {
   }, [el]);
   return [setEl, cols];
 }
+/** How wide an element is right now (0 until it is measured). */
+function useWidth(): [(el: HTMLDivElement | null) => void, number] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  const [w, setW] = useState(0);
+  useLayoutEffect(() => {
+    if (!el) return;
+    const read = () => setW(el.getBoundingClientRect().width);
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el]);
+  return [setEl, w];
+}
+/**
+ * How the marketplace's controls are laid out, by the page's own width (at most two rows of controls):
+ *  - wide: the side, the coin and the period; under them how long it holds, the list, the sort, saved ones, the search.
+ *  - mid (the owner's 1210 window, with Moa open): the same first row; under it how long it holds, the search and
+ *    "Filters", which holds the list, the sort and saved ones.
+ *  - phone: the side and "Filters"; under them the coins. Everything else is in the Filters sheet.
+ * Before the first measure it is laid out wide.
+ */
+type Fit = 'wide' | 'mid' | 'phone';
+const fitOf = (w: number): Fit => (w === 0 || w >= 800 ? 'wide' : w > 560 ? 'mid' : 'phone');
+
 /** A page of the marketplace: three full rows on a wide page, a few more rows where the rows are short. */
 const pageOf = (cols: number) => (cols >= 3 ? cols * 3 : cols === 2 ? 8 : 6);
 /** The other agents on the first tab: one row, or a few where a row is one or two cards. */
@@ -116,6 +142,11 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
   const [savedOnly, setSavedOnly] = useState(false);
   const [stars, setStars] = useState<Set<string>>(readStars);
   const [pages, setPages] = useState(1);
+  // The ranking's coin: the coin on screen until one is picked on that tab ("all" ranks each against its own coin).
+  const [peopleCoin, setPeopleCoin] = useState<string | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [panelRef, panelW] = useWidth();
+  const fit = fitOf(panelW);
 
   // Opened again from outside while on screen: the tab and the filter asked for, everything else back to plain.
   const first = useRef(true);
@@ -124,7 +155,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
     if (startTab === undefined && !startFilter && startKey === undefined) return;
     setTab(MARKET_TABS.find((x) => x === startTab) ?? (startFilter ? 'market' : 'start'));
     if (startFilter) { const hz = horizonIn(startFilter.horizon); setCoin(coinOf(startFilter.coin)); setHorizon(hz); setPick(hz !== ALL ? 'all' : 'main'); if (VENUES.includes(startFilter.venue as Venue)) setVenue(startFilter.venue as Venue); }
-    setQ(''); setSavedOnly(false); setPages(1);
+    setQ(''); setSavedOnly(false); setPages(1); setPeopleCoin(startFilter?.coin ? coinOf(startFilter.coin) : null);
     window.scrollTo(0, 0);
   }, [startTab, startFilter?.horizon, startFilter?.coin, startFilter?.venue, startKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -187,16 +218,47 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
   const venueSwitch = (
     <div className="mp-venue" role="group" aria-label={t.amVenueLabel}>
       <SlidePill dep={venue} />
-      {VENUES.map((v) => <button key={v} data-venue={v} className={venue === v ? 'on' : ''} aria-pressed={venue === v} onClick={() => v !== venue && go(() => setVenue(v))}>{t.amVenue[v]}</button>)}
+      {VENUES.map((v) => <button key={v} data-venue={v} className={venue === v ? 'on' : ''} aria-pressed={venue === v} aria-label={t.amVenue[v]} onClick={() => v !== venue && go(() => setVenue(v))}>{fit === 'wide' ? t.amVenue[v] : t.mfVenueShort[v]}</button>)}
     </div>
   );
 
+  /* ---------- the marketplace's controls, placed by fitOf ---------- */
+  // How many choices differ from plain among those in the sheet at this width: the Filters button says so.
+  const inSheet = [pick !== 'main', sort !== 'moa', saved, ...(fit === 'phone' ? [horizon !== ALL, !!needle] : [])].filter(Boolean).length;
+  const filterBtn = (
+    <button className={`mp-fbtn${inSheet ? ' on' : ''}`} aria-haspopup="dialog" aria-expanded={sheet} onClick={() => setSheet(true)}>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+      {inSheet ? t.mfFilterOn(inSheet) : t.mfFilter}
+    </button>
+  );
+  const hzPills = (
+    <div className="mp-hz" role="group" aria-label={t.hzLabel}>
+      <SlidePill dep={horizon} />
+      {[ALL, ...HORIZONS].map((h) => <button key={h} data-hz={h} className={horizon === h ? 'on' : ''} aria-pressed={horizon === h} onClick={() => setHorizon(h as Horizon | typeof ALL)}>{h === ALL ? t.hzAll : t.hz[h as Horizon]}</button>)}
+    </div>
+  );
+  const tierSelect = (
+    <label className="mp-select"><span>{t.amTierLabel}</span>
+      <select id="mp-tier" value={pick} onChange={(e) => setPick(e.target.value as TierPick)}>{TIER_PICKS.map((x) => <option key={x} value={x}>{t.amTier[x]}</option>)}</select>
+    </label>
+  );
+  const sortSelect = (
+    <label className="mp-select"><span>{t.amSortLabel}</span>
+      <select id="mp-sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>{SORTS.map((x) => <option key={x} value={x}>{t.amSort[x]}</option>)}</select>
+    </label>
+  );
+  const savedBtn = stars.size > 0 && <button className={`mp-saved${saved ? ' on' : ''}`} aria-pressed={saved} onClick={() => setSavedOnly((v) => !v)}><span aria-hidden>★</span>{t.amSaved}<b>{stars.size}</b></button>;
+  const searchBox = <label className="mp-search"><Icon name="search" size={18} /><input id="mp-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.mpSearch} aria-label={t.mpSearch} autoComplete="off" /></label>;
+  // Back to the full layout: the sheet has nothing to hold.
+  useEffect(() => { if (fit === 'wide') setSheet(false); }, [fit]);
+  const shownPeople = peopleCoin ?? (pickCoin === ALL ? board : pickCoin);
+
   return (
-    <div className="page market-page" data-tab={tab} data-venue={venue}>
+    <div className="page market-page" data-tab={tab} data-venue={venue} ref={panelRef}>
       <header className="mp-head">
         <h1>{t.agTitle}</h1>
         <p>{t.amSub}</p>
-        <button className="btn-dark" onClick={onRecommend}><Spark size={14} />{t.barRecommend}</button>
+        <button className="b-primary" onClick={onRecommend}><Spark size={14} />{t.barRecommend}</button>
       </header>
 
       <div className="mp-tabs" role="tablist" aria-label={t.amTabsLabel}>
@@ -205,7 +267,7 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
 
       {tab === 'start' && (
         <div className="mp-panel" role="tabpanel" aria-labelledby="mp-tab-start">
-          <div className="mp-filters">
+          <div className="mp-filters mp-startbar">
             {venueSwitch}
             <CoinPills coins={coins} value={board} onChange={setCoin} />
             <PeriodSwitch value={period} onChange={setPeriod} />
@@ -259,25 +321,33 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
 
       {tab === 'market' && (
         <div className="mp-panel" role="tabpanel" aria-labelledby="mp-tab-market">
-          <div className="mp-filters">
+          {/* At most two rows of controls (see fitOf); what does not fit is in the Filters sheet. */}
+          <div className="mp-filters mp-bar" data-fit={fit}>
             {venueSwitch}
-            <CoinPills coins={coins} value={pickCoin} onChange={setCoin} all />
-            <PeriodSwitch value={period} onChange={setPeriod} />
+            {fit === 'phone' ? filterBtn : <><CoinPills coins={coins} value={pickCoin} onChange={setCoin} all /><PeriodSwitch value={period} onChange={setPeriod} /></>}
           </div>
-          <div className="mp-filters mp-tools">
-            <div className="mp-hz" role="group" aria-label={t.hzLabel}>
-              <SlidePill dep={horizon} />
-              {[ALL, ...HORIZONS].map((h) => <button key={h} data-hz={h} className={horizon === h ? 'on' : ''} aria-pressed={horizon === h} onClick={() => setHorizon(h as Horizon | typeof ALL)}>{h === ALL ? t.hzAll : t.hz[h as Horizon]}</button>)}
-            </div>
-            <label className="mp-select"><span>{t.amTierLabel}</span>
-              <select id="mp-tier" value={pick} onChange={(e) => setPick(e.target.value as TierPick)}>{TIER_PICKS.map((x) => <option key={x} value={x}>{t.amTier[x]}</option>)}</select>
-            </label>
-            <label className="mp-select"><span>{t.amSortLabel}</span>
-              <select id="mp-sort" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>{SORTS.map((x) => <option key={x} value={x}>{t.amSort[x]}</option>)}</select>
-            </label>
-            {stars.size > 0 && <button className={`mp-saved${saved ? ' on' : ''}`} aria-pressed={saved} onClick={() => setSavedOnly((v) => !v)}><span aria-hidden>★</span>{t.amSaved}<b>{stars.size}</b></button>}
-            <label className="mp-search"><Icon name="search" size={18} /><input id="mp-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t.mpSearch} aria-label={t.mpSearch} autoComplete="off" /></label>
+          <div className="mp-filters mp-tools" data-fit={fit}>
+            {fit === 'phone' ? <CoinPills coins={coins} value={pickCoin} onChange={setCoin} all /> : <>
+              {hzPills}
+              {fit === 'wide' && <>{tierSelect}{sortSelect}{savedBtn}</>}
+              {searchBox}
+              {fit === 'mid' && filterBtn}
+            </>}
           </div>
+          {sheet && fit !== 'wide' && (
+            <Modal title={t.mfFilter} onClose={() => setSheet(false)} actions={<>
+              <button className="btn-text" data-act="reset" onClick={() => { setHorizon(ALL); setPick('main'); setSort('moa'); setSavedOnly(false); setQ(''); }}>{t.mfReset}</button>
+              <button className="btn-primary" data-act="done" onClick={() => setSheet(false)}>{t.mfDone}</button>
+            </>}>
+              <div className="mp-sheet" data-fit={fit}>
+                {fit === 'phone' && <div className="mp-sheet-row"><span>{t.mfPeriod}</span><PeriodSwitch value={period} onChange={setPeriod} /></div>}
+                {fit === 'phone' && <div className="mp-sheet-row"><span>{t.hzLabel}</span>{hzPills}</div>}
+                <div className="mp-sheet-row mp-sheet-pair">{tierSelect}{sortSelect}</div>
+                {stars.size > 0 && <div className="mp-sheet-row">{savedBtn}</div>}
+                {fit === 'phone' && <div className="mp-sheet-row">{searchBox}</div>}
+              </div>
+            </Modal>
+          )}
           {cexLine}
           {failed ? <StateBox title={t.errAgents} text={t.agFailed} retry={t.retry} onRetry={onRetry} /> : (
             <>
@@ -315,8 +385,8 @@ export default function Agents({ agents, failed, onRetry, onHire, onOpen, onReco
 
       {tab === 'people' && (
         <div className="mp-panel" role="tabpanel" aria-labelledby="mp-tab-people">
-          <PeopleBoard coin={pickCoin === ALL ? null : pickCoin} period={period} onHire={onHire} onBuild={onBuild}
-            controls={<><CoinPills coins={coins} value={pickCoin} onChange={setCoin} all /><PeriodSwitch value={period} onChange={setPeriod} /></>} />
+          <PeopleBoard coin={shownPeople === ALL ? null : shownPeople} period={period} onHire={onHire} onBuild={onBuild}
+            controls={<><CoinPills coins={coins} value={shownPeople} onChange={setPeopleCoin} all /><PeriodSwitch value={period} onChange={setPeriod} /></>} />
           {note}
         </div>
       )}

@@ -70,3 +70,23 @@ test('GET /api/agents: one request, the sets for a coin with their time, gzip wh
     assert.equal((JSON.parse(gunzipSync(raw.body).toString()) as { sets: AgentSet[] }).sets.length, 1);
   } finally { server.close(); }
 });
+
+test('a restart scores with the fill models kept on disk, but never with one that has no pool depth', async () => {
+  const { fillModel } = await import('../src/agents.ts');
+  const { writeFileSync } = await import('node:fs');
+  const eth = MARKETS.find((x) => x.symbol === 'ETHUSDT-PERPETUAL')!, hsk = MARKETS.find((x) => x.symbol === 'HSKUSDT')!;
+  const depth = { sqrtPrice: 2, tick: 13_863, liquidity: 20_000e6, ticks: [] };
+  const file = join(mkdtempSync(join(tmpdir(), 'moa-agents-')), 'agents-cache.json');
+  writeFileSync(file, JSON.stringify([
+    { at: 1, key: 'm:ETHUSDT-PERPETUAL', agents: [], fills: { [eth.symbol]: { source: 'pool', fee: 0.003, slip: 0.004, samples: 7, depth, amountUsd: 100 } } },
+    // a set from a start whose first pool read timed out: the haircut, no depth
+    { at: 1, key: 'm:HSKUSDT', agents: [], fills: { [hsk.symbol]: { source: 'haircut', fee: 0.003, slip: 0.005, samples: 3, amountUsd: 100 } } },
+  ]));
+  openAgentCache(file);   // the real loader: the kept models are seeded
+  assert.equal(fillModel(eth).samples, 7, 'the kept model with depth is used at once');
+  assert.ok(fillModel(eth).depth);
+  assert.notEqual(fillModel(hsk).samples, 3, 'a kept model without depth is not');
+  // The live loader asks for the settled model (it waits for the pool read, and publishes nothing without depth).
+  const src = (await import('node:fs')).readFileSync(new URL('./agentCache.ts', import.meta.url), 'utf8');
+  assert.match(src, /const model = await settledFillModel\(m\);\n  if \(!model\) throw/);
+});

@@ -44,15 +44,20 @@ export function Modal({ title, children, onClose, actions }: { title: string; ch
 
 /* ---------- toast ---------- */
 
-type Toast = { id: number; text: string };
-const ToastContext = createContext<(text: string) => void>(() => {});
+/**
+ * One pattern for every state change: `toast(text)` says something was done (a ✓); `toast(text, 'info')` says what
+ * cannot be done or what to do first (an ⓘ, no success mark), e.g. "로그인하면 좋아요를 누를 수 있어요".
+ */
+export type ToastKind = 'ok' | 'info';
+type Toast = { id: number; text: string; kind: ToastKind };
+const ToastContext = createContext<(text: string, kind?: ToastKind) => void>(() => {});
 export const useToast = () => useContext(ToastContext);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((text: string) => {
+  const push = useCallback((text: string, kind: ToastKind = 'ok') => {
     const id = Date.now() + Math.random();
-    setToasts((ts) => [...ts, { id, text }]);
+    setToasts((ts) => [...ts, { id, text, kind }]);
     setTimeout(() => setToasts((ts) => ts.filter((x) => x.id !== id)), 2600);
   }, []);
   return (
@@ -60,8 +65,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((x) => (
-          <div key={x.id} className="toast">
-            <span className="toast-check" aria-hidden>✓</span>{x.text}
+          <div key={x.id} className={`toast${x.kind === 'info' ? ' info' : ''}`} data-kind={x.kind}>
+            {x.kind === 'info' ? <span className="toast-info" aria-hidden>i</span> : <span className="toast-check" aria-hidden>✓</span>}{x.text}
             <button className="icon-btn sm" onClick={() => setToasts((ts) => ts.filter((y) => y.id !== x.id))} aria-label="Dismiss">✕</button>
           </div>
         ))}

@@ -43,9 +43,25 @@ export function editSteps(vault: VaultInfo | null, h: Pick<HiredAgent, 'asset' |
 /**
  * The amounts a new hire starts with for a budget, as the hire sheet saves them: an agent that holds a share of its
  * budget (a weight rule, Moa AI) has no per-buy amount, so it is saved as the budget; the others buy $10 at a time,
- * or less when the budget or the vault's per-trade limit is smaller.
+ * or less when the budget or the vault's per-trade limit is smaller. For a collect agent that is each day's buy, until
+ * the budget is spent; for an in/out agent it is the slice it fills its budget with, one per run, while its signal is on.
  */
 export function startAmounts(rule: RuleId, budgetUsd: number, maxTradeUsd = Infinity): Amounts {
   const weighted = isWeightRule(rule) || rule === 'aiPilot';
   return { perBuyUsd: weighted ? budgetUsd : Math.min(10, maxTradeUsd, budgetUsd), budgetUsd };
 }
+
+/**
+ * How an in/out agent fills its budget, as the runner does it (runner.ts decide): slices of its per-trade amount or
+ * the vault's per-trade limit, whichever is smaller, and how many of them make the budget.
+ */
+export function fillPlan(perBuyUsd: number, budgetUsd: number, maxTradeUsd = Infinity): { slice: number; parts: number } {
+  const slice = Math.min(perBuyUsd, maxTradeUsd, budgetUsd);
+  return { slice, parts: slice > 0 ? Math.ceil(budgetUsd / slice - 1e-9) : 0 };
+}
+
+/**
+ * The daily limit the hire sheet suggests for the vault: room for three buys, and for an agent that fills its budget
+ * when its signal turns on (in/out, weight, Moa AI) room for the whole budget, so the fill is not held to a few slices a day.
+ */
+export const suggestedDay = (perBuyUsd: number, budgetUsd: number, fills: boolean) => Math.max(perBuyUsd * 3, fills ? budgetUsd : perBuyUsd);

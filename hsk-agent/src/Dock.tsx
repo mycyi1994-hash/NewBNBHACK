@@ -1,21 +1,23 @@
 // The panel under the chart. One screen does the whole job:
-//  - "Agents": first the switch between DEX strategies (everything Moa has: they trade on HSKSwap from the vault)
-//    and CEX strategies (the same catalog as it would run on the exchange; the key is asked for when one is
-//    started), with the period switch and what just holding would be beside it. Under that, four columns
-//    (src/Horizons.tsx): 장기, 중기, 단기 and the recommended mix. A column shows a few rows and ends with
-//    "더 보러가기", so the panel does not scroll on. Same numbers as the agent market and Moa's cards. Picking a
-//    row does not move money; it opens its backtest right here.
+//  - "Agents": at most three layers of controls before the first agent (round 9): the tabs; ONE bar with the switch
+//    between DEX strategies (everything Moa has: they trade on HSKSwap from the vault) and CEX strategies (the same
+//    catalog as it would run on the exchange: "CEX · 꺼짐" and previews only while the server's exchange orders are
+//    off), the period, and what just holding would be; then ONE line (the side's caption and how to read the
+//    badges). Under that, Moa AI pinned in its own row, then four columns (src/Horizons.tsx): 장기, 중기, 단기 and
+//    the recommended mix. A column shows a few rows and ends with "더 보러가기", so the panel does not scroll on.
+//    Same numbers as the agent market and Moa's cards. Picking a row does not move money; it opens its backtest here.
 //  - "Backtest": what that agent would have done: the result against just holding, its curve among the others,
 //    and every buy and sell (the chart above shows the same buys and sells on the candles). One year by default,
-//    so agents compare like for like; "All history" reruns it over everything the exchange has.
-//  - "Recent swaps" (HSKSwap view only).
+//    so agents compare like for like; "All history" reruns it over everything the exchange has. A lab agent carries
+//    the lab's warning here and no risk dots; how the replay was priced is said under it (not in the tab row).
+//  - "Recent swaps" (HSKSwap view only; src/RecentSwaps.tsx).
 // Hiring happens from the backtest, after the evidence, through the same hire sheet as everywhere else.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Asset } from './intent.ts';
 import type * as cex from './cex.ts';
 import { SENSITIVITY_USD } from './fills.ts';
 import { marketAgents } from './agentsClient.ts';
-import { holdoutDays, isDefault, pickDays, rescoreAt, rescore, PROOF, type Agent, type Mark, type Venue } from './agents.ts';
+import { holdoutDays, isDefault, needsLabConfirm, pickDays, rescoreAt, rescore, PROOF, type Agent, type Mark, type Venue } from './agents.ts';
 import { TEMPLATES } from './spec.ts';
 import { useMade } from './madeStore.ts';
 import { agentName, condText, drop, pct, ruleLines, statePill, Face } from './AgentCard.tsx';
@@ -26,11 +28,11 @@ import { Icon, Spark } from './Icons.tsx';
 import { CountTo, go, MorphPaths, Reveal, SlidePill } from './motion.tsx';
 import type { Pt } from './tween.ts';
 import SpreadPanel from './SpreadPanel.tsx';
-import { AsOf, PERIODS, PeriodSwitch, periodResult, stakeOf, usePeriod, verdictOf, VERDICT_MARK, won, type PeriodDays } from './Perf.tsx';
+import { AsOf, PERIODS, PeriodSwitch, periodMark, periodResult, stakeOf, usePeriod, won, type PeriodDays } from './Perf.tsx';
 import { VenueSwitch } from './Venues.tsx';
 import { useCexOn } from './cexTrade.ts';
-import HorizonBoard from './Horizons.tsx';
-import { byHorizon, HORIZONS, listedOn } from './horizons.ts';
+import HorizonBoard, { boardColumns } from './Horizons.tsx';
+import { HORIZONS, listedOn } from './horizons.ts';
 import OnchainPanel from './OnchainPanel.tsx';
 import { MineHostContext } from './MineDock.tsx';
 import { ASSETS } from './intent.ts';
@@ -252,8 +254,10 @@ function cropTo(a: Agent, days: number): Agent {
  * when it works and when it struggles; hire. Everything else is in closed "자세히" sections: how it works, more
  * numbers (steadiness, trades), the record in parts and how fills were priced, the evidence, and every trade.
  */
-function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
+function Backtest({ a, year, ranked, cursor, note, onSelect, onHire, onAsk }: {
   a: Agent; year: Agent; ranked: Agent[]; period: Period; cursor: number | null;
+  /** How the replay was priced and that the past promises nothing: under the detail, not in the tab row. */
+  note: string;
   onSelect: (a: Agent) => void; onHire: (a: Agent) => void; onAsk: (a: Agent) => void;
 }) {
   const { t, lang } = useT();
@@ -282,12 +286,15 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
   const top = Math.max(now.eq, now.hold, 0.0001);
   const dir = now.eq > 1.0005 ? 'up' : now.eq < 0.9995 ? 'down' : 'flat';
   const steady = a.sharpe >= 1 ? 'hi' : a.sharpe >= 0.4 ? 'mid' : 'lo';
+  // A lab agent carries the lab's warning here too, and no risk level: a rarely-trading lab agent's small drop is no comfort.
+  const lab = needsLabConfirm(year);
   return (
     <Reveal className="bt v2" key={a.id} dep={`${win}-${cash.at}`}>
       <section className="dt-main">
         <div className="dt-who">
           <Face rule={a.rule} base={a.base} size="lg" />
           <div className="dt-name"><b>{agentName(t, a)}</b><small>{a.made ? ruleLines(t, a)[0] : t.agPlain[a.rule]}</small></div>
+          {lab && <span className="hz-lab">{t.tierName.lab}</span>}
           <span className={`badge ${pill.cls}`}><i />{pill.text}</span>
           {here >= 0 && ranked.length > 1 && (
             <span className="bt-step">
@@ -296,6 +303,8 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
             </span>
           )}
         </div>
+
+        {lab && <p className="dt-lab" role="note"><b>{t.tierName.lab}</b>{t.tierLabWarn}</p>}
 
         <div className="dt-hero">
           <small>
@@ -312,18 +321,20 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
 
         <div className="dt-cells" role="group" aria-label={t.pfPeriod}>
           {PERIODS.map((d) => {
-            const x = periodResult(a, d), v = x && verdictOf(x);
+            const x = periodResult(a, d), v = x && periodMark(t, x);
             return (
-              <button key={d} className={`dt-cell${win === d && !live ? ' on' : ''} ${v ?? ''}`} disabled={!x || live} aria-pressed={win === d} onClick={() => setPagePeriod(d)}>
+              <button key={d} className={`dt-cell${win === d && !live ? ' on' : ''} ${v ? v.cls : ''}`} disabled={!x || live} aria-pressed={win === d} onClick={() => setPagePeriod(d)}>
                 <small>{t.pfName[d]}</small>
                 <b>{x ? <CountTo value={Math.round(x.total * 100)} from={0} format={signedPct} /> : '—'}</b>
-                <em data-tip={v ? t.pfVerdict[v] : t.pfNoData}>{v ? `${VERDICT_MARK[v]} ${t.pfVerdictShort[v]}` : t.pfNoData}</em>
+                <em data-tip={v ? v.tip : t.pfNoData}>{v ? `${v.mark} ${v.word}` : t.pfNoData}</em>
               </button>
             );
           })}
         </div>
 
-        <p className={`dt-risk risk-${p.risk}`}><span className="dt-dots" aria-hidden>{[0, 1, 2].map((k) => <i key={k} className={k <= ['lo', 'mid', 'hi'].indexOf(p.risk) ? 'on' : ''} />)}</span>{t.dtRisk(t.dtRiskLevel[p.risk], drop(a.maxDd))}</p>
+        {lab
+          ? <p className="dt-risk lab">{t.thDd} {drop(a.maxDd)}</p>
+          : <p className={`dt-risk risk-${p.risk}`}><span className="dt-dots" aria-hidden>{[0, 1, 2].map((k) => <i key={k} className={k <= ['lo', 'mid', 'hi'].indexOf(p.risk) ? 'on' : ''} />)}</span>{t.dtRisk(t.dtRiskLevel[p.risk], drop(a.maxDd))}</p>}
         {a.rule !== 'made' && (
           <div className="dt-chips">
             <span className="good" title={t.agGood[a.rule]}><Icon name="check" size={14} /><b>{t.dtWorks}</b>{t.agGood[a.rule]}</span>
@@ -332,8 +343,8 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
         )}
         {!a.runnable && <p className="bt-demo">{t.whyNot(a.base)}</p>}
         <div className="dt-cta">
-          {a.runnable && <button className="btn-primary hire" onClick={() => onHire(year)}>{t.acHire}</button>}
-          <button className="btn" onClick={() => onAsk(year)}><Spark size={14} />{t.acAsk}</button>
+          {a.runnable && <button className="b-primary hire" onClick={() => onHire(year)}>{t.acHire}</button>}
+          <button className="b-secondary" onClick={() => onAsk(year)}><Spark size={14} />{t.acAsk}</button>
         </div>
       </section>
 
@@ -414,6 +425,7 @@ function Backtest({ a, year, ranked, cursor, onSelect, onHire, onAsk }: {
             )}
           </details>
         </details>
+        {note && <p className="dt-foot">{note}</p>}
       </section>
     </Reveal>
   );
@@ -438,7 +450,7 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
   onLp?: (s?: LpStrategy) => void;
 }) {
   const { t, lang } = useT();
-  // The line under the CEX side follows the server's switch for exchange orders (read once for the page).
+  // The CEX option's label follows the server's switch for exchange orders (read once for the page).
   const cexOn = useCexOn();
   // DEX strategies or CEX strategies: where an agent trades (agents.ts `tradesOn`). DEX first: it is the side that works.
   const [side, setSide] = useState<Venue>('dex');
@@ -457,7 +469,7 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
   const all = useMemo(() => listedOn(side, list ?? []), [side, list]);
   const seamDay = shown?.seam ? new Date(shown.seam * 1000).toISOString().slice(0, 10) : '';
   const [pPeriod, setPPeriod] = usePeriod();
-  const ranked = useMemo(() => { const cols = byHorizon(all); return HORIZONS.flatMap((h) => cols[h]); }, [all]);
+  const ranked = useMemo(() => { const cols = boardColumns(all); return HORIZONS.flatMap((h) => cols[h]); }, [all]);
   // Just holding the coin over the period, said once, beside the period it is for.
   const held = all.map((a) => periodResult(a, pPeriod)).find((r) => !!r);
   // Tabs fade through (motion.tsx go). Opening an agent carries its mark from its row to the detail view's title,
@@ -511,10 +523,9 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
           )}
           {swaps && <button role="tab" aria-selected={tab === 'swaps'} className={tab === 'swaps' ? 'on' : ''} onClick={() => pick('swaps')}>{t.recentSwaps}</button>}
         </div>
-        <p className="tdock-note">{note}</p>
-        {tab === 'mine' && <button className="btn sm tdock-build" onClick={() => pick('top')}><Icon name="plus" size={14} />{t.mdAdd}</button>}
-        {tab === 'top' && onBuild && <button className="btn sm tdock-build" onClick={onBuild}><Icon name="plus" size={14} />{t.mkBuild}</button>}
-        {tab === 'bt' && sel && <button className="icon-btn sm" onClick={closeAgent} aria-label={t.btBack} data-tip={t.btBack}><Icon name="close" size={16} /></button>}
+        {tab === 'mine' && <button className="b-secondary b-sm tdock-build" onClick={() => pick('top')}><Icon name="plus" size={14} />{t.mdAdd}</button>}
+        {tab === 'top' && onBuild && <button className="b-secondary b-sm tdock-build" onClick={onBuild}><Icon name="plus" size={14} />{t.mkBuild}</button>}
+        {tab === 'bt' && sel && <button className="icon-btn sm tdock-close" onClick={closeAgent} aria-label={t.btBack} data-tip={t.btBack}><Icon name="close" size={16} /></button>}
       </header>
 
       <div className="tdock-body" ref={body}>
@@ -522,23 +533,22 @@ export default function Dock({ venue, coin, list, failed, sel, shown, period, cu
         {tab === 'mine' && mine && <MineHostContext.Provider value={{ coin, start: list ? list.find((a) => isDefault(a) && a.runnable) ?? null : failed ? null : undefined, onHire, onList: () => pick('top') }}>{mine}</MineHostContext.Provider>}
         {tab === 'top' && (
           <div className="tk" key={`top-${venue}-${coin}`} data-venue={side}>
-            {/* First the side, then the period the amounts are for and what just holding would be: said once, for every row. */}
+            {/* One bar: the side, the period the amounts are for, and what just holding would be (said once, for every
+                row). The side's caption and how to read the badges follow as one line (Horizons.tsx). */}
             <div className="vn-bar">
-              <VenueSwitch value={side} onChange={setSide} />
+              <VenueSwitch value={side} onChange={setSide} cexOn={cexOn} />
+              <PeriodSwitch value={pPeriod} onChange={setPPeriod} />
               <div className="vn-period">
-                <PeriodSwitch value={pPeriod} onChange={setPPeriod} />
                 <span>{t.vnIf(won(lang, stakeOf(lang)))}</span>
                 {held && <span className="vn-hold">{t.pfHoldName(coin)} <b>{won(lang, stakeOf(lang) * (1 + held.hold))}</b></span>}
                 {side === 'cex' && <span className="vn-cost">{t.hzCexCost}</span>}
-                <AsOf at={at} t={t} />
               </div>
-              <p className="vn-line" data-trading={side === 'cex' && cexOn ? 'on' : undefined}>{side === 'cex' && cexOn ? t.vnLineCexOn : t.vnLine[side]}</p>
             </div>
-            <HorizonBoard side={side} coin={coin} chart={venue} list={list} failed={failed} period={pPeriod} onRetry={onRetry} onOpen={openAgent} onHire={onHire}
+            <HorizonBoard side={side} coin={coin} chart={venue} list={list} failed={failed} period={pPeriod} asOf={<AsOf at={at} t={t} />} onRetry={onRetry} onOpen={openAgent} onHire={onHire}
               onSpread={(ASSETS as string[]).includes(coin) ? () => pick('spread') : undefined} onLp={onLp ? () => onLp() : undefined} />
           </div>
         )}
-        {tab === 'bt' && sel && shown && <Backtest a={shown} year={sel} ranked={ranked} period={period} cursor={cursor} onSelect={onSelect} onHire={onHire} onAsk={onAsk} />}
+        {tab === 'bt' && sel && shown && <Backtest a={shown} year={sel} ranked={ranked} period={period} cursor={cursor} note={note} onSelect={onSelect} onHire={onHire} onAsk={onAsk} />}
         {tab === 'spread' && (ASSETS as string[]).includes(coin) && <SpreadPanel key={coin} asset={coin as Asset} onHire={onHire} />}
         {tab === 'chain' && coin === 'HSK' && <OnchainPanel />}
         {tab === 'swaps' && swaps}

@@ -1,8 +1,10 @@
 // "Made by people" (src/Shared.tsx `PeopleBoard`): the ranking of shared agents.
 //  - On a fresh server the list is the ten examples the Moa team wrote: each labelled as an example, none with a
-//    nickname or a wallet, each with a real backtest, and every count zero.
-//  - The order is recomputed here from the data: the figures on the rows (result), the server's counts (likes, hires)
-//    and its dates (newest). A person's agent is ranked by the same rule, with its own label.
+//    nickname or a wallet, each with a real backtest, and every count zero (a zero is not printed).
+//  - The tab opens on the coin on screen. "Result" ranks by the return against just holding the same coin over the
+//    same days (round 9: was the raw return); the order is recomputed here from the figures each row carries
+//    (data-total, data-hold), the server's counts (likes, hires) and its dates (newest). A person's agent is ranked by
+//    the same rule, with its own label.
 //  - Every like and hire count on screen is the number the server sent; a like shows the server's answer, never a
 //    number the page made up.
 import { after, describe, test } from 'node:test';
@@ -12,10 +14,15 @@ import { BASE, close, go, launch, open, settled, SIZES } from './helpers.mjs';
 after(close);
 
 const rows = (page) => page.locator('.rk-list[data-sort] .rk-row');
-/** Open the ranking and wait until every backtest is in (the order waits for them). */
-async function board(page) {
+/** Open the ranking and wait until every backtest is in (the order waits for them). `all`: every coin, not the one on screen. */
+async function board(page, all = true) {
   await page.locator('.mp-tabs [data-tab="people"]').click();
   await rows(page).first().waitFor({ timeout: 180_000 });
+  if (all) {
+    await page.locator('.rk-tools .mp-coins [data-coin="all"]').click();
+    await page.waitForFunction(() => document.querySelector('.rk-how')?.dataset.coin === 'all');
+    await rows(page).first().waitFor({ timeout: 180_000 });
+  }
   await settled(page);
 }
 /** What each row shows, top to bottom. `money` is the figure in the page (whole dollars in English). */
@@ -24,11 +31,20 @@ const read = (page) => rows(page).evaluateAll((xs) => xs.map((x) => ({
   n: x.querySelector('.rk-n').textContent.trim(), name: x.querySelector('.rk-name b').textContent, line: x.querySelector('.rk-name small').textContent,
   label: x.querySelector('.sh-label').textContent.trim(), maker: x.querySelector('.rk-maker')?.textContent ?? null,
   money: x.querySelector('.pf-hero .ct-v')?.textContent ?? null, hold: x.querySelector('.pf-hold')?.firstChild?.textContent ?? null,
-  likes: x.querySelector('.like b').textContent, likesAttr: x.querySelector('.like').dataset.likes, liked: x.querySelector('.like').getAttribute('aria-pressed'),
-  hires: x.querySelector('.rk-hires').textContent.trim(), hiresAttr: x.querySelector('.rk-hires').dataset.hires,
+  likes: x.querySelector('.like b')?.textContent ?? '', likesAttr: x.querySelector('.like').dataset.likes, liked: x.querySelector('.like').getAttribute('aria-pressed'),
+  hires: x.querySelector('.rk-hires')?.textContent.trim() ?? null, hiresAttr: x.dataset.hires,
+  total: x.dataset.total === '' ? null : Number(x.dataset.total), holdAt: x.dataset.hold === '' ? null : Number(x.dataset.hold),
+  drop: x.querySelector('.rk-drop')?.textContent ?? null, mark: x.dataset.mark,
   acts: [...x.querySelectorAll('.rk-acts button')].map((b) => b.textContent),
 })));
 const dollars = (s) => Number(s.replace(/[$,]/g, ''));
+/** What "result" ranks by: the return minus holding over the same days (null: no result for the period). */
+const excess = (r) => (r.total === null || r.holdAt === null ? null : r.total - r.holdAt);
+/** Placed rows best first, then the rows with no result. */
+function byExcess(shown) {
+  const placed = shown.filter((r) => excess(r) !== null), none = shown.filter((r) => excess(r) === null);
+  return { placed, none, sorted: [...placed].sort((a, b) => excess(b) - excess(a)) };
+}
 const wire = (page) => page.evaluate(async () => (await (await fetch('/api/shared')).json()).agents);
 /** Every like and hire number on the rows is the server's, digit for digit. */
 function sameCounts(shown, sent) {
@@ -36,10 +52,10 @@ function sameCounts(shown, sent) {
   for (const r of shown) {
     const a = by.get(r.id);
     assert.ok(a, `${r.id} is on the wire`);
-    assert.equal(r.likes, String(a.likes), `${r.id}: the like count shown is the one sent`);
+    assert.equal(r.likes, a.likes ? String(a.likes) : '', `${r.id}: the like count shown is the one sent (a zero is not printed)`);
     assert.equal(r.likesAttr, String(a.likes));
-    assert.equal(r.hiresAttr, String(a.hires), `${r.id}: the hire count shown is the one sent`);
-    assert.equal(r.hires, `${a.hires} hired`);
+    assert.equal(r.hiresAttr, String(a.hires), `${r.id}: the hire count is the one sent`);
+    assert.equal(r.hires, a.hires ? `${a.hires} hired` : null, 'a hire count is printed only when someone hired it');
     assert.equal(r.liked, String(!!a.liked));
   }
 }
@@ -67,36 +83,47 @@ describe('made by people: the examples and the ranking', () => {
       assert.match(r.money, /^\$[\d,]+$/, `${r.id}: its own money for the year`);
       assert.match(r.hold, /^Just holding \$[\d,]+/);
       assert.deepEqual(r.acts, ['Details', 'Hire']);
-      assert.deepEqual([r.likes, r.hires, r.liked], ['0', '0 hired', 'false'], 'counts are what they are: zero');
+      assert.deepEqual([r.likes, r.hires, r.liked], ['', null, 'false'], 'counts are zero: the heart alone, no number');
+      assert.notEqual(r.mark, 'made', `${r.id}: an example wears its family's mark, not the plain one`);
+      assert.match(r.drop, /^Worst drop −\d+\.\d%$/, `${r.id}: its worst drop over the same days`);
     }
     assert.doesNotMatch(await page.locator('.rk').innerText(), /0x[0-9a-f]{4}…|by .* · 0x|Made by a person/i, 'no person, no wallet anywhere on the tab');
     sameCounts(shown, sent);
-    // the zero is said quietly, once, and shown on every row
-    assert.match(await page.locator('.rk-zero').innerText(), /No likes yet\. Be the first to like one\./);
+    // only the examples so far: the line under the heading says so; every like is a heart with no number
+    assert.match(await page.locator('.rk .mp-sub').innerText(), /^Only examples by the Moa team for now\. Share one and it shows up here\.$/);
     assert.equal(await page.locator('.rk .like.zero').count(), 10);
+    assert.equal(await page.locator('.rk .like b, .rk .rk-hires').count(), 0, 'no zero printed anywhere');
     // the places: 1, 2, 3… with the first three set apart
     assert.deepEqual(shown.map((r) => r.n), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
     assert.deepEqual(shown.map((r) => r.top), [true, true, true, false, false, false, false, false, false, false]);
-    // the order is the money on the rows, largest first
-    assert.match(await page.locator('.rk-how').innerText(), /By result over the last year · past results\. What \$1,000 would be now, largest first\. It promises nothing ahead\./);
+    // the order is the result against holding each agent's own coin, best first, worked out again from the rows' figures
+    assert.match(await page.locator('.rk-how').innerText(), /Best against just holding over the last year first · past results\. Each one is compared with just holding its own coin over the same days\. It promises nothing ahead\./);
+    const ex = byExcess(shown);
+    assert.equal(ex.none.length, 0, 'every example has a year');
+    assert.deepEqual(shown.map((r) => r.id), ex.sorted.map((r) => r.id), `best against holding first: ${shown.map((r) => excess(r).toFixed(3))}`);
+    // the money on each row is its own figure for the year: $1,000 grown by its return
+    for (const r of shown) assert.equal(dollars(r.money), Math.round(1000 * (1 + r.total)), `${r.id}: the money shown is its result`);
     const money = shown.map((r) => dollars(r.money));
-    assert.deepEqual(money, [...money].sort((a, b) => b - a), `largest first: ${money}`);
     assert.ok(new Set(money).size >= 5, 'real results differ');
+    // not the raw money order: the examples on a coin that fell are not pushed to the bottom by their coin
+    assert.notDeepEqual(shown.map((r) => r.id), [...shown].sort((a, b) => b.total - a.total).map((r) => r.id), 'ranked against holding, not by raw return');
     // another period re-ranks by that period's figures; where an agent has no result it has no place and comes last
     await page.locator('.rk-tools .pf-switch button').nth(2).click();
     await page.waitForTimeout(300);
     await settled(page);
     const three = await read(page);
-    const placed = three.filter((r) => r.money), none = three.filter((r) => !r.money);
-    assert.deepEqual(placed.map((r) => dollars(r.money)), [...placed.map((r) => dollars(r.money))].sort((a, b) => b - a));
-    assert.deepEqual(three.map((r) => !!r.money), [...placed.map(() => true), ...none.map(() => false)], 'no result: last');
+    const { placed, none, sorted } = byExcess(three);
+    assert.deepEqual(placed.map((r) => r.id), sorted.map((r) => r.id));
+    assert.deepEqual(three.map((r) => excess(r) !== null), [...placed.map(() => true), ...none.map(() => false)], 'no result: last');
+    assert.ok(none.every((r) => !r.money && !r.drop), 'no result: no money and no drop shown');
     assert.deepEqual(placed.map((r) => r.n), placed.map((_, i) => String(i + 1)));
     assert.ok(none.every((r) => r.n === '–' && r.rank === ''));
     assert.match(await page.locator('.rk-how').innerText(), /the last 3 years/);
-    // one coin: only its agents, ranked among themselves from 1
+    // one coin: only its agents, ranked among themselves from 1, against holding that coin
     await page.locator('.rk-tools .mp-coins [data-coin="HSK"]').click();
     await page.waitForFunction(() => document.querySelectorAll('.rk-list[data-sort] .rk-row').length === 2, null, { timeout: 10_000 });
     assert.ok((await read(page)).every((r) => r.name.startsWith('HSK')));
+    assert.match(await page.locator('.rk-how').innerText(), /Compared with just holding HSK over the same days/);
     assert.deepEqual(errors, []);
     await done();
   });
@@ -104,7 +131,10 @@ describe('made by people: the examples and the ranking', () => {
   test('in Korean the examples are named in Korean and labelled "Moa 팀 예시"', async () => {
     const { page, errors, done } = await open('desktop', '', { 'moa.lang': 'ko' });
     await page.locator('.nav-item').filter({ hasText: '에이전트 마켓' }).first().click();
-    await board(page);
+    await board(page, false);
+    // it opens on the coin on screen (bitcoin), not on every coin at once
+    assert.equal(await page.locator('.rk-tools .mp-coins [aria-pressed="true"]').getAttribute('data-coin'), 'BTC');
+    assert.match(await page.locator('.rk-how').innerText(), /같은 기간 BTC를 그냥 들고 있었을 때와 비교해요/);
     const sent = await wire(page);
     const shown = await read(page);
     for (const r of shown) {
@@ -112,10 +142,11 @@ describe('made by people: the examples and the ranking', () => {
       assert.equal(r.label, 'Moa 팀 예시');
       assert.equal(r.name, a.seed.name.ko);
       assert.match(r.name, /[가-힣]/);
-      assert.equal(r.hires, '0명 맡김');
+      assert.equal(r.hires, null, '맡긴 사람이 없으면 숫자를 쓰지 않아요');
+      assert.match(r.drop, /^최대 하락 −\d+\.\d%$/);
     }
-    assert.match(await page.locator('.rk-how').innerText(), /지난 1년 결과 순 · 과거 결과예요\./);
-    assert.match(await page.locator('.rk-zero').innerText(), /첫 좋아요를 눌러 보세요/);
+    assert.match(await page.locator('.rk-how').innerText(), /지난 1년, 그냥 보유보다 나은 순 · 과거 결과예요\./);
+    assert.match(await page.locator('.rk .mp-sub').innerText(), /지금은 Moa 팀 예시만 있어요\. 공유하면 여기 올라와요\./);
     assert.deepEqual(await page.locator('.rk-sort button').allInnerTexts(), ['결과', '좋아요', '맡긴 사람', '최신']);
     assert.match(await page.locator('.rk .sh-make').innerText(), /만들어서 공유하기/);
     assert.deepEqual(errors, []);
@@ -152,8 +183,9 @@ describe('made by people: the examples and the ranking', () => {
     await page.goto(`${BASE}/?agent=${first.id}`);
     await page.locator('.sh-link .sh-card .pf-hero').waitFor({ timeout: 120_000 });
     assert.match(await page.locator('.sh-link .sh-label').innerText(), /Example by the Moa team/);
-    assert.deepEqual([await page.locator('.sh-link [data-likes]').getAttribute('data-likes'), await page.locator('.sh-link [data-hires]').getAttribute('data-hires')], ['0', '0']);
-    assert.match(await page.locator('.sh-link .sh-facts').innerText(), /No creator fee\s+No hires yet\s+0 likes/);
+    assert.equal(await page.locator('.sh-link [data-likes]').count(), 0, 'no like count while it is zero');
+    assert.equal(await page.locator('.sh-link [data-hires]').getAttribute('data-hires'), '0');
+    assert.match(await page.locator('.sh-link .sh-facts').innerText(), /^No creator fee\s+No hires yet$/);
     assert.deepEqual(errors, []);
     await done();
   });
@@ -193,11 +225,10 @@ describe('made by people: the order and the counts against the wire', () => {
   test('each order is the one recomputed from what the server sent, and every count on screen is the server\'s', async () => {
     const { page, errors, sent, done } = await stubbed();
     const id = (xs) => xs.map((x) => x.id);
-    // result (the default): the rows' own money, largest first
+    // result (the default): against holding each agent's own coin, best first, from the rows' own figures
     let shown = await read(page);
     assert.equal(shown.length, 5);
-    const money = shown.map((r) => dollars(r.money));
-    assert.deepEqual(money, [...money].sort((a, b) => b - a));
+    assert.deepEqual(shown.map((r) => r.id), byExcess(shown).sorted.map((r) => r.id));
     assert.deepEqual(shown.map((r) => r.n), ['1', '2', '3', '4', '5']);
     sameCounts(shown, sent);
     assert.equal(await page.locator('.rk-zero').count(), 0, 'there are likes: no "no likes yet"');
@@ -223,8 +254,10 @@ describe('made by people: the order and the counts against the wire', () => {
     assert.deepEqual(shown.map((r) => r.n), ['1', '2', '3', '4', '5']);
     sameCounts(shown, sent);
     // nothing on the tab shows a count the server did not send
-    const numbers = await page.locator('.rk [data-likes], .rk [data-hires]').evaluateAll((xs) => xs.map((x) => Number(x.dataset.likes ?? x.dataset.hires)));
+    const numbers = await rows(page).evaluateAll((xs) => xs.flatMap((x) => [Number(x.dataset.likes), Number(x.dataset.hires)]));
     assert.deepEqual([...numbers].sort((a, b) => a - b), [...sent.flatMap((a) => [a.likes, a.hires])].sort((a, b) => a - b));
+    const printed = await page.locator('.rk .like b, .rk .rk-hires').evaluateAll((xs) => xs.map((x) => Number(x.textContent.replace(/\D/g, ''))));
+    assert.ok(printed.every((n) => n > 0) && printed.every((n) => sent.some((a) => a.likes === n || a.hires === n)), `every printed count is a non-zero count the server sent: ${printed}`);
     assert.deepEqual(errors, []);
     await done();
   });
@@ -258,7 +291,7 @@ describe('made by people: the order and the counts against the wire', () => {
     const row = (id) => page.locator(`.rk-row[data-shared="${id}"] .like`);
     assert.equal(await row('moaex06').getAttribute('aria-pressed'), 'true', 'the list said this wallet likes it');
     const btn = row('aaaa000002');
-    assert.deepEqual([await btn.locator('b').innerText(), await btn.getAttribute('aria-pressed')], ['0', 'false']);
+    assert.deepEqual([await btn.locator('b').count(), await btn.getAttribute('data-likes'), await btn.getAttribute('aria-pressed')], [0, '0', 'false'], 'zero likes: the heart alone');
     await btn.click();
     await page.waitForFunction(() => document.querySelector('.rk-row[data-shared="aaaa000002"] .like').dataset.likes === '40', null, { timeout: 5_000 });
     assert.deepEqual(asked[0], { id: 'aaaa000002', on: true, auth: 'Bearer ui-test' });

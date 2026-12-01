@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HORIZON, TIER, horizonOf, tradesOn, onCex, CEX_ONLY, type Agent, type RuleId } from './agents.ts';
-import { byHorizon, columnOrder, HORIZONS, layoutFor, listedOn, catalogFor, ROWS } from './horizons.ts';
+import { HORIZON, SHORT_MAX_DAYS, SWING_MAX_DAYS, TIER, horizonForDays, horizonOf, medianHoldDays, tradesOn, onCex, CEX_ONLY, type Agent, type RuleId } from './agents.ts';
+import { ALWAYS_IN, byHorizon, columnOf, columns, HORIZONS, layoutFor, listedOn, catalogFor, orderColumn, ROWS } from './horizons.ts';
 
 const DAY = 86_400;
 /** A flat year of daily points, so tiers and period results have something to read. */
@@ -12,42 +12,72 @@ const fake = (p: Partial<Agent>): Agent => ({
 });
 const RULES = (Object.keys(TIER) as RuleId[]).filter((r) => r !== 'made');
 
-test('every rule sits in exactly one of the three columns, and the column comes from the rule alone', () => {
+test('every agent but Moa AI sits in exactly one column, placed by how long it holds (its rule only as a fallback)', () => {
   const list = RULES.map((rule) => fake({ rule, id: `${rule}-BTC` }));
-  const cols = byHorizon(list);
+  const cols = columns(list);
   assert.deepEqual(Object.keys(cols).sort(), [...HORIZONS].sort());
+  // The board's call until it pins Moa AI itself: the same columns, Moa AI placed in front of 단기, never ranked.
+  const board = byHorizon(list);
+  assert.equal(board.short[0].rule, 'aiPilot');
+  assert.deepEqual(board.short.slice(1).map((a) => a.id), cols.short.map((a) => a.id));
+  assert.deepEqual([board.long, board.swing], [cols.long, cols.swing]);
   const seen = HORIZONS.flatMap((h) => cols[h].map((a) => a.id));
-  assert.equal(seen.length, list.length, 'none missing');
-  assert.equal(new Set(seen).size, list.length, 'none twice');
+  assert.equal(seen.length, list.length - 1, 'none missing but Moa AI');
+  assert.equal(new Set(seen).size, seen.length, 'none twice');
+  assert.ok(!seen.includes('aiPilot-BTC'), 'Moa AI is pinned above the columns, not ranked in one');
+  // With no measured holding time the rule's own horizon places it.
   for (const h of HORIZONS) for (const a of cols[h]) assert.equal(HORIZON[a.rule as Exclude<RuleId, 'made'>], h);
-  // A different result does not move an agent to another column.
-  const moved = byHorizon(list.map((a) => ({ ...a, total: 5, maxDd: 0.9, equity: curve(6) })));
+  // Measured: a rule that holds a month is 중기 whatever its look-back, two days is 단기, half a year 장기.
+  assert.equal(horizonOf({ rule: 'tsmom', holdDays: 30 }), 'swing');
+  assert.equal(horizonOf({ rule: 'rsi', holdDays: 33 }), 'swing', 'the bounce agent holds 33 days: not "within days"');
+  assert.equal(horizonOf({ rule: 'trend', holdDays: 2 }), 'short');
+  assert.equal(horizonOf({ rule: 'ma520', holdDays: 180 }), 'long');
+  assert.deepEqual([SHORT_MAX_DAYS, SWING_MAX_DAYS], [10, 60]);
+  assert.deepEqual([10, 10.5, 60, 61].map(horizonForDays), ['short', 'swing', 'swing', 'long']);
+  // A different result does not move an agent to another column; only how long it holds does.
+  const moved = columns(list.map((a) => ({ ...a, total: 5, maxDd: 0.9, equity: curve(6) })));
   for (const h of HORIZONS) assert.deepEqual(moved[h].map((a) => a.id).sort(), cols[h].map((a) => a.id).sort());
 });
 
-test('Moa AI is a short-term agent: it decides every 4 hours', async () => {
+test('the measured holding time: the median round trip, an open one counted to the end, a DCA buy held to the end', () => {
+  const T = 1_700_000_000;
+  const m = (d: number, side: 'buy' | 'sell', resize?: true) => ({ time: T + d * DAY, side, price: 1, ...(resize ? { resize } : {}) });
+  assert.equal(medianHoldDays({ kind: 'position', to: T + 100 * DAY, marks: [m(0, 'buy'), m(3, 'sell'), m(10, 'buy'), m(15, 'sell'), m(20, 'buy'), m(60, 'sell')] }), 5);
+  assert.equal(medianHoldDays({ kind: 'position', to: T + 100 * DAY, marks: [m(0, 'buy'), m(4, 'sell'), m(90, 'buy')] }), 7, 'the open one counts up to the end: 4 and 10');
+  assert.equal(medianHoldDays({ kind: 'position', to: T + 100 * DAY, marks: [m(0, 'buy'), m(30, 'buy', true), m(50, 'sell', true), m(80, 'sell')] }), 80, 'a resize is not an exit');
+  assert.equal(medianHoldDays({ kind: 'collect', to: T + 100 * DAY, marks: [m(0, 'buy'), m(50, 'buy'), m(99, 'buy')] }), 50);
+  assert.equal(medianHoldDays({ kind: 'position', to: T, marks: [] }), undefined);
+});
+
+test('Moa AI decides every 4 hours; it is not in a column (columnOf: null), the board pins it', async () => {
   const { AI_EVERY_MS, AI_INTERVAL } = await import('./aiPilot.ts');
   assert.equal(horizonOf({ rule: 'aiPilot' }), 'short');
+  assert.equal(columnOf({ rule: 'aiPilot' }), null);
   assert.equal(AI_EVERY_MS, 4 * 3_600_000);
   assert.equal(AI_INTERVAL, '4h');
   assert.equal(horizonOf({ rule: 'spread' }), 'short', 'the spread hunter holds 3 days at most');
-  assert.equal(horizonOf({ rule: 'basket' }), 'long');
+  assert.equal(columnOf({ rule: 'basket' }), 'long');
   assert.equal(horizonOf({ rule: 'daily' }), 'long');
 });
 
-test('inside a column: the default first, Moa AI first, then the tiers in order with the lab last', () => {
-  const basket = fake({ rule: 'basket', maxDd: 0.6 }), tsmom = fake({ rule: 'tsmom', maxDd: 0.01, live: true, mult: 1 });
-  const long = byHorizon([tsmom, fake({ rule: 'golden' }), basket]).long;
-  assert.equal(long[0].rule, 'basket', 'the default leads 장기 whatever its numbers');
-  const ai = fake({ rule: 'aiPilot', interval: '4h' }), lab = fake({ rule: 'rsi2h', interval: '1h', maxDd: 0.01, total: 9 }), swift = fake({ rule: 'ma520' }), classic = fake({ rule: 'psar' });
-  const short = byHorizon([lab, classic, swift, ai]).short.map((a) => a.rule);
-  assert.equal(short[0], 'aiPilot', 'Moa AI leads 단기');
+test('inside a column: the default first, then one always-holding agent, then the in-and-out ones, the lab last', () => {
+  const basket = fake({ rule: 'basket', maxDd: 0.6, inMarket: 1 }), tsmom = fake({ rule: 'tsmom', maxDd: 0.01, live: true, mult: 1, inMarket: 0.5 });
+  const anchor = fake({ rule: 'coreTrend', maxDd: 0.02, inMarket: 1 }), balance = fake({ rule: 'volTarget', maxDd: 0.03, inMarket: 1 }), dual = fake({ rule: 'dualMom', maxDd: 0.1, inMarket: 0.4 });
+  const long = byHorizon([tsmom, balance, fake({ rule: 'golden' }), dual, anchor, basket]).long.map((a) => a.rule);
+  assert.equal(long[0], 'basket', 'the default leads 장기 whatever its numbers');
+  assert.deepEqual(long.slice(1, 4), ['coreTrend', 'tsmom', 'dualMom'], 'one always-holding agent, then the agents that go in and out');
+  assert.ok(long.indexOf('volTarget') > long.indexOf('dualMom'), 'a second always-holding agent waits until the in-and-out ones');
+  const ai = fake({ rule: 'aiPilot', interval: '4h' }), lab = fake({ rule: 'rsi2h', interval: '1h', maxDd: 0.01, total: 9, inMarket: 0.2 }), swift = fake({ rule: 'ma520' }), classic = fake({ rule: 'psar' });
+  const short = columns([lab, classic, swift, ai]).short.map((a) => a.rule);
+  assert.ok(!short.includes('aiPilot'), 'Moa AI is not ranked inside 단기');
   assert.equal(short[short.length - 1], 'rsi2h', 'a lab agent is last, whatever its backtest says');
+  assert.ok(short.indexOf('rsi2h') > Math.max(short.indexOf('psar'), short.indexOf('ma520')), 'never a lab agent above a non-lab one');
   // HSK: the default is plain daily buying.
   assert.equal(byHorizon([fake({ rule: 'tsmom', base: 'HSK' }), fake({ rule: 'daily', base: 'HSK', kind: 'collect' })]).long[0].rule, 'daily');
-  // The order is total and stable: sorting twice gives the same list.
-  const xs = RULES.map((rule) => fake({ rule, id: `${rule}-BTC` }));
-  assert.deepEqual([...xs].sort(columnOrder).map((a) => a.id), [...xs].reverse().sort(columnOrder).map((a) => a.id));
+  // The order is total and stable: the same agents in any order give the same rows.
+  const xs = RULES.map((rule, i) => fake({ rule, id: `${rule}-BTC`, inMarket: i % 3 ? 0.5 : 0.95 }));
+  for (const h of HORIZONS) assert.deepEqual(orderColumn(xs.filter((a) => horizonOf(a) === h)).map((a) => a.id), orderColumn(xs.filter((a) => horizonOf(a) === h).reverse()).map((a) => a.id));
+  assert.equal(ALWAYS_IN, 0.9);
 });
 
 test('the CEX side lists the same catalog without the pool-only hunter, and nothing trades there', () => {

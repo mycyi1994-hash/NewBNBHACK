@@ -26,13 +26,17 @@ async function showAll(page) {
 /** The agents the server scored that can be hired (the list the page was given), for one coin or all. */
 const scored = (page, coin) => page.evaluate(async (c) => {
   const { sets } = await (await fetch('/api/agents')).json();
-  return sets.flatMap((s) => s.agents).filter((a) => a.runnable && (!c || a.base === c)).map((a) => ({ id: a.id, eq: a.eq, bn: a.bn }));
+  return sets.flatMap((s) => s.agents).filter((a) => a.runnable && (!c || a.base === c)).map((a) => ({ id: a.id, rule: a.rule, kind: a.kind, eq: a.eq, bn: a.bn, marks: a.marks, price: a.price, cost: a.fill?.cost ?? 0, holdDays: a.holdDays }));
 }, coin);
 const ids = (page) => page.locator('.mp-list .mc[data-agent]').evaluateAll((xs) => xs.map((x) => x.dataset.agent));
 const pressed = (page, sel) => page.locator(`${sel}[aria-pressed="true"]`).innerText().then((s) => s.trim());
 /** The page's arithmetic over the last `days` of a wire curve ([time, value] points). */
 const from = (pts, days) => { const to = pts[pts.length - 1][0], cut = to - days * 86_400; let i = 0; while (i < pts.length - 1 && pts[i][0] < cut) i++; return pts[0][0] > cut + 86_400 ? null : i; };
-const totalOf = (a, days = 365) => { const i = from(a.eq, days); return i === null ? -Infinity : a.eq[a.eq.length - 1][1] / a.eq[i][1] - 1; };
+/** A DCA agent's period is a fresh DCA from the period's first day (agents.ts periodResult): its own buys, valued at the last close. */
+const dcaTotal = (a, i) => { const last = a.bn[a.bn.length - 1][1], start = a.bn[i][0]; let q = 0, put = 0; for (const m of a.marks) if (m.side === 'buy' && m.time >= start) { const usd = m.mult ?? 1; q += (usd * (1 - a.cost)) / m.price; put += usd; } return put > 0 ? (q * a.price * (a.bn[a.bn.length - 1][1] / last)) / put - 1 : 0; };
+const totalOf = (a, days = 365) => { const i = from(a.eq, days); return i === null ? -Infinity : a.kind === 'collect' ? dcaTotal(a, i) : a.eq[a.eq.length - 1][1] / a.eq[i][1] - 1; };
+/** The column an agent is in: its measured median holding time (≤ 10 days short, ≤ 60 mid, longer long), as agents.ts horizonOf. */
+const columnOfWire = (a) => (a.holdDays === undefined ? undefined : a.holdDays <= 10 ? 'short' : a.holdDays <= 60 ? 'swing' : 'long');
 const dropOf = (a, days = 365) => { const cut = a.eq[a.eq.length - 1][0] - days * 86_400; let peak = 0, worst = 0; for (const [t, v] of a.eq) { if (t < cut) continue; peak = Math.max(peak, v); if (peak > 0) worst = Math.max(worst, 1 - v / peak); } return worst; };
 
 describe('the agent market: tabs', () => {
@@ -81,7 +85,8 @@ describe('the agent market: tabs', () => {
     assert.match(await page.locator('.mp-sortsay').innerText(), /Moa 순서예요/);
     await page.locator('.mp-venue [data-venue="cex"]').click();
     assert.match(await page.locator('.mp-cex-line').innerText(), /API 키는 시작할 때 물어봐요/);
-    assert.match(await page.locator('.mp-list .mc .mp-run[data-act="start"]').first().innerText(), /시작하기/);
+    // Exchange orders are off on this server: the CEX side's action previews (round 9, D1-1).
+    assert.match(await page.locator('.mp-list .mc .mp-run[data-act="start"]').first().innerText(), /미리보기/);
     assert.deepEqual(await page.locator('.mc.only .mc-name b').allInnerTexts(), ['BTC 양쪽 아비트라지', 'BTC 펀비 받기']);
     assert.deepEqual(errors, []);
     await done();
@@ -200,8 +205,10 @@ describe('the agent market: the marketplace', () => {
     }
     assert.deepEqual([...parts.long, ...parts.swing, ...parts.short].sort(), [...whole].sort(), 'each agent in exactly one of the three');
     const rule = (id) => id.split('-')[0];
-    assert.ok(parts.long.some((id) => rule(id) === 'basket') && parts.long.some((id) => rule(id) === 'tsmom'), 'the basket and 12-month momentum hold long');
-    assert.ok(parts.short.some((id) => rule(id) === 'ma520') && !parts.short.some((id) => rule(id) === 'basket'), 'the 5/20 cross is short term');
+    assert.ok(parts.long.some((id) => rule(id) === 'basket') && !parts.short.some((id) => rule(id) === 'basket'), 'the basket holds long');
+    // Each card is in the list of how long it held the coin in its backtest (the median round trip), not of its look-back.
+    const wire = new Map((await scored(page, 'BTC')).map((a) => [a.id, a]));
+    for (const h of ['long', 'swing', 'short']) for (const id of parts[h]) { const c = columnOfWire(wire.get(id) ?? {}); if (c) assert.equal(c, h, `${id} held a median ${wire.get(id).holdDays?.toFixed(1)} days`); }
     // short term in the main list: few or none; the page says how many the other lists hold and opens them
     await page.selectOption('#mp-tier', 'main');
     await page.waitForTimeout(150);
@@ -345,7 +352,7 @@ describe('the agent market: the exchange side', () => {
   /** The start flow's own window is another team's: close whatever it opened. */
   const dismiss = async (page) => { await page.keyboard.press('Escape'); await page.waitForTimeout(150); };
 
-  test('CEX shows strategies, not a key form: the same cards with the venue\'s chip, "Start", and no API key field anywhere', async () => {
+  test('CEX shows strategies, not a key form: the same cards with the venue\'s chip, "Preview" while orders are off, and no API key field anywhere', async () => {
     const { page, errors, done } = await open('desktop');
     await go(page, 'agents');
     await ready(page);
@@ -366,7 +373,7 @@ describe('the agent market: the exchange side', () => {
     assert.deepEqual(await page.locator('.mc.only').evaluateAll((xs) => xs.map((x) => x.dataset.only)), ['arb2', 'carry']);
     assert.deepEqual(await page.locator('.mc.only .mc-name b').allInnerTexts(), ['BTC Two-Sided Arbitrage', 'BTC Funding Collector']);
     assert.equal(await page.locator('.mc.only .pf-hero, .mc.only .mc-chart').count(), 0, 'no number on them: their numbers are in the Arbitrage tab');
-    for (const c of await page.locator('.mc.only').all()) { assert.match(await c.locator('.mc-only-note').innerText(), /Arbitrage tab/); assert.deepEqual(await c.locator('.mc-foot button').allInnerTexts(), ['See the numbers', 'Start']); }
+    for (const c of await page.locator('.mc.only').all()) { assert.match(await c.locator('.mc-only-note').innerText(), /Arbitrage tab/); assert.deepEqual(await c.locator('.mc-foot button').allInnerTexts(), ['See the numbers', 'Preview']); }   // orders are off on this server: the action previews (round 9)
     assert.match(await page.locator('.mp-cex-line').innerText(), /API key is asked for when you start one\. Past results are worked out with HSKSwap’s costs/);
     assert.equal(await page.locator('.market-page input, .market-page form, .market-page .cx-card').count(), 0, 'no key field, no form');
     assert.doesNotMatch(await page.locator('.market-page').innerText(), /secret|read-only key|connect/i);
@@ -383,7 +390,7 @@ describe('the agent market: the exchange side', () => {
     const cards = page.locator('.mp-list .mc[data-agent]');
     assert.equal(await cards.locator('.mc-tag.venue').count(), shown.length, 'the venue on every card');
     assert.deepEqual([...new Set(await cards.locator('.mc-tag.venue').allInnerTexts())], ['HashKey exchange']);
-    assert.deepEqual([...new Set(await cards.locator('.mp-run:not(.ghost)').allInnerTexts())], ['Start']);
+    assert.deepEqual([...new Set(await cards.locator('.mp-run[data-act="start"]').allInnerTexts())], ['Preview'], 'orders are off here: the action previews');
     assert.equal(await cards.locator('.pf-hero').count(), shown.length, 'each still shows its past result');
     assert.deepEqual(await page.locator('.market-page input').evaluateAll((xs) => xs.map((x) => x.id)), ['mp-search'], 'the only field is the search');
     assert.equal(await page.locator('.mp-onlysec .mc.only').count(), 2);
@@ -450,7 +457,8 @@ describe('the agent market: opened from outside', () => {
     await showAll(page);
     const short = await ids(page);
     assert.ok(short.length >= 2 && short.every((id) => /ETH/.test(id)), `short-term ETH agents: ${short}`);
-    assert.ok(short.some((id) => id.startsWith('ma520-')) && !short.some((id) => id.startsWith('basket-')));
+    const ethWire = new Map((await scored(page, 'ETH')).map((a) => [a.id, a]));
+    assert.ok(short.every((id) => [undefined, 'short'].includes(columnOfWire(ethWire.get(id) ?? {}))) && !short.some((id) => id.startsWith('basket-')), 'agents that hold for days, measured');
     assert.equal(await page.inputValue('#mp-tier'), 'all', 'the horizon is asked of every list');
     assert.equal(await page.locator('.mp-labwarn').count(), 1, 'so the lab cards come with their warning');
 
@@ -534,13 +542,15 @@ describe('the agent market: a phone', () => {
       await market(page);
       await fits('the marketplace, exchange side');
       await page.locator('.mp-venue [data-venue="dex"]').click();
-      await page.selectOption('#mp-tier', 'all');
+      // On a phone the list, saved ones and the search are in the Filters sheet (round 9: two rows of controls at most).
+      const sheet = async (f) => { await page.locator('.mp-fbtn').click(); await page.locator('.modal .mp-sheet').waitFor({ timeout: 5_000 }); await f(); await page.locator('.modal [data-act="done"]').click(); await page.locator('.modal').waitFor({ state: 'detached', timeout: 5_000 }); };
+      await sheet(() => page.selectOption('#mp-tier', 'all'));
       await showAll(page);
       await page.waitForTimeout(300);
       await fits('the marketplace with every list open');
-      await page.locator('.mp-saved').click();
+      await sheet(() => page.locator('.mp-saved').click());
       await fits('saved only');
-      await page.fill('#mp-search', 'zzzz');
+      await sheet(() => page.fill('#mp-search', 'zzzz'));
       await page.locator('.mp-none').waitFor({ timeout: 5_000 });
       await fits('with no match');
       await tab(page, 'people').click();

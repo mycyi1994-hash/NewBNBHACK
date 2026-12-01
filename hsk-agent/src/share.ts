@@ -38,19 +38,48 @@ export interface SharedAgent extends SharedRef {
 /** What the ranking can be ordered by. Every one is something the app computed (the backtest) or counted (the server). */
 export type RankSort = 'result' | 'likes' | 'hires' | 'new';
 export const RANK_SORTS: RankSort[] = ['result', 'likes', 'hires', 'new'];
-/** One row to rank: the server's record, and the backtest's return over the page's period when there is one. */
-export interface RankRow { s: Pick<SharedAgent, 'id' | 'likes' | 'hires' | 'createdAt'>; total?: number }
 /**
- * The ranking, best first. By result: the return over the period, an agent with no result for it last. By likes or
- * hires: the server's count. Ties go to the better result, then the newer agent, then the id, so the order is the
- * same for everyone. Examples and people's agents are ranked by the same rule; nothing is pinned or boosted.
+ * One row to rank: the server's record, and the backtest over the page's period when there is one: the agent's return
+ * (`total`) and just holding the same coin over the same days (`hold`), both as fractions.
+ */
+export interface RankRow { s: Pick<SharedAgent, 'id' | 'likes' | 'hires' | 'createdAt'>; total?: number; hold?: number }
+/**
+ * What "result" ranks by: the agent's return minus holding its own coin over the same days. So one coin's agents are
+ * compared with each other fairly, and with every coin at once each agent is measured against its own coin, not
+ * against a coin that happened to rise more. Undefined when the period has no result.
+ */
+export function excessOf(x: Pick<RankRow, 'total' | 'hold'>): number | undefined {
+  return x.total !== undefined && x.hold !== undefined && Number.isFinite(x.total) && Number.isFinite(x.hold) ? x.total - x.hold : undefined;
+}
+/**
+ * The ranking, best first. By result: the return against holding (excessOf), an agent with no result for the period
+ * last. By likes or hires: the server's count, as it was sent. Ties go to the better result, then the newer agent,
+ * then the id, so the order is the same for everyone. Examples and people's agents are ranked by the same rule;
+ * nothing is pinned or boosted, and nothing here adds to a count.
  */
 export function rankShared<T extends RankRow>(rows: T[], sort: RankSort): T[] {
-  const res = (x: T) => (x.total === undefined || !Number.isFinite(x.total) ? -Infinity : x.total);
+  const res = (x: T) => excessOf(x) ?? -Infinity;
   const byResult = (a: T, b: T) => (res(b) === res(a) ? 0 : res(b) > res(a) ? 1 : -1);
   const last = (a: T, b: T) => b.s.createdAt - a.s.createdAt || a.s.id.localeCompare(b.s.id);
   const first = (a: T, b: T) => (sort === 'likes' ? b.s.likes - a.s.likes : sort === 'hires' ? b.s.hires - a.s.hires : 0);
   return [...rows].sort((a, b) => (sort === 'new' ? last(a, b) : first(a, b) || byResult(a, b) || last(a, b)));
+}
+
+/**
+ * The family a made rule belongs to, as one of Moa's own rules, so its mark wears that family's colour and symbol
+ * (src/Mark.tsx) instead of the plain black one. Read from what the rule buys on, most telling part first:
+ * buying weakness (a low RSI, a fall, the low band) is a dip-buyer; a new high is a breakout; one average over
+ * another is a crossing; a rise over N days is momentum; the price over an average follows the average.
+ */
+export function familyRuleOf(spec: Pick<MadeSpec, 'buy'>): 'rsi' | 'break' | 'ema' | 'tsmom' | 'trend' | 'made' {
+  const has = (f: (c: Cond) => boolean) => spec.buy.some(f);
+  const avg = (t: Term) => t.k === 'sma' || t.k === 'ema';
+  if (has((c) => (c.a.k === 'rsi' && c.op === 'below') || (c.a.k === 'ret' && c.op === 'below') || (c.a.k === 'price' && c.op === 'below' && c.b.k === 'bollLo'))) return 'rsi';
+  if (has((c) => c.a.k === 'price' && c.op === 'above' && c.b.k === 'high')) return 'break';
+  if (has((c) => avg(c.a) && avg(c.b))) return 'ema';
+  if (has((c) => c.a.k === 'ret' && c.op === 'above')) return 'tsmom';
+  if (has((c) => c.a.k === 'price' && avg(c.b))) return 'trend';
+  return 'made';
 }
 
 /** The contract's cap: 100 basis points = 1% of a trade. */

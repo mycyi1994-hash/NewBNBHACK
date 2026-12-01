@@ -1,5 +1,6 @@
 // The area under the chart: the DEX / CEX switch (two sides in both languages, at 1440 and 390, every agent once and
-// all of them trading on the DEX; the CEX side lists the same strategies with "Start" and asks for no key), the
+// all of them trading on the DEX; the CEX side lists the same strategies and asks for no key; with exchange orders
+// off, as on this demo server, the option reads "CEX · off" and every action is a grey "Preview"), the
 // spread hunter's row and the liquidity entry, the hire sheet's line, and "My agents" (total first, the warning with
 // what to do, delete with one confirmation that says what happens to the money). The four columns themselves, the
 // recommended mix and the start flow on the exchange are in board.test.mjs. The My agents tab's layout, numbers, feed and empty
@@ -11,8 +12,9 @@ import { aiOn, close, firstRow, go, noGaps, noOverflow, open } from './helpers.m
 after(close);
 
 const WORDS = {
-  en: { dex: 'DEX strategies', cex: 'CEX strategies', hire: 'Hire', start: 'Start', dexLine: /trade on HSKSwap.*your vault.*No money is needed on the exchange/, cexLine: /HashKey exchange.*No orders are sent there yet/ },
-  ko: { dex: 'DEX 전략', cex: 'CEX 전략', hire: '맡기기', start: '시작', dexLine: /HSKSwap에서, 내 금고 돈으로 거래해요.*거래소에는 돈이 없어도 돼요/, cexLine: /HashKey 거래소에서.*아직 주문은 보내지 않아요/ },
+  // Round 9: exchange orders are off on this server, so the CEX option says so on its face and its actions only preview.
+  en: { dex: 'DEX strategies', cex: 'CEX · off', hire: 'Hire', preview: 'Preview', dexLine: /trade on HSKSwap.*your vault/, cexLine: /HashKey exchange.*No orders are sent there yet/ },
+  ko: { dex: 'DEX 전략', cex: 'CEX · 꺼짐', hire: '맡기기', preview: '미리보기', dexLine: /HSKSwap에서, 내 금고 돈으로 거래해요/, cexLine: /HashKey 거래소에서.*아직 주문은 보내지 않아요/ },
 };
 
 const side = (page, v) => page.locator(`.vn-switch button[data-venue="${v}"]`);
@@ -21,7 +23,7 @@ const listed = (page) => page.evaluate(() => [...document.querySelectorAll('.tk 
 describe('DEX strategies / CEX strategies under the chart', () => {
   for (const size of ['desktop', 'phone']) {
     for (const lang of ['en', 'ko']) {
-      test(`${size}, ${lang}: two sides, DEX first; every agent once and trading on the DEX; the CEX side lists strategies to start and asks for no key`, async () => {
+      test(`${size}, ${lang}: two sides, DEX first; every agent once and trading on the DEX; the CEX side lists strategies to preview and asks for no key`, async () => {
         const w = WORDS[lang];
         const { page, errors, done } = await open(size, '', { 'moa.lang': lang });
         await aiOn(page); await noGaps(page);
@@ -38,9 +40,10 @@ describe('DEX strategies / CEX strategies under the chart', () => {
         assert.equal(new Set(dex.map((x) => x.id)).size, dex.length, 'no agent is listed twice');
         assert.deepEqual(dex.filter((x) => x.venue !== 'dex'), [], 'every agent on this side trades on the DEX');
         assert.ok(dex.some((x) => x.id.startsWith('aiPilot-')) && dex.some((x) => x.id.startsWith('basket-')) && dex.some((x) => x.id.startsWith('spread-')), 'Moa AI, the default and the spread hunter are all on the DEX side');
-        assert.deepEqual([...new Set(await page.locator('.hz-row .btn-primary.hz-act').allInnerTexts())], [w.hire]);
+        assert.deepEqual([...new Set(await page.locator('.hz-grid .hz-row .b-primary.hz-act').allInnerTexts())], [w.hire]);
         assert.ok(await noOverflow(page), 'no sideways scroll on the DEX side');
-        // The CEX side: the same strategies with "Start", the line that nothing is sent yet, and no key asked for.
+        // The CEX side: the same strategies, each with a grey "Preview" (nothing that looks like a start), the line that
+        // nothing is sent yet, and no key asked for.
         await side(page, 'cex').click();
         await page.locator('.hz[data-side="cex"] .hz-row[data-agent]').first().waitFor({ timeout: 10_000 });
         assert.equal(await side(page, 'cex').getAttribute('aria-pressed'), 'true');
@@ -50,7 +53,9 @@ describe('DEX strategies / CEX strategies under the chart', () => {
         assert.equal(cex.some((x) => x.id.startsWith('spread-')), false, 'the pool-only spread hunter is not on the CEX side');
         assert.deepEqual(dex.map((x) => x.id).filter((id) => !id.startsWith('spread-') && !cex.some((c) => c.id === id)), [], 'the same catalog: every other agent of the DEX side is here too');
         assert.deepEqual(cex.filter((x) => x.venue !== 'dex'), [], 'listing an agent here does not say it trades on the exchange');
-        assert.deepEqual([...new Set(await page.locator('.hz-row .btn-primary.hz-act').allInnerTexts())], [w.start]);
+        assert.deepEqual([...new Set(await page.locator('.hz-grid .hz-row .hz-act').allInnerTexts())], [w.preview]);
+        assert.equal(await page.locator('.hz-grid .hz-row .b-primary, .hz-combo .b-primary').count(), 0, 'no solid button on the CEX side while orders are off');
+        assert.equal(await page.locator('.hz-grid .hz-row .b-secondary.hz-act[data-preview]').count(), await page.locator('.hz-grid .hz-row .hz-act').count());
         assert.equal(await page.locator('.tk input, .tk .cex-card').count(), 0, 'no API key is asked for before a start');
         assert.equal(await page.locator('.hz-extra [data-entry]').count(), 2, 'the two strategies that exist only on an exchange');
         assert.ok(await noOverflow(page), 'no sideways scroll on the CEX side');
@@ -88,7 +93,7 @@ describe('DEX strategies / CEX strategies under the chart', () => {
     await firstRow(page);
     const hunter = page.locator('.hz-col[data-horizon="short"] .hz-row[data-agent="spread-BTC"]');
     assert.match(await hunter.innerText(), /Spread Hunter/);
-    assert.equal(await hunter.locator('.pf-vs, .btn-primary').count(), 0, 'no past result and no Hire on the row: both live in its tab');
+    assert.equal(await hunter.locator('.pf-vs, .b-primary').count(), 0, 'no past result and no Hire on the row: both live in its tab');
     const pool = page.locator('.hz-extra[data-only="dex"]');
     assert.match(await pool.innerText(), /Only on the DEX/);
     assert.match(await pool.locator('[data-entry="lp"]').innerText(), /6 liquidity strategies\s*Put in from your own wallet, not from the vault\./);
@@ -208,7 +213,9 @@ describe('My agents under the chart', () => {
     await go(page, 'mine');
     await page.waitForSelector('.mine-page .slot.mine', { timeout: 30_000 });
     assert.equal(await page.locator('.mine-page .slot.mine').count(), 1);
-    await page.locator('.mine-page .slot.mine .tbl-actions .icon-btn').last().click();
+    // round 9: delete sits in the row's ⋯ menu
+    await page.locator('.mine-page .slot.mine .menu-trigger').click();
+    await page.locator('.mine-page .slot.mine [role="menuitem"]', { hasText: 'Remove' }).click();
     await page.waitForSelector('.modal .rm-body', { timeout: 10_000 });
     assert.match(await page.locator('.modal').innerText(), /Deleting sells nothing\./);
     await page.locator('.modal .rm-yes').click();

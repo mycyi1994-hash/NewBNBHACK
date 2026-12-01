@@ -40,7 +40,7 @@ export function MineEmpty({ why, vault, host, onReloadVault }: {
         <span className="md-empty-ic" aria-hidden><Icon name="shield" size={22} /></span>
         <h3>{t.mdFailTitle}</h3>
         <p>{t.mdFailLine}</p>
-        <div className="md-empty-act"><button className="btn" onClick={onReloadVault}>{t.retry}</button></div>
+        <div className="md-empty-act"><button className="b-secondary" onClick={onReloadVault}>{t.retry}</button></div>
       </div>
     );
   }
@@ -49,9 +49,9 @@ export function MineEmpty({ why, vault, host, onReloadVault }: {
   // Logging in is the account button's job (the wallet list, the note when there is no wallet): this presses it.
   const logIn = () => { window.scrollTo(0, 0); document.querySelector<HTMLButtonElement>('.acct-login')?.click(); };
   const startBtn = (primary: boolean, label: string) => (start ? (
-    <button className={primary ? 'btn-primary md-start' : 'btn md-start'} onClick={() => host!.onHire(start)}>{primary && <Icon name="play" size={16} />}{label}</button>
+    <button className={primary ? 'b-primary md-start' : 'b-secondary md-start'} onClick={() => host!.onHire(start)}>{primary && <Icon name="play" size={16} />}{label}</button>
   ) : start === undefined && host ? (
-    <button className={primary ? 'btn-primary md-start' : 'btn md-start'} disabled><span className="spin" aria-hidden />{t.slotReadyLoading}</button>
+    <button className={primary ? 'b-primary md-start' : 'b-secondary md-start'} disabled><span className="spin" aria-hidden />{t.slotReadyLoading}</button>
   ) : null);
   const points = demo || login ? [t.mdDemoSafe, t.mdSafe[1], t.mdSafe[2]] : t.mdSafe;
   return (
@@ -65,11 +65,11 @@ export function MineEmpty({ why, vault, host, onReloadVault }: {
           {why === 'making' && <p className="md-empty-note">{vault?.makeError ? t.acMakeFailed(vault.makeError) : <><span className="spin" aria-hidden />{t.acMaking}</>}</p>}
           <div className="md-empty-act">
             {login ? <>
-              <button className="btn-primary md-login" onClick={logIn}>{t.acLogin}</button>
-              {startBtn(false, t.mdTryDemo) ?? (host && <button className="btn md-browse" onClick={host.onList}>{t.mdBrowse}</button>)}
+              <button className="b-primary md-login" onClick={logIn}>{t.acLogin}</button>
+              {startBtn(false, t.mdTryDemo) ?? (host && <button className="b-secondary md-browse" onClick={host.onList}>{t.mdBrowse}</button>)}
             </> : <>
               {startBtn(true, start ? t.pfStartNamed(agentName(t, start)) : '')}
-              {host && <button className={start === null ? 'btn-primary md-browse' : 'btn md-browse'} onClick={host.onList}>{t.mdBrowse}</button>}
+              {host && <button className={start === null ? 'b-primary md-browse' : 'b-secondary md-browse'} onClick={host.onList}>{t.mdBrowse}</button>}
             </>}
           </div>
           {start && !login && <small className="md-empty-hint">{t.mdStartHint(start.base)}</small>}

@@ -6,6 +6,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { MorphPaths, Reveal } from './motion.tsx';
 import { useT } from './i18n.ts';
+import { useCexOn } from './cexTrade.ts';
 import type { Agent } from './agents.ts';
 import { agentName, ruleLines, Face } from './AgentCard.tsx';
 import { markColor } from './Mark.tsx';
@@ -79,6 +80,7 @@ export function MarketCard({ a, period, feat, tag, cex, starred, onStar, onOpen,
   a: Agent; period: PeriodDays; feat?: boolean; tag?: ReactNode; cex?: boolean; starred: boolean; onStar: () => void; onOpen: (a: Agent) => void; onHire: (a: Agent) => void;
 }) {
   const { t } = useT();
+  const cexOn = useCexOn();   // exchange orders on this server: off means the action previews
   return (
     <Reveal as="article" k={`${feat ? 'feat' : 'card'}-${a.id}`} dep={period} className={`mc${feat ? ' feat' : ''}`} data-agent={a.id} data-venue={cex ? 'cex' : 'dex'} style={{ '--fam': markColor(a.rule) } as CSSProperties}>
       {(tag || cex) && <div className="mc-tags">{tag}{cex && <VenueChip />}</div>}
@@ -99,7 +101,7 @@ export function MarketCard({ a, period, feat, tag, cex, starred, onStar, onOpen,
       </div>
       <footer className="mc-foot">
         <button className="mp-run ghost" onClick={() => onOpen(a)}>{t.mpMore}</button>
-        <button className="mp-run" data-act={cex ? 'start' : 'hire'} onClick={() => onHire(a)} disabled={!a.runnable}>{cex ? t.amCexStart : t.acHire}</button>
+        <button className={`mp-run${cex && !cexOn ? ' ghost' : ''}`} data-act={cex ? 'start' : 'hire'} onClick={() => onHire(a)} disabled={!a.runnable}>{cex ? (cexOn ? t.amCexStart : t.d1Preview) : t.acHire}</button>
       </footer>
     </Reveal>
   );
@@ -118,6 +120,7 @@ export function VenueChip() {
  */
 export function CexOnlyCard({ kind, asset, onNumbers, onStart }: { kind: 'arb2' | 'carry'; asset: string; onNumbers: () => void; onStart: () => void }) {
   const { t } = useT();
+  const cexOn = useCexOn();   // exchange orders on this server: off means the action previews
   const rule = kind === 'arb2' ? 'spread' : 'smart';
   return (
     <Reveal as="article" k={`only-${kind}-${asset}`} className="mc only" data-only={kind} data-venue="cex" style={{ '--fam': markColor(rule) } as CSSProperties}>
@@ -131,7 +134,7 @@ export function CexOnlyCard({ kind, asset, onNumbers, onStart }: { kind: 'arb2' 
       <p className="mc-only-note">{t.amCexOnlyNote}</p>
       <footer className="mc-foot">
         <button className="mp-run ghost" onClick={onNumbers}>{t.amCexNumbers}</button>
-        <button className="mp-run" data-act="start" onClick={onStart}>{t.amCexStart}</button>
+        <button className={`mp-run${cexOn ? '' : ' ghost'}`} data-act="start" onClick={onStart}>{cexOn ? t.amCexStart : t.d1Preview}</button>
       </footer>
     </Reveal>
   );

@@ -56,6 +56,17 @@ async function aiOn(page, feed) {
 }
 /** Where a gauge's fill ends, as a share of its track (0..1), measured on screen. */
 const fillOf = (loc, cls = '.sg-fill') => loc.evaluate((sg, c) => { const t = sg.getBoundingClientRect(), f = sg.querySelector(c).getBoundingClientRect(); return (Math.min(f.right, t.right) - t.left) / t.width; }, cls);
+/**
+ * The gauge's fill once it has settled at `want`: the fill slides there (a transition with a delay, running on the
+ * compositor's own clock, which page.clock does not drive), so it is read again until it stops within 2% of `want`, for
+ * at most 5 seconds; the last reading comes back. A gauge that never gets there still fails the assertion.
+ * (Round 9, A7: the test read the fill at a fixed moment and failed once in a full run while the slide was running.)
+ */
+async function fillSettles(loc, want, cls = '.sg-fill') {
+  let v = await fillOf(loc, cls);
+  for (let i = 0; i < 50 && Math.abs(v - want) >= 0.02; i++) { await new Promise((r) => setTimeout(r, 100)); v = await fillOf(loc, cls); }
+  return v;
+}
 
 describe('amounts count up, and end on the exact figure', () => {
   for (const [lang, stake] of [['en', '$1,000'], ['ko', '100만원']]) {
@@ -191,7 +202,7 @@ describe('Moa AI: the share as a gauge', () => {
     await settled(page);
     assert.equal(await row.locator('.hz-money .ct-v').innerText(), '50% now');
     assert.equal(await row.locator('.sg').getAttribute('aria-valuenow'), '50');
-    assert.ok(Math.abs(await fillOf(row.locator('.sg')) - 0.5) < 0.02, 'the fill ends at 50% of the track');
+    assert.ok(Math.abs(await fillSettles(row.locator('.sg'), 0.5) - 0.5) < 0.02, 'the fill ends at 50% of the track');
 
     // The market card: the same share, with the 80% the model asked for as the lighter fill behind it, and the
     // three beats in order: asked, the limit that applied, what is held.
@@ -200,8 +211,8 @@ describe('Moa AI: the share as a gauge', () => {
     await card.locator('.sg').waitFor({ timeout: 60_000 });
     await settled(page);
     assert.equal(await card.locator('.aip-now b .ct-v').innerText(), '50%');
-    assert.ok(Math.abs(await fillOf(card.locator('.sg')) - 0.5) < 0.02);
-    assert.ok(Math.abs(await fillOf(card.locator('.sg'), '.sg-ghost') - 0.8) < 0.02, 'what was asked for sits behind it');
+    assert.ok(Math.abs(await fillSettles(card.locator('.sg'), 0.5) - 0.5) < 0.02);
+    assert.ok(Math.abs(await fillSettles(card.locator('.sg'), 0.8, '.sg-ghost') - 0.8) < 0.02, 'what was asked for sits behind it');
     assert.deepEqual(await words(card.locator('.aib-steps li')), ['AI asked 80%', 'limited to 25 points', 'Holds now 50%']);
     assert.match(await card.locator('.aip-reason').innerText(), /^AI’s reason\s*Price is above its averages, so holding a little more than before\.$/);
 
@@ -212,8 +223,8 @@ describe('Moa AI: the share as a gauge', () => {
     await page.waitForTimeout(1_500);
     await settled(page);
     assert.equal(await card.locator('.sg').getAttribute('aria-valuenow'), '75');
-    assert.ok(Math.abs(await fillOf(card.locator('.sg')) - 0.75) < 0.02, 'the fill moved to 75%');
-    assert.ok(Math.abs(await fillOf(card.locator('.sg'), '.sg-ghost') - 0.9) < 0.02);
+    assert.ok(Math.abs(await fillSettles(card.locator('.sg'), 0.75) - 0.75) < 0.02, 'the fill moved to 75%');
+    assert.ok(Math.abs(await fillSettles(card.locator('.sg'), 0.9, '.sg-ghost') - 0.9) < 0.02);
     assert.deepEqual(await words(card.locator('.aib-steps li')), ['AI asked 90%', 'limited to 25 points', 'Holds now 75%']);
     assert.match(await card.locator('.aip-reason').innerText(), /The trend held/);
     assert.deepEqual(errors, []);

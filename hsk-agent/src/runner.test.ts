@@ -10,12 +10,19 @@ const agent = (p: Partial<HiredAgent> = {}): HiredAgent => ({
 });
 const bought = (usd: number, qty: number) => ({ at: NOW - 1000, side: 'buy' as const, usd, qty });
 
-test('position agent: buys when the signal turns on, sells everything when it turns off', () => {
+test('position agent: buys when the signal turns on, tops up toward its budget, sells everything when it turns off', () => {
   const d = decide(agent(), { kind: 'position', live: true }, NOW, { maxTradeUsd: 8 });
   assert.deepEqual(d, { type: 'order', order: { side: 'buy', usd: 8, why: { k: 'signalOn' } } }, 'capped by the vault per-trade limit');
+  // Changed on purpose (round 9, R1): holding $10 of a $100 budget with the signal still on, it buys the next slice
+  // (it used to stay at $10 until the signal flipped).
   const holding = agent({ fills: [bought(10, 0.004)] });
-  assert.deepEqual(decide(holding, { kind: 'position', live: true }, NOW), { type: 'idle', clearDeclined: false });
+  assert.deepEqual(decide(holding, { kind: 'position', live: true }, NOW), { type: 'order', order: { side: 'buy', usd: 10, why: { k: 'signalOn', held: 10 } } });
+  const full = agent({ fills: [bought(60, 0.03), bought(40, 0.02)] });
+  assert.deepEqual(decide(full, { kind: 'position', live: true }, NOW), { type: 'idle', clearDeclined: false }, 'full at cost: nothing more');
+  assert.deepEqual(decide(agent({ fills: [bought(95, 0.04)] }), { kind: 'position', live: true }, NOW), { type: 'order', order: { side: 'buy', usd: 5, why: { k: 'signalOn', held: 95 } } }, 'the last slice is what is left');
   assert.deepEqual(decide(holding, { kind: 'position', live: false }, NOW), { type: 'order', order: { side: 'sell', qty: 0.004, why: { k: 'signalOff' } } });
+  assert.deepEqual(decide(agent(), { kind: 'position', live: true }, NOW, { dayLeftUsd: 3 }), { type: 'order', order: { side: 'buy', usd: 3, why: { k: 'signalOn' } } }, 'never more than is left of the vault day');
+  assert.deepEqual(decide(agent(), { kind: 'position', live: true }, NOW, { dayLeftUsd: 0.5 }), { type: 'idle' }, 'the vault day is used up: it waits, it does not send an order the vault would refuse');
 });
 
 test('position agent: a declined buy is not asked again until the signal flips; a stale order is cancelled', () => {
@@ -35,6 +42,9 @@ test('collect agent: one buy a day sized by the rule, skips when the rule says 0
   const nearlyDone = { ...h, fills: [bought(95, 0.03)] };
   assert.deepEqual(decide(nearlyDone, { kind: 'collect', mult: 2 }, NOW), { type: 'order', order: { side: 'buy', usd: 5, why: { k: 'daily', mult: 2 } } });
   assert.equal(statusOf({ ...h, fills: [bought(100, 0.03)] }, NOW), 'done');
+  // The vault's day is used up: the day is skipped and says why (not "under $1").
+  assert.deepEqual(decide(h, { kind: 'collect', mult: 1 }, NOW, { dayLeftUsd: 0 }), { type: 'skip', why: { k: 'dayLimit' } });
+  assert.deepEqual(decide(h, { kind: 'collect', mult: 1 }, NOW, { maxTradeUsd: 0.5 }), { type: 'skip', why: { k: 'tooSmall' } });
 });
 
 test('custom plan: stop-loss below the average cost comes before the next buy; the price cap skips a buy', () => {

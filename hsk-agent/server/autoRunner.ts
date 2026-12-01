@@ -3,14 +3,16 @@
 // an agent's signal is its rule on closed candles, and for Moa AI the target its model last recorded
 // (server/aiPilot.ts decides that on its own clock; this runner only reads it).
 // It also carries out any stop-loss that is due on a vault it knows about; the vault decides whether one applies.
+// After a stop-loss each agent on that coin rests until its own next scheduled check and then decides afresh.
 // A daily spending limit and a stop-loss on the vault are recommended in the hire sheet and are the owner's choice:
-// the agent's own budget is the only cap this runner applies by itself.
+// the agent's own budget is the only cap this runner applies by itself; it asks no buy larger than the vault's
+// per-trade limit (and the agent session's) or than what is left of the vault's day, so none is refused for those.
 // An agent hired on the exchange (`venue: 'cex'`) is decided the same way, but its order goes to HashKey Global with
 // its owner's own key, through the bounded orders of server/cexTrade.ts, and only while that is switched on.
 import { agentById, ruleInterval, scoreMadeLive, SIGNAL_MARKETS } from '../src/agents.ts';
 import { intervalOf } from '../src/spec.ts';
 import { loadQuotes, type Quote } from '../src/market.ts';
-import { agentSignal, book, chainNote, decide, newId, settle, type HiredAgent, type Order, type Outcome, type Signal, type SkipWhy } from '../src/runner.ts';
+import { afterStop, agentSignal, book, chainNote, decide, newId, settle, type HiredAgent, type Order, type Outcome, type Signal, type SkipWhy } from '../src/runner.ts';
 import type { Asset } from '../src/intent.ts';
 import type { Address } from 'viem';
 import { executeTrade, forOwner, stopOut, vaultLook, type CreatorRef, type ExecConfig, type TradeResult } from './executor.ts';
@@ -22,9 +24,11 @@ const nameOf = (h: HiredAgent) => (h.source.type === 'market' ? `${h.source.base
 
 /** Everything the runner reaches outside itself, so a test can stand in for the chain and the market. */
 export interface Deps {
-  status(owner: string): Promise<{ configured: boolean; paused?: boolean; maxTradeUsdt?: string; maxDailyUsdt?: string; holdings?: { symbol: string; amount: string; stopDue?: boolean }[] }>;
+  /** `sessionMaxTradeUsdt`: a version-3 vault's per-buy cap for the agent key's session; `remainingTodayUsdt`: what is left of its daily limit. */
+  status(owner: string): Promise<{ configured: boolean; paused?: boolean; maxTradeUsdt?: string; sessionMaxTradeUsdt?: string; maxDailyUsdt?: string; remainingTodayUsdt?: string; holdings?: { symbol: string; amount: string; stopDue?: boolean }[] }>;
   signal(h: HiredAgent): Promise<Signal | undefined>;
-  trade(owner: string, req: { asset: Asset; side: 'buy' | 'sell'; amount: number; note: string; creator?: CreatorRef; agent?: string }): Promise<TradeResult>;
+  /** `partial`: a buy the vault cannot pay in full buys what it can (at least $1) instead of failing (executor.ts). */
+  trade(owner: string, req: { asset: Asset; side: 'buy' | 'sell'; amount: number; note: string; creator?: CreatorRef; agent?: string; partial?: boolean }): Promise<TradeResult>;
   stop(owner: string, asset: Asset): Promise<{ ok: true; txHash: string; explorerUrl: string; amountOut: string } | { ok: false; reason: string }>;
   /**
    * The exchange, for agents hired there (`venue: 'cex'`): why this wallet cannot trade there now (or nothing), the
@@ -88,6 +92,18 @@ export function undoMovePause(store: AutoStore, owner: string, ids: string[]): v
   }
 }
 
+const usdOf = (v: string | undefined) => (v !== undefined && Number.isFinite(Number(v)) ? Number(v) : undefined);
+/**
+ * The most one buy may be on this vault now, as decide() takes it: the vault's per-trade limit and the agent session's
+ * (the vault checks the smaller), and what is left of the vault's daily limit. A limit that was not read is no cap here
+ * (the vault still checks it).
+ */
+export function vaultCaps(v: Awaited<ReturnType<Deps['status']>>): { maxTradeUsd?: number; dayLeftUsd?: number } {
+  const trade = [usdOf(v.maxTradeUsdt), usdOf(v.sessionMaxTradeUsdt)].filter((x): x is number => x !== undefined);
+  const day = usdOf(v.remainingTodayUsdt);
+  return { ...(trade.length ? { maxTradeUsd: Math.min(...trade) } : {}), ...(day !== undefined ? { dayLeftUsd: day } : {}) };
+}
+
 /** One pass over every owner. Returns what happened, for the log. */
 export async function tick(store: AutoStore, deps: Deps, now = Date.now(), state?: RunnerState): Promise<string[]> {
   const out: string[] = [];
@@ -122,10 +138,10 @@ export async function tick(store: AutoStore, deps: Deps, now = Date.now(), state
         const o: Order = { id: newId(), at: now, side: 'sell', qty, why: { k: 'stop', pct: 0, key: `vault-stop:${now}` } };
         const usd = total > 0 ? (Number(r.amountOut) * qty) / total : 0;
         const sold = settle({ ...h, log: [...h.log, { at: now, k: 'asked', order: o }] }, o, { ok: true, amountIn: String(qty), amountOut: String(usd), txHash: r.txHash, explorerUrl: r.explorerUrl }, now);
-        // A stop that is followed by buying straight back in is no stop. An agent that follows a signal waits for
-        // that signal to go off and come on again; one that buys on a schedule is paused until its owner resumes it.
-        const position = h.source.type === 'market' && h.source.kind === 'position';
-        store.put(owner, position ? { ...sold, declined: 'buy' } : { ...sold, paused: true, log: [...sold.log, { at: now, k: 'paused' }] });
+        // A stop that is followed by buying straight back in, in the same breath, is no stop: every agent on that
+        // coin rests until its own next scheduled check (its next candle, the basket's next month, a plan's next
+        // period) and then decides afresh, as it would have anyway. Its log says so, with the time.
+        store.put(owner, afterStop(sold, now));
       }
     }
 
@@ -141,9 +157,10 @@ export async function tick(store: AutoStore, deps: Deps, now = Date.now(), state
       let s: Signal | undefined;
       try { s = await deps.signal(h); } catch (e) { out.push(`${owner}/${h.id}: no signal (${msg(e)})`); seen(h.id, { at: now, k: 'noSignal', error: msg(e) }); continue; }
       if (!s) { seen(h.id, { at: now, k: 'noRule' }); continue; }
-      const d = decide({ ...h, pending: undefined }, s, now, { maxTradeUsd: cex ? cex.maxOrderUsd(owner) : v.maxTradeUsdt !== undefined ? Number(v.maxTradeUsdt) : undefined });
+      // Nobody declines an order on auto: a declined side carried over from asking first does not hold it back.
+      const d = decide({ ...h, pending: undefined, declined: undefined }, s, now, cex ? { maxTradeUsd: cex.maxOrderUsd(owner) } : vaultCaps(v));
       if (d.type === 'skip') { seen(h.id, { at: now, k: 'skip', signal: s, why: d.why }); store.put(owner, { ...h, lastRunAt: now, log: [...h.log, { at: now, k: 'skipped', why: d.why }] }); continue; }
-      if (d.type === 'idle') { seen(h.id, { at: now, k: 'idle', signal: s }); if (d.clearDeclined) store.put(owner, { ...h, declined: undefined }); continue; }
+      if (d.type === 'idle') { seen(h.id, { at: now, k: 'idle', signal: s }); if (h.declined) store.put(owner, { ...h, declined: undefined }); continue; }
       if (d.type !== 'order') continue;
       const o: Order = { ...d.order, id: newId(), at: now };
       // Never ask the vault to sell more of a coin than it holds (the owner may have withdrawn some).
@@ -154,7 +171,7 @@ export async function tick(store: AutoStore, deps: Deps, now = Date.now(), state
       const creator = h.shared ? { address: h.shared.creator as Address, feeBps: h.shared.feeBps } : undefined;
       const r: Outcome & { unknown?: true } = !(amount > 0) ? { ok: false, reason: 'The vault holds none of this coin.' }
         : cex ? await cex.trade(owner, { asset: h.asset, side: o.side, amount, agent: h.id })
-          : await deps.trade(owner, { asset: h.asset, side: o.side, amount, note: chainNote(nameOf(h), o.why, 'auto', o.journal?.hash), creator, agent: h.id });
+          : await deps.trade(owner, { asset: h.asset, side: o.side, amount, note: chainNote(nameOf(h), o.why, 'auto', o.journal?.hash), creator, agent: h.id, partial: o.side === 'buy' });
       seen(h.id, { at: now, k: 'order', signal: s, side: o.side, amount, ok: r.ok, ...(r.ok ? { tx: r.txHash } : { error: r.reason }) });
       const after = settle(asked, o, r, now);
       // An exchange order whose outcome is not known: the agent's books may be wrong, so it stops until its owner has looked.

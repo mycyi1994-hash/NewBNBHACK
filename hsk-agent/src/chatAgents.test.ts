@@ -226,3 +226,52 @@ test('amounts the vault also keeps on chain need the owner’s wallet, so the ch
   assert.equal(editSteps(v3(), smart, { perBuyUsd: 30, budgetUsd: 60 }, NOW).session, true);
   assert.equal(walletSteps(v3({ version: 2 }), { coin: 'BTC', per: 500, budgetUsd: 1 }, NOW).session, false, 'an older vault has no session');
 });
+
+/* ---------- round 9: requests with several parts, none dropped ---------- */
+import { clausesOf, paceStep, readParts } from './chatAgents.ts';
+
+const HUNT = hired({ id: 'hunt', asset: 'BTC', perBuyUsd: 10, budgetUsd: 100, source: { type: 'market', agentId: 'spread-BTC', kind: 'position', rule: 'spread', base: 'BTC' } });
+const AIP = hired({ id: 'aip', asset: 'BTC', perBuyUsd: 100, budgetUsd: 100, source: { type: 'market', agentId: 'aiPilot-BTC', kind: 'position', rule: 'aiPilot', base: 'BTC' } });
+const LIVE_NAMES: Record<string, { name: string; aka: string[] }> = { hunt: { name: 'BTC 스프레드 헌터', aka: ['BTC Spread Hunter'] }, aip: { name: 'BTC Moa AI', aka: ['BTC Moa AI'] } };
+const live = () => mineSummary([HUNT, AIP], priceOf, NOW, (h) => LIVE_NAMES[h.id], true).agents;
+
+test('"한 번에 5달러만 쓰고, 덜 자주 거래하게 해줘": both parts are read, the second for the agent the first named', () => {
+  const parts = readParts('스프레드 헌터 한 번에 5달러만 쓰고, 덜 자주 거래하게 해줘', live());
+  assert.equal(parts.length, 2);
+  assert.deepEqual(parts.map((p) => p.k), ['agent', 'agent']);
+  assert.deepEqual(parts[0].k === 'agent' && parts[0].ask, { k: 'change', change: { action: 'amounts', agent: 'hunt', perBuyUsd: 5 } });
+  const second = parts[1].k === 'agent' ? parts[1].ask : null;
+  assert.ok(second && second.k === 'change' && second.change.action === 'pace' && second.change.agent === 'hunt', 'less often, for the spread hunter');
+  // ... and the check says plainly that its pace cannot change (the chat then offers the nearest real things).
+  const r = checkChange(second!.k === 'change' ? second!.change : null, live());
+  assert.deepEqual(r.ok ? null : r.why, 'fixedPace');
+});
+
+test('"손절 10%로 걸고 ETH도 같이 봐줘": the vault part and the coin part, in order', () => {
+  const parts = readParts('손절 10%로 걸고 ETH도 같이 봐줘', live(), 'hunt');
+  assert.deepEqual(parts.map((p) => p.k), ['vault', 'agent']);
+  assert.deepEqual(parts[1].k === 'agent' && parts[1].ask, { k: 'coin', agent: 'hunt', coin: 'ETH' }, 'the agent talked about last, on ETH as well');
+  // With two agents and none named or talked about, the coin part asks which one.
+  const which = readParts('손절 10%로 걸고 ETH도 같이 봐줘', live());
+  assert.equal(which[1].k === 'agent' && which[1].ask.k, 'coinWhich');
+});
+
+test('"거래 좀 덜 자주 해줘" is a pace wish, not a generic question', () => {
+  const one = readAgentAsk('거래 좀 덜 자주 해줘', [byId('dual')]);
+  assert.deepEqual(one, { k: 'change', change: { action: 'pace', agent: 'dual', every: 'week' } });
+  const r = checkChange(one!.k === 'change' ? one!.change : null, [byId('dual')]);
+  assert.equal(r.ok ? null : r.why, 'fixedPace', 'a market agent decides on its own candles: refused with the reason');
+  // A plan made in the chat steps one slower.
+  assert.deepEqual(readAgentAsk('trade less often', [byId('plan')]), { k: 'change', change: { action: 'pace', agent: 'plan', every: 'week' } });
+  assert.deepEqual([paceStep('hour', 'less'), paceStep('day', 'more'), paceStep('week', 'less'), paceStep('4h', 'less')], ['day', 'hour', 'week', 'week']);
+});
+
+test('one-part sentences are still read whole; a part that only names an agent joins the next', () => {
+  assert.deepEqual(readParts('듀얼 멈춰', [byId('dual')]), []);
+  assert.deepEqual(clausesOf('듀얼, 멈춰'), ['듀얼', '멈춰']);
+  assert.deepEqual(readParts('듀얼, 멈춰', [byId('dual'), byId('bas')]), [], 'joined into one part: read whole');
+  const parts = readParts('듀얼 멈추고 바구니 예산 50달러로 줄여줘', [byId('dual'), byId('bas')]);
+  assert.deepEqual(parts.map((p) => (p.k === 'agent' && p.ask.k === 'change' ? [p.ask.change.action, p.ask.change.agent] : p.k)), [['pause', 'dual'], ['amounts', 'bas']]);
+  const other = readParts('듀얼 멈추고 차트도 열어줘', [byId('dual')]);
+  assert.deepEqual(other.map((p) => p.k), ['agent', 'other'], 'a part the reader cannot do is kept, to be said back, not dropped');
+});

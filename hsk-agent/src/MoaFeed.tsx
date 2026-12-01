@@ -10,7 +10,7 @@
 // Numbers come from live data or from the hired agent record; Moa keeps no copy of either.
 import { JournalBox } from './Journal.tsx';
 import type { Journal } from './journal.ts';
-import { AiBadge } from './AiPanel.tsx';
+import { AiBadge, sigName } from './AiPanel.tsx';
 import { AiAlso } from './AiRow.tsx';
 import { useEffect, useRef, useState } from 'react';
 import type { Quote } from './market.ts';
@@ -19,7 +19,7 @@ import { SlidePill, Tick } from './motion.tsx';
 import { Icon as SIcon, Spark } from './Icons.tsx';
 import { limitsText, type VaultInfo } from './parts.tsx';
 import { cleanVaultChange, parseOrder, parseVaultChange, type ChatOrder, type VaultChange } from './chatOrders.ts';
-import { checkChange, checkCoin, mineSummary, readAgentAsk, type AgentAsk, type AgentChange, type Checked, type MineAgent, type MineSummary } from './chatAgents.ts';
+import { checkChange, checkCoin, mineSummary, readAgentAsk, readParts, type AgentAsk, type AgentChange, type AskPart, type Checked, type MineAgent, type MineSummary } from './chatAgents.ts';
 import { AgentChangeCard, MineCard } from './MineCards.tsx';
 import { setLimits, setPaused, setStopLoss, type SendResult } from './account.ts';
 import { fmtPrice } from './market.ts';
@@ -120,19 +120,29 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   const [notes, setNotes] = useState<Note[]>([]);
   const [typing, setTyping] = useState(false);
   const [busy, setBusy] = useState<StepKey[] | null>(null);
-  // Is the AI answering? The server says whether its last call to the model failed (read now and every five minutes),
-  // and each question asked here says it again: the badge is not green while the last call failed.
+  // Is the AI answering? The server says at start whether it has the AI at all ('off': no key, simple answers only),
+  // whether its last call to the model failed ('failing') or 'on' (read now and every five minutes), and each question
+  // asked here says it again. Until the server has said, the badge claims nothing: it is never green by default.
   const [askFailed, setAskFailed] = useState(false);
-  const [serverSays, setServerSays] = useState(false);
-  const aiDown = askFailed || serverSays;
+  const [health, setHealth] = useState<'unknown' | 'on' | 'failing' | 'off'>('unknown');
+  const aiMode = health === 'off' ? 'off' : askFailed || health === 'failing' ? 'failing' : health;
+  const aiModeRef = useRef(aiMode); aiModeRef.current = aiMode;
   useEffect(() => {
     let alive = true;
-    const read = () => fetch('/api/health').then((r) => r.json()).then((h: { ai?: string }) => { if (alive) setServerSays(h.ai === 'failing'); }, () => undefined);
+    const read = () => fetch('/api/health').then((r) => r.json()).then((h: { ai?: string }) => { if (alive) setHealth(h.ai === 'off' || h.ai === 'failing' || h.ai === 'on' ? h.ai : 'unknown'); }, () => undefined);
     void read();
     const id = setInterval(read, 5 * 60_000);
     return () => { alive = false; clearInterval(id); };
   }, []);
   const [draft, setDraft] = useState('');
+  /** The answer as the model writes it (`round`: which model call; a new one replaces the words), and when the question was asked. */
+  const [liveText, setLiveText] = useState<{ round: number; text: string } | null>(null);
+  const [askedAt, setAskedAt] = useState(0);
+  const [, setTick] = useState(0);
+  /** The approvals tray above the input: open unless the user folded it. */
+  const [trayOpen, setTrayOpen] = useState(true);
+  /** Orders asked in the tray, by order id → agent id, until their outcome goes into the conversation. */
+  const inTray = useRef<Map<string, string>>(new Map());
   const feed = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const abort = useRef<AbortController | null>(null);
@@ -152,6 +162,8 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   const hiredRef = useRef(hired); hiredRef.current = hired;
   const ctxRef = useRef(context); ctxRef.current = context;
   const pendingRec = useRef<{ coin?: string } | null>(null);
+  /** "The same agent on another coin" asked while the list was still being scored. */
+  const pendingHire = useRef<{ fromId: string; coin: string } | null>(null);
   const vaultRef = useRef(vault); vaultRef.current = vault;
   /** The hired agent the conversation was last about, so "start it again" or "delete it" means that one. */
   const about = useRef<string | null>(null);
@@ -271,18 +283,22 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   const mineNow = () => mineOf(hiredRef.current, quotesRef.current, vaultRef.current, Date.now());
   const mineNote = (text: string, kind: 'full' | 'agents' = 'full', delay = 300) => say({ text, mine: kind, follow: [] }, delay);
   const howText = (a: MineAgent) => (a.kind === 'collect' ? t.caHow.collect : a.kind === 'plan' ? t.caHow.noBuy : a.rule === 'aiPilot' ? t.caHow.ai : t.caHow.candle(t.caPace[a.checks]));
+  /** The nearest real things to a refused change, as buttons: for a pace that cannot change, pausing or a smaller budget. */
+  const refusalChoices = (r: Extract<Checked, { ok: false }>): Choice[] | undefined => {
+    const a = r.agent;
+    if (r.why === 'fixedPace' && a) return [
+      ...(a.state !== 'paused' && a.state !== 'done' ? [{ label: t.caCare.pause, act: () => { proposeChange({ action: 'pause', agent: a.id }); } }] : []),
+      { label: t.caCare.small, act: () => { about.current = a.id; say({ text: t.caHowMuch(a.name, money(a.budgetUsd)), follow: [] }, 300); } },
+    ];
+    if (r.why === 'none') return [{ label: t.chPickOne, act: () => recommendNote(ctxRef.current.asset) }];
+    return undefined;
+  };
   /** A change the check refused: the reason in plain words, and for a pace that cannot change, what can be done instead. */
   const refuse = (r: Extract<Checked, { ok: false }>) => {
     const a = r.agent;
     const text = t.caNo[r.why](a?.name ?? '', r.why === 'fixedPace' && a ? howText(a) : r.limit !== undefined ? money(r.limit) : '');
-    if (r.why === 'fixedPace' && a) {
-      about.current = a.id;
-      say({ text: `${text} ${t.caPaceInstead}`, follow: [], choices: [
-        ...(a.state !== 'paused' && a.state !== 'done' ? [{ label: t.caCare.pause, act: () => { proposeChange({ action: 'pause', agent: a.id }); } }] : []),
-        { label: t.caCare.small, act: () => say({ text: t.caHowMuch(a.name, money(a.budgetUsd)), follow: [] }, 300) },
-      ] }, 300);
-    } else if (r.why === 'none') say({ text, follow: [], choices: [{ label: t.chPickOne, act: () => recommendNote(ctxRef.current.asset) }] }, 300);
-    else say({ text, follow: [] }, 300);
+    if (r.why === 'fixedPace' && a) about.current = a.id;
+    say({ text: r.why === 'fixedPace' && a ? `${text} ${t.caPaceInstead}` : text, follow: [], choices: refusalChoices(r) }, 300);
   };
   /** Checks a change against the agents as they are and shows it as a card; nothing changes until its Confirm. */
   const proposeChange = (change: AgentChange, mine = mineNow()): boolean => {
@@ -306,7 +322,8 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
     if (listed) showHire(listed, r.from, text);
     // Moa AI's agents are not in the market list; each coin's is read on its own.
     else if (r.rule === 'aiPilot') void agentById(`aiPilot-${r.coin}`).then((a) => (a ? showHire(a, r.from, text) : none()), none);
-    else if (!agentsRef.current) say({ text: t.agentsLoading, follow: [] }, 300);
+    // Still scoring: said, and done once the list arrives (the effect below), so this part of the request is not lost.
+    else if (!agentsRef.current) { pendingHire.current = { fromId, coin }; say({ text: t.agentsLoading, follow: [] }, 300); }
     else none();
   };
   /** "More careful" has four real meanings here; Moa names them and the user picks. The vault's own settings stay the wallet's. */
@@ -321,6 +338,23 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       { label: t.caCare.vault, act: () => say({ text: v?.configured ? t.caVaultStop(v.stopLossBps ? `${v.stopLossBps / 100}%` : t.caVaultOff) : t.caVaultDemo, follow: [] }, 300) },
     ] }, 300);
   };
+  /** Limits, stop-loss, lock: shown as the card the owner's wallet signs, or what it needs first. */
+  const vaultAsk = (change: VaultChange) => {
+    if (!vaultRef.current?.configured) { say({ text: vaultRef.current?.signedIn ? t.vcxNoVault : t.vcxLogin, follow: [] }, 300); return; }
+    say({ text: t.vcxSay, change, follow: [] }, 300);
+  };
+  /**
+   * A request with several parts: every part answered, in order: what was done (a card), what cannot be done and the
+   * nearest real thing (the refusal and its buttons), and a part the reader could not read said back, never dropped.
+   */
+  const answerParts = (parts: AskPart[], mine: MineSummary) => {
+    say({ text: t.r9aParts(parts.length), follow: [] }, 200);
+    for (const p of parts) {
+      if (p.k === 'vault') { const c = parseVaultChange(p.text); if (c) vaultAsk(c); }
+      else if (p.k === 'agent') { if (p.ask.k === 'show') mineNote(pnlLine()); else agentAsk(p.ask, mine); }
+      else say({ text: t.r9aPartOther(p.text), follow: [], choices: [{ label: t.caOpen, act: () => onGoto('mine') }, { label: t.topic.self, act: () => { setTimeout(() => input.current?.focus(), 200); } }] }, 300);
+    }
+  };
   const agentAsk = (aa: Exclude<AgentAsk, { k: 'show' }>, mine: MineSummary) => {
     if (aa.k === 'change') {
       const shown = proposeChange(aa.change, mine);
@@ -328,6 +362,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       if (shown && aa.change.action === 'pause' && aa.change.agent === 'all' && vault?.configured && !vault.paused) say({ text: t.vcxAlsoLock, change: { kind: 'lock', on: true }, follow: [] }, 900);
     } else if (aa.k === 'which') say({ text: t.caWhich, follow: [], choices: aa.among.map((a) => ({ label: a.name, act: () => { proposeChange({ ...aa.change, agent: a.id }); } })) }, 300);
     else if (aa.k === 'coin') hireOn(aa.agent, aa.coin);
+    else if (aa.k === 'coinWhich') say({ text: t.r9aCoinWhich(aa.coin), follow: [], choices: aa.among.map((a) => ({ label: a.name, act: () => hireOn(a.id, aa.coin) })) }, 300);
     else careful(aa.agent, mine);
   };
 
@@ -446,23 +481,32 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
     return () => clearTimeout(id);
   }, [context.asset, busy, typing, skyReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A recommendation asked for while the scores were loading.
+  // A recommendation (or the same agent on another coin) asked for while the scores were loading.
   useEffect(() => {
+    if (agents && pendingHire.current) { const { fromId, coin } = pendingHire.current; pendingHire.current = null; hireOn(fromId, coin); }
     if (!agents || !pendingRec.current) return;
     const { coin } = pendingRec.current;
     pendingRec.current = null;
     recommendNote(coin);
   }, [agents]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Hired agents speak through Moa: every order waits for an answer here; a skipped day gets one line.
+  // Hired agents speak through Moa: every order waits for an answer in the tray above the input (never inside the
+  // greeting or between other lines), and once answered, what happened goes into the conversation. An order whose
+  // agent was deleted leaves the tray with it; one that was dropped (its agent paused or its amounts changed) leaves
+  // quietly. A skipped day gets one line.
   useEffect(() => {
+    for (const [orderId, hid] of inTray.current) {
+      const h = hired.find((x) => x.id === hid);
+      const out = h?.log.find((e) => (e.k === 'filled' || e.k === 'declined' || e.k === 'failed' || e.k === 'expired') && e.orderId === orderId);
+      if (!h || out || (h.pending?.id !== orderId && !out)) inTray.current.delete(orderId);
+      if (h && out && out.k !== 'expired') { push({ role: 'moa', text: '', order: { hiredId: h.id, orderId }, follow: [] }); lastNoteAt.current = Date.now(); }
+    }
     for (const h of hired) {
       const o = h.pending;
       if (o && !announced.current.has(o.id)) {
         announced.current.add(o.id);
-        // After any line Moa is about to say (e.g. "Hired …"), so the question reads in order.
-        const id = { hiredId: h.id, orderId: o.id };
-        setTimeout(() => { push({ role: 'moa', text: '', order: id, follow: [] }); lastNoteAt.current = Date.now(); }, 900);
+        inTray.current.set(o.id, h.id);
+        setTrayOpen(true);
       }
       const s = lastEvent(h, 'skipped');
       const key = s ? `${h.id}:skip:${s.at}` : '';
@@ -521,17 +565,21 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
     // careful): read by a fixed reader and shown as a card. Nothing changes here; only the card's Confirm does.
     // The vault's own settings (limits, stop-loss, lock) are read below and signed by the owner's wallet.
     const mine = mineNow();
+    // Several parts in one request ("한 번에 5달러만 쓰고, 덜 자주…"): each answered here when the reader can read them
+    // all (or the AI is off); with a part it cannot read, the whole request goes to the AI, which answers every part.
+    const parts = readParts(q, mine.agents, about.current ?? undefined);
+    const known = parts.filter((p) => p.k !== 'other').length;
+    if (known > 0 && parts.length >= 2) {
+      if (known === parts.length || aiModeRef.current === 'off') { answerParts(parts, mine); return true; }
+      return false;
+    }
     const aa = parseVaultChange(q) ? undefined : readAgentAsk(q, mine.agents, about.current ?? undefined);
     if (aa && aa.k !== 'show' && !(aa.k === 'careful' && RECOMMEND_WORDS.test(q))) { agentAsk(aa, mine); return true; }
     const show = aa?.k === 'show';
     if (STOP_WORDS.test(q) && !/(loss|손절)/i.test(q) && !list.length) { say({ text: t.nothingToStop, follow: [] }, 400); return true; }
     // Limits, stop-loss, lock: Moa reads the words and shows the change; only the owner's wallet can sign it.
     const change = parseVaultChange(q);
-    if (change) {
-      if (!vault?.configured) { say({ text: vault?.signedIn ? t.vcxNoVault : t.vcxLogin, follow: [] }, 300); return true; }
-      say({ text: t.vcxSay, change, follow: [] }, 300);
-      return true;
-    }
+    if (change) { vaultAsk(change); return true; }
     if (VAULT_WORDS.test(q) && vault?.configured) {
       const usd = (s?: string) => Number(s ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const held = (vault.holdings ?? []).map((h) => {
@@ -586,33 +634,46 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
       // What the user is looking at goes in as context, so "this" and "here" mean something.
       { role: 'moa' as const, text: `${t.ctxNow}: ${context.label}` },
       ...(lpRef.current ? [{ role: 'moa' as const, text: `[liquidity studio open — plan: ${JSON.stringify({ coin: lpRef.current.asset, usdt: lpRef.current.usdt, coinAmount: lpRef.current.coin, shape: lpRef.current.shape, reachPctUnderPrice: +reachOf(lpRef.current).toFixed(1) })}]` }] : []),
-      ...notesRef.current.filter((n) => n.text || n.agent || n.list).map((n) => ({ role: n.role, text: n.agent ? `${n.text} [${agentName(t, n.agent.a)}]` : n.list ? `${n.text} ${n.list.agents.map((a) => agentName(t, a)).join(', ')}` : n.text })),
+      // The weather card goes in with its numbers, as Moa's own words: the model then explains it and never disowns it.
+      ...notesRef.current.filter((n) => n.text || n.agent || n.list).map((n) => ({ role: n.role, text: n.agent ? `${n.text} [${agentName(t, n.agent.a)}]` : n.list ? `${n.text} ${n.list.agents.map((a) => agentName(t, a)).join(', ')}` : n.sky ? `${n.text} ${skyFacts(n.sky.list)}` : n.text })),
       { role: 'you' as const, text: q },
     ];
     push({ role: 'you', text: q, follow: [] });
+    // The user is talking: the tray folds to its one line (the count stays in sight) so the answer has the room.
+    setTrayOpen(false);
     // In the liquidity studio, amounts, shapes and widths are read here; anything else goes to the AI with the plan.
     if (lpRef.current) { const ch = parseLp(q); if (ch) { const next = lpSet(lpFill(ch)); if (next) say({ text: t.lpChanged(lpSummary(next)), follow: [] }, 300); return; } }
     if (!EXECUTE_WORDS.test(q) && local(q)) return;
+    // The server has no AI: the app's own readers answer at once, without a call that can only fail.
+    if (aiModeRef.current === 'off') { await offlineAnswer(q); lastNoteAt.current = Date.now(); return; }
     const ctrl = new AbortController();
     abort.current = ctrl;
     setBusy(['thinking']);
+    setAskedAt(Date.now());
+    setLiveText(null);
     try {
       // The user's own agents go along as this screen shows them: they live in this browser, so only it can say.
       const { agents: mineAgents, ...mineRest } = mineNow();
-      const res = await askMoa(history, (s) => setBusy((b) => (b && b[b.length - 1] !== s ? [...b, s] : b)), ctrl.signal, { level: levelRef.current, asset: ctxRef.current.asset, mine: { ...mineRest, agents: mineAgents.map(({ aka: _, ...a }) => a) } });
+      const res = await askMoa(history, (s) => setBusy((b) => (b && b[b.length - 1] !== s ? [...b, s] : b)), ctrl.signal, { level: levelRef.current, asset: ctxRef.current.asset, mine: { ...mineRest, agents: mineAgents.map(({ aka: _, ...a }) => a) } },
+        (round, delta) => setLiveText((cur) => (!cur || cur.round !== round ? { round, text: delta } : { round, text: cur.text + delta })));
+      setLiveText(null);
 
-      const plan = res.plan?.steps.length ? { steps: res.plan.steps.map(toStep), missing: res.plan.missing } : undefined;
+      // A plan with only its open questions is a card too: the model was told it is under its reply.
+      const plan = res.plan && (res.plan.steps.length || res.plan.missing.length) ? { steps: res.plan.steps.map(toStep), missing: res.plan.missing } : undefined;
       if (res.lp && lpRef.current) lpSet(lpFill({ ...(res.lp.usdt !== undefined ? { usdt: res.lp.usdt } : {}), ...(res.lp.coin !== undefined ? { coin: res.lp.coin } : {}), ...(res.lp.shape ? { shape: res.lp.shape } : {}), ...(res.lp.reachPct ? { ...widthFor(res.lp.reachPct), reachPct: res.lp.reachPct } : {}) }));
       if (res.executions?.length) onExecuted(res.executions.map((x) => ({ at: Date.now(), ok: x.ok, asset: x.request.asset, side: x.request.side, amount: x.request.amount, reason: x.reason, txHash: x.txHash, explorerUrl: x.explorerUrl, amountIn: x.amountIn, amountOut: x.amountOut, tokenIn: x.tokenIn, tokenOut: x.tokenOut })));
-      setAskFailed(false); setServerSays(false);
+      setAskFailed(false); setHealth('on');
       // What Moa asked to show about my agents is checked again here, against the agents as they are now: a change
       // that passes becomes a card with Confirm, one that does not becomes its reason in words.
       const live = mineNow();
       const checked = (res.changes ?? []).slice(0, 3).map((c) => checkChange(c, live.agents));
       const good = checked.flatMap((r) => (r.ok ? [r] : []));
       if (good.length === 1 && good[0].diffs.length === 1) about.current = good[0].diffs[0].id;
+      // What the server's check refused, which the reply names in words: its nearest real things as buttons under it.
+      const nearest = (res.refused ?? []).slice(0, 3).flatMap((c) => { const r = checkChange(c, live.agents); return r.ok ? [] : refusalChoices(r) ?? []; });
       push({
         role: 'moa', text: res.reply, plan, goal: q, execs: res.executions?.length ? res.executions : undefined, proposals: res.proposals?.length ? res.proposals : undefined, follow: [],
+        choices: nearest.length ? nearest.filter((c, i) => nearest.findIndex((x) => x.label === c.label) === i).slice(0, 3) : undefined,
         mine: res.mine && live.agents.length ? 'full' : undefined, agx: good.length ? good.map((r) => r.change) : undefined,
         change: res.vaultChange && vaultRef.current?.configured ? cleanVaultChange(res.vaultChange) : undefined,
       });
@@ -631,19 +692,32 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
         else recommendNote(res.recommend.coin === 'any' ? undefined : res.recommend.coin);
       }
     } catch {
+      setLiveText(null);
       if (ctrl.signal.aborted) { setBusy(null); return; }
       setAskFailed(true);
-      // No server or the AI is unreachable: answer with the on-device parser, clearly marked. A question about a
-      // coin is answered from the market data the briefing uses rather than with a request for a goal.
-      const p = parseIntent(q);
-      const order = parseOrder(q);
-      if (order) { await offlineOrder(order); setBusy(null); lastNoteAt.current = Date.now(); return; }
-      if (!p.steps.length && marketOffline(q)) { setBusy(null); lastNoteAt.current = Date.now(); return; }
-      push({ role: 'moa', text: offlineReply(p, quotes, lang), plan: p.steps.length ? p : undefined, goal: q, offline: true, follow: [] });
+      setBusy(null);
+      await offlineAnswer(q);
     }
     setBusy(null);
     lastNoteAt.current = Date.now();
   };
+  /**
+   * Without the AI (off on this server, or not answering): the app's own readers, clearly marked. Every part of a
+   * request the readers can read is answered; an order becomes its card; a question about a coin is answered from the
+   * briefing's data rather than with a request for a goal.
+   */
+  const offlineAnswer = async (q: string) => {
+    const mine = mineNow();
+    const parts = readParts(q, mine.agents, about.current ?? undefined);
+    if (parts.some((p) => p.k !== 'other')) { answerParts(parts, mine); return; }
+    const p = parseIntent(q);
+    const order = parseOrder(q);
+    if (order) { await offlineOrder(order); return; }
+    if (!p.steps.length && marketOffline(q)) return;
+    push({ role: 'moa', text: offlineReply(p, quotes, lang), plan: p.steps.length ? p : undefined, goal: q, offline: true, follow: [] });
+  };
+  /** The weather card's numbers in words, for the model: what the app computed and its rule, so Moa can explain its own card. */
+  const skyFacts = (ws: Weather[]) => `[the weather card shown under this line, computed by the app from live HashKey candles and the HSKSwap pool: ${ws.map((w) => `${w.base} ${STRINGS.en.sky[w.sky][1]} (${STRINGS.en.sky[w.sky][2]}): 30-day move ${p1(w.m1)}, price vs its 50-day average ${p1(w.vsMa)}, RSI ${w.rsi.toFixed(0)}, daily range ×${w.volRatio.toFixed(2)} of a month ago${w.gap !== undefined ? `, HSKSwap vs Gate ${w.gap >= 0 ? '+' : ''}${(w.gap * 100).toFixed(2)}%` : ''}`).join('; ')}. The rule: stormy when the daily range is 1.8 times a month ago or more; rainy under the 50-day average or when HSKSwap is 0.3% or more above the exchange; sunny above it with HSKSwap not above the exchange and RSI under 70; else cloudy.]`;
   const stop = () => { abort.current?.abort(); setBusy(null); };
 
   // Watching: when a pool moves noticeably against Gate, Moa speaks up on its own.
@@ -703,7 +777,10 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
     if (inject.kind !== 'lp' && inject.kind !== 'note') onAttention();
   }, [inject]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { const el = feed.current; if (el && (notes.length || busy)) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); }, [notes, typing, busy]);
+  useEffect(() => { const el = feed.current; if (el && (notes.length || busy)) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); }, [notes, typing, busy, liveText]);
+  // While the AI works, the seconds go by on screen: a slow answer is visibly alive.
+  const working = busy !== null;
+  useEffect(() => { if (!working) return; const id = setInterval(() => setTick((x) => x + 1), 1000); return () => clearInterval(id); }, [working]);
   useEffect(() => { const el = input.current; if (!el) return; el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 140)}px`; }, [draft]);
   useEffect(() => {
     if (!busy) return;
@@ -718,12 +795,14 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
   const priceOf = (h: HiredAgent) => quotes.find((q) => q.asset === h.asset)?.pool;
   // My agents as they are on this draw: the card and the change cards in the feed follow the agents live.
   const mineLive = mineOf(hired, quotes, vault, now);
+  /** The orders waiting for the user's answer, oldest first: the tray above the input. */
+  const asks = hired.filter((h) => h.pending && h.log.some((e) => e.k === 'asked' && e.order.id === h.pending!.id)).sort((a, b) => a.pending!.at - b.pending!.at);
 
 
   return (
     <aside className="dock feed-dock" aria-label="Moa">
       <header className="feed-head">
-        <span className="feed-title"><span className={`moa-avatar${busy ? ' busy' : ''}`} aria-hidden><Spark size={13} /></span>Moa<span className={`ai-badge${aiDown ? ' down' : ''}`} data-tip={aiDown ? t.aiChatDown : level ? t.live : t.feedWatching}><span className="live-dot" /><span className="ai-long">{t.aiBadge}</span><span className="ai-short">{t.aiShort}</span></span></span>
+        <span className="feed-title"><span className={`moa-avatar${busy ? ' busy' : ''}`} aria-hidden><Spark size={13} /></span>Moa<span className={`ai-badge${aiMode === 'failing' ? ' down' : aiMode === 'off' ? ' off' : aiMode === 'unknown' ? ' wait' : ''}`} data-ai={aiMode} data-tip={aiMode === 'failing' ? t.aiChatDown : aiMode === 'off' ? t.r9aAiOffTip : aiMode === 'unknown' ? t.r9aAiChecking : level ? t.live : t.feedWatching}><span className="live-dot" /><span className="ai-long">{aiMode === 'off' ? t.r9aAiOff : t.aiBadge}</span><span className="ai-short">{aiMode === 'off' ? t.r9aAiOffShort : t.aiShort}</span></span></span>
         {level && (
           <div className="depth-switch has-pill" role="tablist" aria-label={t.depthLabel}>
             <SlidePill dep={level} />
@@ -742,7 +821,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
             {/* Messenger grouping: name and time only on the first of consecutive Moa lines. */}
             {(k === 0 || notes[k - 1].role !== 'moa' || n.at - notes[k - 1].at > 60_000) && <div className="note-meta"><span className="moa-avatar sm" aria-hidden><Spark size={9} /></span>Moa<time>{time(n.at, lang)}</time></div>}
             {n.text && <div className="note-text">{/\n/.test(n.text) ? <RichText text={n.text} /> : <Stream text={n.text} />}</div>}
-            {n.offline && <p className="note-offline">{t.offline}</p>}
+            {n.offline && <p className="note-offline">{aiMode === 'off' ? t.r9aOffNote : t.offline}</p>}
             {n.sky && <SkyCard level={n.sky.level} list={n.sky.list} />}
             {n.agent && (
               <AgentCard agent={n.agent.a} size="chat" actions={<>
@@ -792,11 +871,11 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
             {n.agx?.map((c, i) => <AgentChangeCard key={i} change={c} mine={mineLive} hired={hired} vault={vault} onApply={(x) => onChange?.(x) ?? 'gone'} />)}
             {n.change && vault && <VaultChangeCard change={n.change} vault={vault} onDone={() => onVaultChanged?.()} />}
             {n.proposals?.map((p) => <ProposalCard key={p.token} p={p} vault={vault} onDone={(x) => onExecuted([{ at: Date.now(), ok: x.ok, asset: x.request.asset, side: x.request.side, amount: x.request.amount, reason: x.reason, txHash: x.txHash, explorerUrl: x.explorerUrl, amountIn: x.amountIn, amountOut: x.amountOut, tokenIn: x.tokenIn, tokenOut: x.tokenOut }])} />)}
-            {n.plan && n.plan.steps.length > 0 && (
+            {n.plan && (n.plan.steps.length > 0 || n.plan.missing.length > 0) && (
               <div className="plan-mini">
                 <b>{t.planMini}</b>
-                <ol>{n.plan.steps.map((s, k) => <li key={k}>{describe(s, lang)}</li>)}</ol>
-                {n.plan.missing.length === 0
+                {n.plan.steps.length > 0 && <ol>{n.plan.steps.map((s, k) => <li key={k}>{describe(s, lang)}</li>)}</ol>}
+                {n.plan.missing.length === 0 && n.plan.steps.length > 0
                   ? <button className="btn-primary" onClick={() => onHire({ kind: 'custom', goal: n.goal ?? '', plan: n.plan! })}>{t.makeBot}</button>
                   : <p className="muted small">{t.planNeeds(n.plan.missing.join(', '))}</p>}
               </div>
@@ -815,8 +894,9 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
             {busy
               ? (
                 <div className="thoughts">
-                  <div className="thoughts-head"><span className="spark" aria-hidden /><span className="shimmer-text">{t.steps[busy[busy.length - 1]]}</span></div>
+                  <div className="thoughts-head"><span className="spark" aria-hidden /><span className="shimmer-text">{t.steps[busy[busy.length - 1]]}</span>{askedAt > 0 && Date.now() - askedAt >= 2000 && <span className="thoughts-time">{t.r9aElapsed(Math.floor((Date.now() - askedAt) / 1000))}</span>}</div>
                   {busy.length > 1 && <ol className="thoughts-steps">{busy.slice(0, -1).map((s) => <li key={s}>✓ {t.steps[s]}</li>)}</ol>}
+                  {liveText?.text && <p className="thoughts-live">{liveText.text}</p>}
                 </div>
               )
               : <span className="dots" aria-label={t.feedTyping}><i /><i /><i /></span>}
@@ -824,6 +904,21 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
         )}
       </div>
 
+      {asks.length > 0 && (
+        <section className={`feed-tray${trayOpen ? ' open' : ''}`} aria-label={t.r9aTray(asks.length)}>
+          <button type="button" className="tray-head" aria-expanded={trayOpen} onClick={() => setTrayOpen((o) => !o)}>
+            <span className="tray-dot" aria-hidden /><b>{t.r9aTray(asks.length)}</b><span className="tray-act">{trayOpen ? t.r9aTrayClose : t.r9aTrayOpen}</span>
+          </button>
+          {trayOpen && (
+            <div className="tray-list">
+              {asks.map((h) => (
+                <OrderCard key={h.pending!.id} h={h} orderId={h.pending!.id} sending={sending.has(h.pending!.id)} vault={vault}
+                  onApprove={() => onApprove(h.id, h.pending!.id)} onDecline={() => onDecline(h.id, h.pending!.id)} />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
       <div className="moa-glow" aria-hidden />
       <form className={`feed-composer${busy ? ' running' : ''}`} onSubmit={(e) => { e.preventDefault(); void ask(draft); }}>
         <textarea ref={input} rows={1} value={draft} onChange={(e) => { if (!draft) interrupt(); setDraft(e.target.value); }} placeholder={t.feedPlaceholder} aria-label={t.askMoa}
@@ -848,7 +943,7 @@ function AiReason({ ai }: { ai: NonNullable<Journal['entry']['decision']['ai']> 
   return (
     <div className="order-ai">
       <AiBadge sm />
-      <p><span>{t.aiReason}</span>{lang === 'ko' && ai.reasonKo ? ai.reasonKo : ai.reason}{ai.signals.length > 0 && <small>{t.aiSignals}: {ai.signals.map((s) => t.aiSig[s] ?? s).join(' · ')}</small>}</p>
+      <p><span>{t.aiReason}</span>{lang === 'ko' && ai.reasonKo ? ai.reasonKo : ai.reason}{ai.signals.length > 0 && <small>{t.aiSignals}: {ai.signals.map((s) => sigName(s, lang)).join(' · ')}</small>}</p>
     </div>
   );
 }

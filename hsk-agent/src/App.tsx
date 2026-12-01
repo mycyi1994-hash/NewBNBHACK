@@ -7,7 +7,7 @@
 //  - the runner below decides each hired agent's next order from its rule, and every order waits for the
 //    user's OK in Moa's conversation before it goes to the vault (which enforces its limits again)
 //  - pausing works from the bar without Moa or the AI
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { loadQuotes, type Quote } from './market.ts';
 import { useExecutions, useHired } from './store.ts';
 import { LangContext, STRINGS, initialLang, saveLang, useT, type Lang } from './i18n.ts';
@@ -42,7 +42,7 @@ import { hiredName } from './hiredText.ts';
 import { agentName } from './AgentCard.tsx';
 import { autoList, autoPut, autoRemove, sendAgentTrade } from './moaClient.ts';
 import type { VaultInfo } from './parts.tsx';
-import { ToastProvider, useToast } from './ui.tsx';
+import { Modal, ToastProvider, useToast } from './ui.tsx';
 import { SharedLink } from './Shared.tsx';
 import { countHire, scoreHired } from './shareClient.ts';
 import { linkedId } from './share.ts';
@@ -51,9 +51,11 @@ import Trust from './Trust.tsx';
 import { flyTo, go as move } from './motion.tsx';
 import CexConnect from './CexConnect.tsx';
 
-type View = 'trade' | 'agents' | 'build' | 'mine' | 'vault' | 'trust';
-/** Pages opened by address: ?vault=0x… (any vault, read only; ?vault alone lists them) and ?trust (fees and risks). */
-const urlView = (): View | null => { const q = new URLSearchParams(window.location.search); return q.has('vault') ? 'vault' : q.has('trust') ? 'trust' : null; };
+import { SHOWCASE_VAULT, urlFor, viewAt, type View } from './routes.ts';
+import './shell.css';
+
+/** The screen the address names: ?vault=0x… (any vault, read only; ?vault alone lists them), ?trust, or #market and the others (src/routes.ts). */
+const urlView = (): View | null => viewAt(window.location.search, window.location.hash);
 const NARROW = '(max-width: 1180px)';
 
 function useQuotes() {
@@ -115,7 +117,7 @@ function useNow(ms: number) {
 
 /* ---------- shell ---------- */
 
-function Sidebar({ view, go, hired, vault, onOpenHired }: { view: View; go: (v: View) => void; hired: HiredAgent[]; vault: VaultInfo | null; onOpenHired: (id: string) => void }) {
+function Sidebar({ view, go, hired, vault, onOpenHired, onVault }: { view: View; go: (v: View) => void; hired: HiredAgent[]; vault: VaultInfo | null; onOpenHired: (id: string) => void; onVault: () => void }) {
   const { t, lang, setLang } = useT();
   const item = (label: string, v: View, icon: IconName, more?: 'chevron' | 'down') => (
     <button className={`nav-item${view === v ? ' active' : ''}`} onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} data-tip={label} data-fly={v}>
@@ -142,7 +144,7 @@ function Sidebar({ view, go, hired, vault, onOpenHired }: { view: View; go: (v: 
           <span className="nav-icon"><Icon name="info" size={18} /></span>
           <span className="nav-text">{t.navTrust}</span>
         </button>
-        <VaultMini vault={vault} />
+        <VaultMini vault={vault} onOpen={onVault} active={view === 'vault'} />
         <button className="nav-item" onClick={() => setLang(lang === 'en' ? 'ko' : 'en')} data-tip={t.langLabel}>
           <span className="nav-icon"><Icon name="globe" size={18} /></span>
           <span className="nav-text">{t.langLabel}</span>
@@ -152,18 +154,23 @@ function Sidebar({ view, go, hired, vault, onOpenHired }: { view: View; go: (v: 
   );
 }
 
-function TabBar({ view, go, count, asks, onMoa }: { view: View; go: (v: View) => void; count: number; asks: number; onMoa: () => void }) {
+function TabBar({ view, go, count, asks, onMoa, onMore }: { view: View; go: (v: View) => void; count: number; asks: number; onMoa: () => void; onMore: () => void }) {
   const { t } = useT();
   const tab = (label: string, v: View, icon: IconName, badge?: number) => (
     <button className={`tab${view === v ? ' on' : ''}`} onClick={() => go(v)} aria-current={view === v ? 'page' : undefined} data-fly={v}>
       <span className="tab-icon"><Icon name={icon} /></span>{label}{badge ? <span className="nav-badge">{badge}</span> : null}
     </button>
   );
+  // "More" holds what the sidebar has and the tab bar has no room for: make an agent, fees and risks, the vault, the language.
+  const more = view === 'build' || view === 'trust' || view === 'vault';
   return (
     <nav className="tabbar" aria-label="Main">
       {tab(t.navTrade, 'trade', 'chart')}
       {tab(t.navAgents, 'agents', 'market')}
       {tab(t.navMine, 'mine', 'bot', count)}
+      <button className={`tab tab-more${more ? ' on' : ''}`} onClick={onMore} aria-haspopup="dialog" data-tab="more">
+        <span className="tab-icon"><Icon name="menu" /></span>{t.navMore}
+      </button>
       <button className="tab" onClick={onMoa} aria-label={t.openMoa}>
         <span className="tab-icon"><span className="orb sm" /></span>{t.navMoa}{asks ? <span className="nav-badge ask">{asks}</span> : null}
       </button>
@@ -171,13 +178,48 @@ function TabBar({ view, go, count, asks, onMoa }: { view: View; go: (v: View) =>
   );
 }
 
-function Topbar({ title, vault, onMenu, onReload, onRetryVault }: { title: string; vault: VaultInfo | null; onMenu: () => void; onReload: () => void; onRetryVault: () => void }) {
+/** The phone's "More" sheet: the sidebar's other doors. */
+function MoreSheet({ vault, onGo, onVault, onClose }: { vault: VaultInfo | null; onGo: (v: View) => void; onVault: () => void; onClose: () => void }) {
+  const { t, lang, setLang } = useT();
+  const row = (icon: IconName, label: string, act: () => void, sub?: string) => (
+    <li><button type="button" className="more-row" onClick={() => { onClose(); act(); }}><span className="more-ic" aria-hidden><Icon name={icon} size={18} /></span><span className="more-text"><b>{label}</b>{sub && <small>{sub}</small>}</span><Icon name="chevron" size={16} /></button></li>
+  );
+  return (
+    <Modal title={t.moreTitle} onClose={onClose} actions={<button className="btn-text" onClick={onClose}>{t.close}</button>}>
+      <ul className="more-list">
+        {row('plus', t.navBuild, () => onGo('build'))}
+        {row('info', t.navTrust, () => onGo('trust'))}
+        {row('shield', vault?.configured ? t.moreVaultMine : t.moreVault, onVault, vault?.configured ? undefined : t.promiseVault)}
+      </ul>
+      <div className="more-lang" role="group" aria-label={t.moreLang}>
+        <span><Icon name="globe" size={16} />{t.moreLang}</span>
+        <span className="seg">
+          <button type="button" className={lang === 'ko' ? 'on' : ''} aria-pressed={lang === 'ko'} onClick={() => setLang('ko')}>한국어</button>
+          <button type="button" className={lang === 'en' ? 'on' : ''} aria-pressed={lang === 'en'} onClick={() => setLang('en')}>English</button>
+        </span>
+      </div>
+    </Modal>
+  );
+}
+
+/** What Moa does, in one line, where the trade screen begins; and the door to a real vault to look inside and test. */
+function PromiseLine({ onVault, className = '' }: { onVault: () => void; className?: string }) {
+  const { t } = useT();
+  return (
+    <p className={`promise ${className}`}>
+      <span className="promise-text">{t.promise}</span>
+      <button type="button" className="promise-vault" onClick={onVault}><Icon name="shield" size={13} />{t.promiseVault}</button>
+    </p>
+  );
+}
+
+function Topbar({ title, lead, vault, onMenu, onReload, onRetryVault }: { title: string; lead?: ReactNode; vault: VaultInfo | null; onMenu: () => void; onReload: () => void; onRetryVault: () => void }) {
   return (
     <header className="topbar">
       <div className="topbar-title">
         <button className="menu-btn desktop-only" onClick={onMenu} aria-label="Menu"><Icon name="menuFold" size={18} /></button>
         <span className="brand mobile-only"><span className="orb sm" aria-hidden /> moa</span>
-        <span className="desktop-only">{title}</span>
+        {lead ?? <span className="desktop-only">{title}</span>}
       </div>
       <div className="topbar-right">
         <AccountButton vault={vault} onReload={onReload} onRetryVault={onRetryVault} />
@@ -228,7 +270,7 @@ function Shell() {
   const [marketAsk, setMarketAsk] = useState<MoreRequest | null>(null);
   // A share link (/?agent=<id>) opens that shared agent's card over whatever screen is first.
   const [linked, setLinked] = useState<string | null>(() => linkedId(window.location.search));
-  const closeLink = () => { setLinked(null); try { window.history.replaceState(null, '', window.location.pathname); } catch { /* the address stays */ } };
+  const closeLink = () => { setLinked(null); try { window.history.replaceState(null, '', window.location.pathname + window.location.hash); } catch { /* the address stays */ } };
   // The liquidity studio's plan: the HSKSwap screen edits it, Moa fills it from the conversation. Null when closed.
   const [lp, setLp] = useState<LpPlan | null>(null);
   const [moaOpen, setMoaOpen] = useState(false);
@@ -238,17 +280,70 @@ function Shell() {
   const hiredRef = useRef(hired); hiredRef.current = hired;
   const vaultRef = useRef(vault); vaultRef.current = vault;
 
+  /**
+   * The market's "자세히" opened one agent on the trade screen: the market stays mounted (hidden) with its tab, filters
+   * and list, and its scroll is kept, until the person goes back to it (✕ on that agent, or the browser's Back) or
+   * goes somewhere else. `pushed`: this app put the trade screen's entry on the history, so Back returns to the market.
+   */
+  const [back, setBack] = useState<{ id: string; y: number; pushed: boolean } | null>(null);
+  const backRef = useRef(back); backRef.current = back;
+  const [moreOpen, setMoreOpen] = useState(false);
+  /** Changes when the address changes the page on screen without changing the screen (one vault to another). */
+  const [, setAddrN] = useState(0);
+
   // Leaving the trade screen forgets its market, so coming back never reports the one from the visit before.
-  const go = (v: View) => {
+  // Every move is a step in the browser's history (#trade, #market, #mine, #build, ?vault=…), so Back and Forward move
+  // between screens and a reload lands on the screen that was open. `from: 'pop'` is the browser moving: nothing is pushed.
+  const go = (v: View, how: { vault?: string; from?: 'pop'; keepBack?: boolean } = {}) => {
     if (v !== 'trade') setTradeCtx({ label: '' });
     // The market opens plain unless "더 보러가기" asks for a horizon and coin right after this (onMore).
     if (v === 'agents') setMarketAsk(null);
-    // Leaving a page opened by address drops the address, so a reload lands where the user is.
-    if (urlView() && v !== urlView()) { try { window.history.replaceState(null, '', window.location.pathname); } catch { /* the address stays */ } }
+    let pushed = false;
+    if (how.from !== 'pop') {
+      const url = urlFor(v, window.location, how.vault);
+      if (url !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+        try { window.history.pushState({ moa: v }, '', url); pushed = true; } catch { /* the address stays */ }
+      }
+    }
+    // Back on the market that opened an agent: it is still there as it was left, at the same scroll.
+    const was = backRef.current;
+    const y = v === 'agents' && was ? was.y : 0;
+    if (!how.keepBack && was && v !== 'trade') setBack(null);
+    setAddrN((n) => n + 1);
     // The screens cross-fade briefly (motion.tsx); going to the screen already open is not a move.
-    if (v === view) { window.scrollTo(0, 0); return; }
-    move(() => { setView(v); window.scrollTo(0, 0); }, { scope: 'screen' });
+    restoreY.current = y > 0 ? y : null;
+    if (v === view) { window.scrollTo(0, y); return pushed; }
+    move(() => { setView(v); window.scrollTo(0, y); }, { scope: 'screen' });
+    return pushed;
   };
+  const goRef = useRef(go); goRef.current = go;
+  // Back on the market at the scroll it was left at: applied once the market is on screen again, over the next frames
+  // (the screen change runs through a view transition, and the page is only that tall once the market is laid out).
+  const restoreY = useRef<number | null>(null);
+  useEffect(() => {
+    const y = restoreY.current;
+    if (y === null || view !== 'agents') return;
+    restoreY.current = null;
+    let n = 0, raf = 0, held = 0;
+    const put = () => {
+      if (Math.abs(window.scrollY - y) > 1) { window.scrollTo(0, y); held = 0; } else held++;
+      if (++n < 40 && held < 6) raf = requestAnimationFrame(put);
+    };
+    put();
+    // A scroll by the person ends it at once.
+    const stop = () => cancelAnimationFrame(raf);
+    window.addEventListener('wheel', stop, { passive: true, once: true });
+    window.addEventListener('touchstart', stop, { passive: true, once: true });
+    return () => { cancelAnimationFrame(raf); window.removeEventListener('wheel', stop); window.removeEventListener('touchstart', stop); };
+  }, [view]);
+  // The browser's Back and Forward: the screen the address names now.
+  useEffect(() => {
+    const pop = () => goRef.current(urlView() ?? 'trade', { from: 'pop' });
+    window.addEventListener('popstate', pop);
+    return () => window.removeEventListener('popstate', pop);
+  }, []);
+  /** The sidebar's vault: one's own vault page when logged in with one, else the real vault Moa's agent trades from. */
+  const openVault = () => go('vault', { vault: vault?.configured && vault.vault ? vault.vault : SHOWCASE_VAULT });
   // The agent market opened from elsewhere on a tab, with a filter (`openMarket` in src/marketStart.ts).
   const marketStart = useMarketStart(() => go('agents'));
   const tell = (x: MoaAsk) => setInject({ ...x, n: ++injectN.current });
@@ -293,6 +388,8 @@ function Shell() {
     return agentSignal(a, h);
   };
   const maxTradeUsd = vault?.configured && vault.maxTradeUsdt ? Number(vault.maxTradeUsdt) : undefined;
+  // What is left of the vault's daily limit: an agent filling its budget asks no slice the vault would refuse for it.
+  const dayLeftUsd = vault?.configured && vault.remainingTodayUsdt !== undefined ? Number(vault.remainingTodayUsdt) : undefined;
 
   // The runner: while the app is open, each hired agent's rule decides its next order. Orders only wait for an answer.
   useEffect(() => {
@@ -301,7 +398,7 @@ function Shell() {
       if (h.mode === 'auto' || h.venue === 'cex') continue;   // the server runs these, app open or not (an exchange agent is never run from here: this loop asks the vault)
       const s = signalOf(h);
       if (!s) continue;
-      const d = decide(h, s, at, { maxTradeUsd });
+      const d = decide(h, s, at, { maxTradeUsd, dayLeftUsd });
       if (d.type === 'order') {
         const order = { ...d.order, id: newId(), at };
         update(h.id, (x) => (x.pending || x.paused ? x : { ...x, pending: order, declined: undefined, log: [...x.log, { at, k: 'asked', order }] }));
@@ -313,7 +410,7 @@ function Shell() {
         update(h.id, (x) => ({ ...x, declined: undefined }));
       }
     }
-  }, [hired, agents, extra, quotes, now, maxTradeUsd]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [hired, agents, extra, quotes, now, maxTradeUsd, dayLeftUsd]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The user said yes: send this one order to the vault and record exactly what came back. */
   const approve = async (id: string, orderId: string) => {
@@ -369,14 +466,16 @@ function Shell() {
     void autoPut(h).then((r) => {
       if (r.ok) return;
       // An exchange agent cannot fall back to asking (asking is for vault orders): it is paused, and says so.
-      if (h.venue === 'cex') { update(h.id, (x) => (x.paused ? x : { ...x, paused: true, log: [...x.log, { at: Date.now(), k: 'paused' }] })); toast(t.cwAutoFailed); return; }
+      if (h.venue === 'cex') { update(h.id, (x) => (x.paused ? x : { ...x, paused: true, log: [...x.log, { at: Date.now(), k: 'paused' }] })); toast(t.cwAutoFailed, 'info'); return; }
       update(h.id, (x) => ({ ...x, mode: 'ask' }));
-      toast(r.why === 'noVault' || r.why === 'login' ? t.hsAutoLogin : t.autoFailed);
+      toast(r.why === 'noVault' || r.why === 'login' ? t.hsAutoLogin : t.autoFailed, 'info');
     });
   };
   const autoOf = (id: string) => { const h = hiredRef.current.find((x) => x.id === id); return h?.mode === 'auto' ? h : undefined; };
-  const pause = (id: string) => { const a = autoOf(id); pauseLocal(id); if (a) pushAuto({ ...a, paused: true }); };
-  const resume = (id: string) => { const a = autoOf(id); resumeLocal(id); if (a) pushAuto({ ...a, paused: false }); };
+  // Every change of state says so in one toast (pause, resume, new amounts, a hire), the same pattern everywhere.
+  const nameOf = (id: string) => { const h = hiredRef.current.find((x) => x.id === id); return h ? hiredName(t, h) : ''; };
+  const pause = (id: string) => { const a = autoOf(id), was = hiredRef.current.find((x) => x.id === id); pauseLocal(id); if (a) pushAuto({ ...a, paused: true }); if (was && !was.paused) toast(t.tsPaused(nameOf(id))); };
+  const resume = (id: string) => { const a = autoOf(id), was = hiredRef.current.find((x) => x.id === id); resumeLocal(id); if (a) pushAuto({ ...a, paused: false }); if (was?.paused) toast(t.tsResumed(nameOf(id))); };
   const removeHired = (id: string) => { if (autoOf(id)) void autoRemove(id); remove(id); };
   const token = session?.token;
   useEffect(() => {
@@ -410,11 +509,18 @@ function Shell() {
     const mode = choice.mode;
     const from = { perBuyUsd: hired.perBuyUsd, budgetUsd: hired.budgetUsd };
     const was = hired.mode;
-    update(hired.id, (x) => ({ ...x, ...v, mode, pending: mode === 'auto' ? undefined : x.pending, log: [...x.log, { at, k: 'changed', from, to: v }] }));
+    // An order still waiting for an answer was sized on the old amounts: it is dropped (and the agent asks again on the
+    // new ones at its next look), never left asking for a buy the new budget does not allow.
+    const resized = v.perBuyUsd !== from.perBuyUsd || v.budgetUsd !== from.budgetUsd;
+    update(hired.id, (x) => {
+      const drop = x.pending && !sendingRef.current.has(x.pending.id) && (mode === 'auto' || resized) ? x.pending : undefined;
+      return { ...x, ...v, mode, pending: drop ? undefined : x.pending, log: [...x.log, ...(drop ? [{ at, k: 'expired' as const, orderId: drop.id }] : []), { at, k: 'changed', from, to: v }] };
+    });
     if (mode === 'auto') pushAuto({ ...hired, ...v, mode, pending: undefined });
     // Back to asking: the server lets go of it, and what it did there comes home with it.
     else if (was === 'auto') void autoRemove(hired.id).then((last) => { if (last) update(last.id, (x) => ({ ...last, ...v, mode: 'ask', paused: x.paused })); });
     tell({ kind: 'hired', hiredId: hired.id, changed: { from, to: v } });
+    toast(t.tsChanged(hiredName(t, hired)));
   };
   /** How often a plan made in the chat buys. Market agents have no such setting (chatAgents.ts refuses it for them). */
   const setPace = (hired: HiredAgent, every: Every) => {
@@ -496,7 +602,7 @@ function Shell() {
   };
   /** The hire sheet closed without a yes. In the middle of a mix, the parts not hired yet are let go, and it says how far it got. */
   const closeSheet = () => {
-    if (queue) { toast(t.cbStopped(queue.of - queue.rest.length - 1, queue.of)); setQueue(null); }
+    if (queue) { toast(t.cbStopped(queue.of - queue.rest.length - 1, queue.of), 'info'); setQueue(null); }
     setSheet(null);
   };
 
@@ -539,25 +645,39 @@ function Shell() {
   const title = { trade: t.navTrade, agents: t.agTitle, build: t.navBuild, mine: t.mineTitle, vault: t.vvTitle, trust: t.trTitle }[view];
   const askMoaAbout = (a: Agent) => tell({ kind: 'agent', agent: a });
   // "See the backtest" from Moa's card or the agent market: the trade screen opens that agent on its own chart.
-  const openBacktest = (a: Agent) => { setShow({ agent: a, n: ++showN.current }); go('trade'); if (window.matchMedia(NARROW).matches) setMoaOpen(false); };
+  const openBacktest = (a: Agent) => {
+    setShow({ agent: a, n: ++showN.current });
+    // From the market: it stays as it is, and closing this agent goes back to it (with the browser's Back when this
+    // app put the step on the history).
+    const fromMarket = view === 'agents', y = window.scrollY;
+    const pushed = go('trade', { keepBack: true });
+    setBack(fromMarket ? { id: a.id, y, pushed } : null);
+    if (window.matchMedia(NARROW).matches) setMoaOpen(false);
+  };
+  const backToMarket = () => { if (back?.pushed) window.history.back(); else go('agents'); };
 
   return (
     <RemoveProvider hired={hired} onRemove={removeHired}>
     <CexStartProvider onHire={(a) => setSheet({ kind: 'agent', agent: a })} onCombo={setCombo} onStartOnExchange={(req) => setSheet({ kind: 'agent', agent: req.agent, venue: req.venue })}>
     <BoardLinksProvider value={board}>
     <div className={`app${moaOpen ? ' moa-open' : ''}${navMini ? ' nav-mini' : ''}`}>
-      <Sidebar view={view} go={go} hired={hired} vault={vault} onOpenHired={(id) => tell({ kind: 'status', hiredId: id })} />
+      <Sidebar view={view} go={go} hired={hired} vault={vault} onOpenHired={(id) => tell({ kind: 'status', hiredId: id })} onVault={openVault} />
       {/* data-market-ask: what "더 보러가기" asked the market to open on (side:coin:horizon), while the market is on screen. */}
       <main className="main" data-market-ask={view === 'agents' && marketAsk ? `${marketAsk.side}:${marketAsk.coin}:${marketAsk.horizon}` : undefined}>
-        <Topbar title={title} vault={vault} onMenu={() => setNavMini((v) => !v)} onReload={reloadVault} onRetryVault={retryVault} />
+        <Topbar title={title} lead={view === 'trade' ? <PromiseLine onVault={openVault} className="desktop-only" /> : undefined} vault={vault} onMenu={() => setNavMini((v) => !v)} onReload={reloadVault} onRetryVault={retryVault} />
+        {view === 'trade' && <PromiseLine onVault={openVault} className="mobile-only promise-phone" />}
         {/* On the trade screen the agents have their own tab under the chart, with the numbers; elsewhere, the bar. */}
         {view !== 'trade' && <MyAgentsBar hired={hired} quotes={quotes} now={now} sending={sending}
           onOpen={(id) => tell({ kind: 'status', hiredId: id })} onPause={pause} onResume={resume} />}
         {view === 'trade' && <Trade quotes={quotes} show={show} hired={hired} focus={fillFocus} lp={{ plan: lp, setPlan: openLp, vault, say: (text) => tell({ kind: 'note', text }) }}
-          mine={{ count: hired.length, asks, node: <MineDock hired={hired} quotes={quotes} vault={vault} vaultFailed={vaultFailed} now={now} sending={sending} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onEdit={(id) => { const h = hired.find((x) => x.id === id); if (h) setSheet({ kind: 'edit', hired: h }); }} onPause={pause} onResume={resume} onChart={openFill} onAll={() => go('mine')} onReloadVault={reloadVault} /> }} onContext={setTradeCtx} onAsk={askMoaAbout} onBuild={(coin) => openBuilder({ coin })} onHire={(a) => setSheet({ kind: 'agent', agent: a })} />}
-        {view === 'agents' && <Agents agents={agents} at={agentsAt} failed={agentsFailed && !agents} onRetry={() => setAgentsTry((n) => n + 1)} onHire={(a) => setSheet({ kind: 'agent', agent: a })} onOpen={openBacktest} onRecommend={() => tell({ kind: 'recommend' })} onBuild={() => openBuilder({})}
-          {...marketStart} onArbitrage={() => go('trade')} />}
-        {view === 'build' && <Builder draft={build} onOpen={openBacktest} />}
+          mine={{ count: hired.length, asks, node: <MineDock hired={hired} quotes={quotes} vault={vault} vaultFailed={vaultFailed} now={now} sending={sending} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onEdit={(id) => { const h = hired.find((x) => x.id === id); if (h) setSheet({ kind: 'edit', hired: h }); }} onPause={pause} onResume={resume} onChart={openFill} onAll={() => go('mine')} onReloadVault={reloadVault} /> }} onContext={setTradeCtx} onAsk={askMoaAbout} onBuild={(coin) => openBuilder({ coin })} onHire={(a) => setSheet({ kind: 'agent', agent: a })}
+          back={back ? { id: back.id, go: backToMarket } : undefined} />}
+        {/* While an agent the market opened is on the trade screen, the market stays mounted out of sight, as it was left. */}
+        {(view === 'agents' || back) && <div className="screen-keep" hidden={view !== 'agents'}>
+          <Agents agents={agents} at={agentsAt} failed={agentsFailed && !agents} onRetry={() => setAgentsTry((n) => n + 1)} onHire={(a) => setSheet({ kind: 'agent', agent: a })} onOpen={openBacktest} onRecommend={() => tell({ kind: 'recommend' })} onBuild={() => openBuilder({})}
+            {...marketStart} onArbitrage={() => go('trade')} />
+        </div>}
+        {view === 'build' && <Builder draft={build} onOpen={openBacktest} onHire={(a) => setSheet({ kind: 'agent', agent: a })} />}
         {view === 'vault' && <VaultView address={new URLSearchParams(window.location.search).get('vault')} quotes={quotes} />}
         {view === 'trust' && <Trust quotes={quotes} />}
         {view === 'mine' && (
@@ -582,7 +702,8 @@ function Shell() {
           <span className="orb sm breathe" aria-hidden /> Moa{asks ? <span className="nav-badge ask">{asks}</span> : null}
         </button>
       )}
-      <TabBar view={view} go={go} count={hired.length} asks={asks} onMoa={() => setMoaOpen((v) => !v)} />
+      <TabBar view={view} go={go} count={hired.length} asks={asks} onMoa={() => setMoaOpen((v) => !v)} onMore={() => { setMoaOpen(false); setMoreOpen(true); }} />
+      {moreOpen && <MoreSheet vault={vault} onGo={(v) => go(v)} onVault={openVault} onClose={() => setMoreOpen(false)} />}
       {linked && !sheet && <SharedLink id={linked} onClose={closeLink} onOpen={(a) => { closeLink(); openBacktest(a); }} onHire={(a) => { closeLink(); setSheet({ kind: 'agent', agent: a }); }} />}
       {sheet && <HireSheet key={sheet.kind === 'agent' ? `${sheet.agent.id}${sheet.venue ?? ''}` : sheet.kind} target={sheet} vault={vault} onClose={closeSheet} onConfirm={confirmSheet} onReloadVault={reloadVault} />}
       {combo && !sheet && <ComboSheet parts={combo} vault={vault} onClose={() => setCombo(null)} onConfirm={hireCombo} onOneByOne={hireComboOneByOne} />}

@@ -113,6 +113,8 @@ export function AgentChangeCard({ change, mine, hired, vault, onApply }: {
       ) : (
         <ul className="agx-notes">
           {r.notes.map((n) => (n === 'keepsCoins' || n === 'autoStops' ? null : <li key={n}>{n === 'spentOver' ? t.caNote.spentOver(money(agentOf(change.agent)?.spentUsd ?? 0)) : t.caNote[n]}</li>))}
+          {/* The order waiting for an answer was sized on the old amounts: saving drops it (App.tsx applyEdit). */}
+          {act === 'amounts' && h?.pending && <li>{t.r9aAskRedo}</li>}
           <li>{wallet ? t.caWallet : mine.demo ? t.caDemoBody : t.caNoTrade}</li>
         </ul>
       ))}

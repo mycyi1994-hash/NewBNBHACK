@@ -110,3 +110,18 @@ test('what the chat is told about funding: the rate now, the average of the sett
     assert.ok(none.perpetuals.every((p) => 'unavailable' in p), 'nothing read: said so for each coin');
   } finally { globalThis.fetch = real; cex.clearFunding(); }
 });
+
+test('the funding card\'s break-even: the pool round trip at the amount ÷ the funding per day; never when funding costs', async () => {
+  const { breakEvenDays } = await import('./carry.ts');
+  const { poolOnly, roundTripCost } = await import('./fills.ts');
+  // A full-range pool with 40,000 USDT a side (as in spread.test.ts).
+  const depth = { sqrtPrice: 2, tick: 13_863, liquidity: 40_000e6 / 2, ticks: [] };
+  const c = carryOf(flat(100, 0.0001))!;   // 0.03% a day
+  const be = breakEvenDays(c, depth, 1000)!;
+  near(be.cost, roundTripCost(poolOnly(depth, 1000), 1000));
+  near(be.days, be.cost / 0.0003, 1e-9);
+  assert.ok(be.days > 150 && be.days < 220, `about half a year on a $40k pool: ${be.days}`);
+  assert.equal(breakEvenDays(carryOf(flat(10, -0.0001))!, depth, 1000), null, 'a negative average is a cost: no break-even');
+  assert.equal(breakEvenDays(carryOf(flat(10, 0))!, depth, 1000), null);
+  assert.equal(breakEvenDays(c, { ...depth, liquidity: 1, ticks: [] }, 1e9), undefined, 'a pool that cannot carry the size: not known');
+});

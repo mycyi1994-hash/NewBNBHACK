@@ -5,11 +5,14 @@ import { useEffect, useState } from 'react';
 import { useT } from './i18n.ts';
 import type { Quote } from './market.ts';
 import { Icon } from './Icons.tsx';
-import { CopyAddress, StateBox } from './ui.tsx';
+import { CopyButton, StateBox } from './ui.tsx';
 import RunnerPanel from './RunnerPanel.tsx';
 import VaultProbe from './VaultProbe.tsx';
 import ReadStamp from './ReadStamp.tsx';
 import { useHired } from './store.ts';
+import { agentName } from './AgentCard.tsx';
+import { knownRule, readNote, shortHash, type ReadNote } from './vaultNote.ts';
+import type { Strings } from './i18n.ts';
 import { asVault, EXPLORER, listVaults, readVault, vaultHistory, vaultLink, type VaultEvent, type VaultListing, type VaultSnapshot } from './vaultRead.ts';
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -99,12 +102,12 @@ function OneVault({ address, quotes }: { address: `0x${string}`; quotes: Quote[]
       <section className="vv-card vv-top">
         <div className="vv-id">
           <span className="vv-ic" aria-hidden><Icon name="shield" size={20} /></span>
+          {/* the address once, with its copy button beside it (not printed a second time in the button) */}
           <span>
-            <b className="vv-mono">{short(address)}</b>
+            <b className="vv-mono" title={address}>{short(address)}<CopyButton text={address} label={t.copyAddress} done={t.addressCopied} /></b>
             <small>{snap ? `${t.vvVersion(snap.version)} · ${t.vvOwner} ${short(snap.owner)}` : '…'}</small>
           </span>
           <span className="vv-links">
-            <CopyAddress value={address} label={t.copyAddress} done={t.addressCopied} />
             <a href={addrLink(address)} target="_blank" rel="noreferrer">{t.vcExplorer} ↗</a>
           </span>
         </div>
@@ -166,14 +169,29 @@ function OneVault({ address, quotes }: { address: `0x${string}`; quotes: Quote[]
   );
 }
 
+/**
+ * A trade's note in the reader's words: "BTC 든든 바구니 · 비중 67%로 맞춤 · 자동". Undefined when the note is not one
+ * the runner writes (then the caller shows its text). The decision record's hash is shown apart, short and linked.
+ */
+function noteLine(t: Strings, n: ReadNote): string | undefined {
+  if (!n.agent || !n.why) return undefined;
+  const rule = knownRule(n.agent.rule, t.agNick);
+  const who = rule ? agentName(t, { base: n.agent.base, rule }) : `${n.agent.base} ${n.agent.rule}`;
+  const w = t.vvNoteWhy, y = n.why;
+  const why = y.k === 'weight' ? w.weight(y.pct) : y.k === 'daily' ? w.daily(y.mult) : y.k === 'stop' ? w.stop(y.pct) : y.k === 'take' ? w.take(y.pct) : w[y.k];
+  return [who, why, n.mode ? t.vvNoteMode[n.mode] : ''].filter(Boolean).join(' · ');
+}
+
 function EventRow({ e }: { e: VaultEvent }) {
   const { t } = useT();
   let icon: 'plus' | 'trend' | 'dip' | 'stop' | 'shield' | 'pause' | 'play' | 'bot' | 'coin' = 'shield', title = '', detail = '', cls = '';
+  let note: ReadNote | undefined;
   switch (e.k) {
     case 'trade':
       icon = e.side === 'buy' ? 'trend' : 'dip'; cls = e.side;
       title = e.side === 'buy' ? t.vvBuy(qty(e.qty), e.symbol, usd(e.usdt)) : t.vvSell(qty(e.qty), e.symbol, usd(e.usdt));
-      detail = e.agent ? t.vvByAgent(e.agent.name, e.agent.why, e.agent.auto) : e.note;
+      note = readNote(e.note);
+      detail = noteLine(t, note) ?? (e.agent ? t.vvByAgent(e.agent.name, e.agent.why, e.agent.auto) : note.text ?? '');
       break;
     case 'stopOut': icon = 'stop'; cls = 'sell'; title = t.vvStopOut(qty(e.qty), e.symbol, usd(e.usdt)); break;
     case 'deposit': icon = 'plus'; title = t.vvDeposit(qty(e.amount), e.symbol); break;
@@ -187,7 +205,7 @@ function EventRow({ e }: { e: VaultEvent }) {
   return (
     <li className={`vv-ev ${e.k} ${cls}`}>
       <span className="vv-ev-ic" aria-hidden><Icon name={icon} size={16} /></span>
-      <span className="vv-ev-main"><b>{title}</b>{detail && <small>{detail}</small>}</span>
+      <span className="vv-ev-main"><b>{title}</b>{(detail || note?.hash) && <small>{detail}{note?.hash && <>{detail && ' · '}<a className="vv-hash" href={txLink(e.tx)} target="_blank" rel="noreferrer" title={t.vvNoteHash(note.hash)} aria-label={t.vvNoteHash(note.hash)}>{shortHash(note.hash)}</a></>}</small>}</span>
       <time>{when(e.at)}</time>
       <a href={txLink(e.tx)} target="_blank" rel="noreferrer">{t.viewTx} ↗</a>
     </li>

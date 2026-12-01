@@ -2,28 +2,34 @@
 // model it was scored with) in one request instead of ~200 chain reads and ~25 candle requests of its own.
 // Each set is refreshed every few minutes in the background and written to disk, so a restarted server answers at
 // once with the last list and says how old it is. A set nobody has asked for yet is computed on its first request.
+// A set is never published scored without the pool's depth (price impact): the loader waits for the pool read and,
+// when there is no depth to be had, publishes nothing and the last set (with the fill model it was scored with,
+// kept on disk and seeded at start) stays.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as cex from '../src/cex.ts';
-import { collectAgents, fillModelFor, isRunnable, positionAgents, seedFillModel, RUNNABLE, SIGNAL_MARKETS, type Agent } from '../src/agents.ts';
+import { collectAgents, isRunnable, positionAgents, seedFillModel, settledFillModel, RUNNABLE, SIGNAL_MARKETS, type Agent } from '../src/agents.ts';
 import { pack, type AgentSet } from '../src/agentWire.ts';
-import type { FillModel } from '../src/fills.ts';
+import { usableFill, type FillModel } from '../src/fills.ts';
 
 export const AGENTS_EVERY_MS = 5 * 60_000;
 /** A key is a market's position agents (`m:BTCUSDT-PERPETUAL`) or a coin's collect agents (`c:BTC`). */
 export type SetKey = `m:${string}` | `c:${string}`;
 export type Loader = (key: SetKey) => Promise<{ agents: Agent[]; fills: Record<string, FillModel> }>;
 
-/** The real loader: the same scoring code the browser runs, with the pool read once here. */
+/** The market whose pool a coin's DCA buys are costed on (the coin's perpetual, else its spot pair). */
+const marketOf = (asset: string) => cex.MARKETS.find((x) => x.base === asset && x.kind === 'perp') ?? cex.MARKETS.find((x) => x.base === asset);
+/**
+ * The real loader: the same scoring code the browser runs, with the pool read once here and waited for. Throws (so
+ * nothing is published) when the pool's depth cannot be had for a coin that has a pool.
+ */
 export const liveLoader: Loader = async (key) => {
-  if (key.startsWith('c:')) {
-    const asset = key.slice(2);
-    if (!isRunnable(asset)) throw new Error(`no collect agents for ${asset}`);
-    return { agents: await collectAgents(asset), fills: {} };
-  }
-  const m = cex.MARKETS.find((x) => x.symbol === key.slice(2));
+  const m = key.startsWith('c:') ? marketOf(key.slice(2)) : cex.MARKETS.find((x) => x.symbol === key.slice(2));
+  if (key.startsWith('c:') && !isRunnable(key.slice(2))) throw new Error(`no collect agents for ${key.slice(2)}`);
   if (!m) throw new Error(`unknown market ${key.slice(2)}`);
-  const [agents, model] = await Promise.all([positionAgents(m), fillModelFor(m)]);
+  const model = await settledFillModel(m);
+  if (!model) throw new Error(`${m.symbol}: the pool's depth is not readable yet; the set is not published without it`);
+  const agents = key.startsWith('c:') ? await collectAgents(key.slice(2) as (typeof RUNNABLE)[number], model) : await positionAgents(m, false, model);
   return { agents, fills: { [m.symbol]: model } };
 };
 
@@ -47,8 +53,9 @@ export function openAgentCache(file?: string, opts: { load?: Loader; every?: num
       for (const s of JSON.parse(readFileSync(file, 'utf8')) as AgentSet[]) {
         if (!s || !isKey(s.key)) continue;
         sets.set(s.key, s);
-        // The fill models the kept lists were scored with, at their age: a restart does not read every pool again.
-        if (!opts.load) for (const [symbol, model] of Object.entries(s.fills ?? {})) seedFillModel(symbol, model, s.at);
+        // The fill models the kept lists were scored with, at their age: a restart does not read every pool again, and
+        // the first sets after a start are scored with the pool's depth. A kept model without it is not used.
+        if (!opts.load) for (const [symbol, model] of Object.entries(s.fills ?? {})) if (usableFill(model)) seedFillModel(symbol, model, s.at);
       }
     } catch { console.error(`[moa] could not read ${file}; scoring agents afresh`); }
   }

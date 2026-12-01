@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AI_EVERY_MS, BAND, COOLDOWN_MS, CUT, LIMITS, STEP, aiAgent, buildSnapshot, decisionHash, forModel, guard, guardPoints, heldDecision, inputsMissing, isDue, lastClosedCandle, madeDecision,
-  NEXT, gradeAll, paperTrack, parseOutput, plain, verifyDecision, type AiDecision, type AiFeed, type AiSnapshot,
+  NEXT, gradeAll, paperTrack, parseOutput, plain, verifyDecision, deKey, signalName, MODEL_KEYS, OUTPUT_SCHEMA, SIGNAL_KEYS, type AiDecision, type AiFeed, type AiSnapshot,
 } from './aiPilot.ts';
 import { AI_TEXT } from './aiText.ts';
 import { beatsHold } from './agents.ts';
@@ -200,48 +200,94 @@ test('paper result: the recorded targets at the recorded prices, fee on each cha
   const a = made(NOW, null, 0.25, 2000);                 // 25%
   const b = made(NOW + AI_EVERY_MS, 0.25, 0.5, 2200);     // +10% while 25% in, then 50%
   const c = heldDecision({ at: NOW + 2 * AI_EVERY_MS, candle: 0, asset: 'ETH', prev: 0.5, model: 'm', snapshot: { ...snap, price: 1980 } }, 'invalid');
-  const p = paperTrack([heldDecision({ at: NOW - AI_EVERY_MS, candle: 0, asset: 'ETH', prev: null, model: null }, 'noData'), a, b, c])!;
+  // Each change pays the one side-cost function (fills.ts sideCost) on the share that changes hands: here a model
+  // with only the 0.3% fee; with no model given, the stated haircut for an unmeasured pool (0.3% + 0.5%), as any agent.
+  const ds = [heldDecision({ at: NOW - AI_EVERY_MS, candle: 0, asset: 'ETH', prev: null, model: null }, 'noData'), a, b, c];
+  const p = paperTrack(ds, { source: 'exchange', fee: 0.003, slip: 0, samples: 0, amountUsd: 100 })!;
   const want = (1 - 0.003 * 0.25) * (1 + 0.25 * 0.1) * (1 - 0.003 * 0.25) * (1 + 0.5 * (1980 / 2200 - 1));
   assert.ok(Math.abs(p.total - (want - 1)) < 1e-12);
+  const cut = paperTrack(ds)!;
+  assert.ok(Math.abs(cut.total - ((1 - 0.008 * 0.25) * (1 + 0.25 * 0.1) * (1 - 0.008 * 0.25) * (1 + 0.5 * (1980 / 2200 - 1)) - 1)) < 1e-12);
   assert.ok(Math.abs(p.hold - (1980 / 2000 - 1)) < 1e-12);
   assert.equal(p.since, NOW, 'starts at the first decision the model made');
   assert.equal(p.changes, 2);
   assert.equal(paperTrack([heldDecision({ at: NOW, candle: 0, asset: 'ETH', prev: null, model: null }, 'stale')]), null, 'no decision yet: no result');
 });
 
-test('scorecard: each decision graded on the price a day later, holds included, against holding the coin', () => {
+// Round 9 (A1): changed on purpose. The scorecard used to grade every decision, kept shares and failed calls included,
+// against holding the coin, so at 0% kept at 0% a falling price read as "better". Now only the model's changes are
+// graded, each against keeping the share it replaced, and the failed calls are counted, never graded.
+test('scorecard: only changes are graded, against keeping the previous share; failed calls are counted, not graded', () => {
   const D = 6 * AI_EVERY_MS;   // 24 hours
-  const before = heldDecision({ at: NOW - AI_EVERY_MS, candle: 0, asset: 'ETH', prev: null, model: null, snapshot: { ...snap, price: 2100 } }, 'callFailed');
-  const a = made(NOW, null, 0.25, 2000);                                   // 25% in; a day later 1800 (-10%)
-  const b = heldDecision({ at: NOW + AI_EVERY_MS, candle: 0, asset: 'ETH', prev: 0.25, model: 'm', snapshot: { ...snap, price: 2000 } }, 'callFailed');   // kept 25%; a day later 2200 (+10%)
-  const c = heldDecision({ at: NOW + 2 * AI_EVERY_MS, candle: 0, asset: 'ETH', prev: 0.25, model: null }, 'stale');   // no price: never graded
-  const d = made(NOW + D, 0.25, 0.25, 1800);
-  const e = made(NOW + D + AI_EVERY_MS, 0.25, 0.25, 2200);
+  const before = heldDecision({ at: NOW - AI_EVERY_MS, candle: 0, asset: 'ETH', prev: null, model: 'm', snapshot: { ...snap, price: 2100 } }, 'callFailed');
+  const a = made(NOW, null, 0.25, 2000);                                   // 0 → 25%; a day later 1800 (-10%): worse than keeping 0
+  const b = heldDecision({ at: NOW + AI_EVERY_MS, candle: 0, asset: 'ETH', prev: 0.25, model: 'm', snapshot: { ...snap, price: 2000 } }, 'callFailed');   // a failed call: counted, not graded
+  const c = heldDecision({ at: NOW + 2 * AI_EVERY_MS, candle: 0, asset: 'ETH', prev: 0.25, model: null }, 'stale');   // no call was made: neither
+  const d = made(NOW + D, 0.25, 0.25, 1800);                               // kept 25%: zero by construction, not graded
+  const e = made(NOW + D + AI_EVERY_MS, 0.25, 0.75, 2200);                 // 25 → 50% (one step): waits for a day
   const { grades, score } = gradeAll([before, a, b, c, d, e]);
-  assert.equal(grades.has(before.hash), false, 'nothing is graded before the model first decided');
-  const ga = grades.get(a.hash)!, gb = grades.get(b.hash)!;
-  assert.ok(Math.abs(ga.move + 0.1) < 1e-12 && Math.abs(ga.ai + 0.025) < 1e-12 && ga.verdict === 'ahead', 'fell 10% with 25% in: lost less than holding');
-  assert.ok(Math.abs(gb.move - 0.1) < 1e-12 && Math.abs(gb.diff + 0.075) < 1e-12 && gb.verdict === 'behind', 'a kept share is graded too: rose 10% with 25% in');
+  const ga = grades.get(a.hash)!;
+  assert.ok(Math.abs(ga.move + 0.1) < 1e-12 && Math.abs(ga.ai + 0.025) < 1e-12 && ga.kept === 0 && Math.abs(ga.diff + 0.025) < 1e-12, 'the change itself lost 2.5 points against keeping 0%');
+  assert.equal(ga.verdict, 'behind');
   assert.equal(ga.at, d.at);
-  assert.deepEqual({ ...score!, ai: 0, hold: 0 }, { graded: 2, ahead: 1, behind: 1, same: 0, waiting: 2, noPrice: 1, ai: 0, hold: 0 });
-  assert.ok(Math.abs(score!.ai - 0) < 1e-12 && Math.abs(score!.hold - 0) < 1e-12);
+  assert.equal(grades.has(b.hash) || grades.has(d.hash) || grades.has(before.hash), false, 'neither a failed call nor a kept share is graded');
+  assert.deepEqual({ ...score!, diff: 0 }, { made: 3, changes: 2, failed: 2, graded: 1, ahead: 0, behind: 1, same: 0, waiting: 1, noPrice: 0, diff: 0 });
+  assert.ok(Math.abs(score!.diff + 0.025) < 1e-12);
+  // 50% → 25% before a 10% fall is a good change: half the fall avoided on the quarter taken off.
+  const cut = gradeAll([made(NOW, 0.5, 0.25, 2000), made(NOW + D, 0.25, 0.25, 1800)]);
+  const g = cut.grades.values().next().value!;
+  assert.ok(Math.abs(g.diff - 0.025) < 1e-12 && g.verdict === 'ahead');
   // The price a day later was never recorded (the next one is 9 hours late): no grade, and it does not wait for ever.
   const late = made(NOW + D + 9 * 3_600_000, 0.25, 0.25, 2500);
   const g2 = gradeAll([a, late, made(late.at + D, 0.25, 0.25, 2500)]);
   assert.equal(g2.grades.has(a.hash), false);
   assert.equal(g2.score!.noPrice, 1);
-  // Fully in is the same as holding; nothing decided yet has no scorecard.
-  const full = gradeAll([made(NOW, 0.75, 1, 2000), made(NOW + D, 1, 1, 2300)]);
-  assert.equal(full.grades.values().next().value!.verdict, 'same');
-  assert.equal(gradeAll([before]).score, null);
-  // At the next decision: a (25% in) is graded on b's price (flat: the same); b's next price is 20 hours on, too late
-  // to be "the next decision", so it has no grade; d is graded on e (rose with 25% in: behind); the newest waits.
+  // No call ever made: no scorecard. Only failures: a scorecard that says so.
+  assert.equal(gradeAll([heldDecision({ at: NOW, candle: 0, asset: 'ETH', prev: null, model: null, snapshot: { ...snap, price: 2100 } }, 'noData')]).score, null);
+  assert.deepEqual([gradeAll([before]).score!.failed, gradeAll([before]).score!.changes], [1, 0]);
+  // At the next decision: a (0 → 25%) is graded on b's price (flat: the same); e waits.
   const nx = gradeAll([before, a, b, c, d, e], NEXT);
   assert.equal(nx.grades.get(a.hash)!.at, b.at);
   assert.equal(nx.grades.get(a.hash)!.verdict, 'same');
-  assert.equal(nx.grades.has(b.hash), false);
-  assert.equal(nx.grades.get(d.hash)!.verdict, 'behind');
-  assert.deepEqual([nx.score!.graded, nx.score!.waiting, nx.score!.noPrice], [2, 1, 2]);
+  assert.deepEqual([nx.score!.graded, nx.score!.waiting, nx.score!.noPrice], [1, 1, 0]);
+});
+
+test('scorecard on the live record of 1 Dec: every answer was 0%, five calls failed, so nothing is "better"', () => {
+  // The shape of the live BTC record (review8/r3/live/ai-BTC.json): the model kept 0% and the price fell.
+  const prices = [59900, 60000, 59788, 59220, 59463, 59338, 59369, 59294, 59365, 59078, 60008, 60440, 60050, 60484, 59668, 59369, 58842, 58134, 59573];
+  const ds: AiDecision[] = prices.map((p, i) => {
+    const at = NOW + i * AI_EVERY_MS;
+    return i >= 2 && i <= 6 ? heldDecision({ at, candle: 0, asset: 'ETH', prev: 0, model: 'm', snapshot: { ...snap, price: p } }, 'callFailed') : made(at, i === 0 ? null : 0, i === 0 ? 0.05 : 0, p);
+  });
+  const { score, grades } = gradeAll(ds);
+  assert.deepEqual([score!.made, score!.changes, score!.failed, score!.graded, score!.ahead, grades.size], [14, 0, 5, 0, 0, 0], 'the first answer was under the band (the live one asked 10% under the 15-point band of the time): kept at 0, no change');
+});
+
+test('reasons and signal names reach people in plain words, never as snapshot keys', () => {
+  assert.equal(deKey('BTC is below all averages (vsMa20 -6.76%, vsMa200Pct -17.13%) and ret30d is -23%.', 'en'), 'BTC is below all averages (vs 20-day average -6.76%, vs 200-day average -17.13%) and 30-day return is -23%.');
+  assert.equal(deKey('가격이 vsMa50 아래이고 poolGap은 0.4%예요.', 'ko'), '가격이 50일 평균 대비 아래이고 풀과 거래소 차이은 0.4%예요.');
+  assert.equal(deKey('The price and the trend.', 'en'), 'The price and the trend.', 'plain words stay');
+  assert.equal(signalName('tradeCost', 'ko'), '거래 비용');
+  const out = parseOutput({ target: 0.5, reason: 'vsMa20 is +3%.', reason_ko: 'vsMa20이 +3%예요.', signals: ['vsMa20'] });
+  assert.ok(out.ok && out.reason === 'vs 20-day average is +3%.' && out.reasonKo.startsWith('20일 평균 대비'));
+});
+
+test('the model sees the cost a follower pays, not the fixed $100 round trip or the pool total it cited as reasons', () => {
+  const d = daily(260, T0 - 8 * 3600, (i) => 100 + i);
+  const r = buildSnapshot({ asset: 'BTC', now: NOW, daily: d, h4: h4(T0, 400), prevTarget: 0, pool: { price: 398, gap: -0.005, net100: 0.002, roundTrip: 0.0105, depth2pct: 888 }, cost: { side: 0.0041, atUsd: 25 } });
+  assert.ok(r.ok);
+  assert.equal(r.snap.poolRoundTrip, 0.0105, 'still in the record');
+  const m = forModel(r.snap);
+  assert.equal(m.tradeCostPct, 0.41);
+  assert.equal(m.tradeCostAtUsd, 25);
+  for (const k of ['poolRoundTripPct', 'poolDepth2pct', 'poolNet100Pct']) assert.equal(k in m, false, `${k} is not shown to the model`);
+  assert.equal(m.prevTargetPct, 0, 'the share held now is there, at 0');
+  const enumKeys = (OUTPUT_SCHEMA.properties.signals.items.enum as readonly string[]);
+  assert.ok(enumKeys.includes('tradeCost') && !enumKeys.includes('poolRoundTrip') && !enumKeys.includes('poolDepth2pct'));
+  assert.ok(MODEL_KEYS.every((k) => SIGNAL_KEYS.includes(k)));
+  // No cost read: no key, and nothing invented.
+  const bare = buildSnapshot({ asset: 'BTC', now: NOW, daily: d, h4: h4(T0, 400), prevTarget: 0 });
+  assert.ok(bare.ok && !('tradeCostPct' in forModel(bare.snap)));
 });
 
 test('the agent: a weight signal only with the AI on and a decision made; never "beats holding"', () => {

@@ -45,3 +45,14 @@ export function lineKind(rows: Pick<VsHold, 'verdict' | 'down'>[]): LineKind {
   const down = ahead.filter((v) => v.down).length;
   return down * 3 >= ahead.length * 2 ? 'lost' : down * 3 <= ahead.length ? 'won' : 'better';
 }
+
+/**
+ * The colour of a "did it beat holding" mark, by the one rule for colour (round 9): green only when the money ended
+ * above what was put in. 'gain': ahead of holding and up; 'less': ahead of holding but still down (ink, "덜 잃음");
+ * 'even'; 'behind'. For a mark that shows no money, only a period's percent (the detail's three cells, "3달 ▲").
+ */
+export type Tone = 'gain' | 'less' | 'even' | 'behind';
+export function toneOf(r: { total: number; hold: number }): Tone {
+  const v = verdictOf(r);
+  return v === 'ahead' ? (r.total > 0.0005 ? 'gain' : 'less') : v;
+}

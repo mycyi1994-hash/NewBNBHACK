@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PoolState } from './depth.ts';
-import { breakEven, buySlip, costBand, gapStats, hunterAgent, hunterRun, hunterState, MAX_HOLD_MS, POOL_FEE, roundTrip, sellImpact, sellSlip, spreadBrief, spreadOf, TAKER_FEE, type GapPoint } from './spread.ts';
+import { impact, poolOnly, roundTripCost, POOL_FEE as FILL_FEE } from './fills.ts';
+import { breakEven, buySlip, costBand, gapStats, hunterAgent, hunterRun, hunterState, MAX_HOLD_MS, POOL_FEE, roundTrip, sellImpact, sellSlip, spreadBrief, spreadOf, TAKER_FEE, vaultStats, vaultTrip, type GapPoint } from './spread.ts';
 
 // A full-range pool: 40,000 USDT and the same value of the coin at a raw price of 4 (as in depth.test.ts).
 const flat: PoolState = { sqrtPrice: 2, tick: 13_863, liquidity: 40_000e6 / 2, ticks: [] };
@@ -11,8 +12,10 @@ test('a sale moves the price down by what the pool math says, and more for more'
   const m = sellImpact(flat, 400);
   assert.ok(m > 0.019 && m < 0.021, String(m));
   assert.ok(sellImpact(flat, 10) < sellImpact(flat, 100));
-  // The average price paid is about half of the move.
-  assert.ok(Math.abs(sellSlip(flat, 400) - (1 - Math.sqrt(1 - m))) < 1e-12);
+  // The average price paid is about half of the move, and it is the price-impact part of the one side-cost function.
+  assert.ok(Math.abs(sellSlip(flat, 400) - m / 2) < 0.001, String(sellSlip(flat, 400)));
+  assert.equal(sellSlip(flat, 400), impact(flat, 400, 'sell'));
+  assert.equal(buySlip(flat, 400), impact(flat, 400, 'buy'));
   assert.ok(buySlip(flat, 400) > 0 && buySlip(flat, 400) < 0.011);
 });
 
@@ -209,4 +212,45 @@ test('a hired hunter never joins a hold half-way: it buys on the record’s next
   assert.equal(hunterIn(closed, hire(T0, [{ at: T0 + 20 * H, side: 'buy', usd: 10, qty: 0.1 }])), false);
   // every other rule is as before: the hire does not change its signal
   assert.deepEqual(agentSignal({ kind: 'position', live: true, mult: 1, price: 1, rule: 'trend200', marks: [] }, hire(T0 + 99 * H)), { kind: 'position', live: true });
+});
+
+/* ---------- round 9 (team N): exits, the vault's own band, one cost function ---------- */
+
+test('the hunter sells when the pool reaches the exchange price it bought against, not at break-even', () => {
+  // a pool-led reversion at hour 1, a buy at 98 at hour 5, the pool climbs to 98.9 (a round trip over its buy: about
+  // break-even after the two sides' costs) for two hours, then to 100.
+  const climb = rec(12, (h) => (h >= 1 && h < 2 ? 98 : h < 5 ? 100 : h < 6 ? 98 : h < 8 ? 98.9 : 100));
+  const r = hunterRun(climb);
+  assert.equal(r.trades, 1);
+  assert.deepEqual(r.exits, ['target']);
+  const sell = r.marks.find((m) => m.side === 'sell')!;
+  assert.equal(sell.price, 100, 'held through 98.9 and sold at the exchange price of the moment it bought');
+  const bought = ((1 - POOL_FEE) / (98 * 1.001)), atBreakEven = bought * 98.9 * 0.999 * (1 - POOL_FEE) - 1;
+  assert.ok(Math.abs(atBreakEven) < 0.002, `selling at 98.9 would have been break-even (${atBreakEven})`);
+  assert.ok(sell.ret! > 0.01, 'the discount less the round trip, as the card promised');
+  // the gap closing with the pool above its buy still sells (the pool rose part way, the exchange came down to it)
+  const meet = rec(12, (h) => (h >= 1 && h < 2 ? 98 : h < 5 ? 100 : h < 6 ? 98 : 98.5), (h) => (h < 6 ? 100 : 98.5));
+  assert.deepEqual(hunterRun(meet).exits, ['closed']);
+});
+
+test('the footer counts what the vault could act on: a discount bigger than its own round trip', () => {
+  const xs = day();
+  const v = vaultStats(xs);
+  assert.equal(v.n, xs.length);
+  assert.equal(v.beat, 24, 'the two hour-long 2% dips, 12 records each');
+  assert.equal(vaultStats(day(-0.005)).beat, 0, 'a 0.5% discount is under the 0.8% round trip');
+  // the cross-venue band counts a dearer pool too, which the vault cannot trade
+  const dear = rec(2, () => 102);
+  assert.equal(gapStats(dear).outside, dear.length);
+  assert.equal(vaultStats(dear).beat, 0);
+});
+
+test('the vault\'s round trip is the one side-cost function on the pool\'s own model', () => {
+  const s = spreadOf({ asset: 'BTC', pool: 98, exchange: 100, venue: 'HashKey Global', state: flat });
+  for (const usd of [10, 100, 1000]) {
+    const trip = vaultTrip(s, flat, usd)!;
+    assert.ok(Math.abs(trip.cost - roundTripCost(poolOnly(flat, usd), usd)) < 1e-15);
+    assert.ok(Math.abs(trip.cost - (2 * POOL_FEE + buySlip(flat, usd) + sellSlip(flat, usd))) < 1e-15);
+  }
+  assert.equal(POOL_FEE, FILL_FEE, 'one pool fee');
 });

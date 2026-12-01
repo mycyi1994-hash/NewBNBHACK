@@ -1,0 +1,111 @@
+/* ==========================================================================================================
+   Team F, round 9: the first screen, the app shell and the flows. One file of its own (imported by App.tsx), so it
+   merges as one: the promise line, the sidebar vault button, the phone's "More" tab and sheet, the login note, the
+   hire sheet's amount checks, the info toast, the chart's wheel hint, the heatmap overlay, and the first screen at
+   1210x935 (a shorter chart in a narrow middle column, a tighter market header).
+   ========================================================================================================== */
+
+/* ---------- what Moa does, where the trade screen begins (in the top bar on a desktop, over the chart on a phone) ---------- */
+.promise { display: flex; flex-direction: column; justify-content: center; gap: 1px; min-width: 0; margin: 0; }
+.promise-text { font-size: 14.5px; line-height: 20px; font-weight: 700; color: var(--ink-title); letter-spacing: -0.01em; word-break: keep-all; text-wrap: balance; }
+.promise-vault { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0; border: 0; background: none; font-size: 12.5px; font-weight: 600; color: var(--accent, #0b57d0); white-space: nowrap; }
+.promise-vault:hover { text-decoration: underline; text-underline-offset: 3px; }
+.topbar-title:has(> .promise) { min-width: 0; flex: 1; }
+.topbar-title > .promise { flex: 1; }
+@media (max-width: 1000px) {
+  .promise.promise-phone { display: flex !important; padding: 2px 16px 10px; }
+  .promise-phone .promise-text { font-size: 14px; line-height: 20px; }
+}
+
+/* ---------- the sidebar's vault: a real button, with where it goes said under it ---------- */
+button.vault-mini { width: 100%; border: 0; background: none; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.vault-mini:hover { background: var(--hover); }
+button.vault-mini.active { background: var(--select); }
+.vault-mini .vm-go { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--accent, #0b57d0); }
+
+/* ---------- the phone's tab bar: five tabs (More holds the sidebar's other doors) ---------- */
+@media (max-width: 1000px) { .tabbar { grid-template-columns: repeat(5, 1fr); } }
+.more-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.more-row { width: 100%; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; border: 1px solid var(--line-card); border-radius: 14px; background: var(--bg); text-align: left; font: inherit; color: var(--ink); }
+.more-row:hover { background: var(--hover); }
+.more-ic { flex: none; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--fill); color: var(--ink-2); }
+.more-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.more-text b { font-size: 15px; font-weight: 600; color: var(--ink-title); }
+.more-text small { font-size: 12.5px; color: var(--ink-3); }
+.more-lang { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 0; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.more-lang > span:first-child { display: inline-flex; align-items: center; gap: 8px; }
+.more-lang .seg button { height: 32px; padding: 0 14px; font-size: 13.5px; }
+
+/* ---------- logging in without a wallet: what logging in changes, and the way on without one ---------- */
+.acct-why { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--rail); }
+.acct-why small { font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.acct-why ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.acct-why li { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink); word-break: keep-all; }
+.acct-why li svg { flex: none; color: var(--ink-3); }
+.acct-pop.note .acct-get { justify-content: center; text-decoration: none; }
+.acct-pop.note .acct-demo { align-self: center; }
+
+/* ---------- the hire sheet's amounts: what was typed is checked where it was typed ---------- */
+.hire .field > span:first-child { display: inline-flex; align-items: baseline; gap: 8px; }
+.hire-won { font-size: 12.5px; font-weight: 500; color: var(--ink-3); }
+.hire-bad { display: block; margin-top: 4px; font-size: 12.5px; font-weight: 600; color: var(--warn); }
+.hire-over { display: block; margin-top: 4px; font-size: 12.5px; line-height: 17px; color: var(--ink-2); word-break: keep-all; }
+.stepper.bad { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn) inset; }
+
+/* ---------- toasts: ✓ for something done, ⓘ for what cannot be done or comes first ---------- */
+.toast-info { flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 50%; background: var(--fill-2); color: var(--ink-2); font-size: 11.5px; font-weight: 800; font-style: italic; font-family: Georgia, serif; }
+
+/* ---------- the price chart and the wheel: the page scrolls; the chart zooms on Ctrl/⌘ or after a click ---------- */
+.chart-wrap.engaged { box-shadow: 0 0 0 1px var(--line-btn) inset; border-radius: 8px; }
+.chart-wheel-hint { position: absolute; z-index: 6; top: 10px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 6px 12px; border-radius: 999px; background: rgba(31, 31, 31, .88); color: #fff; font-size: 12.5px; font-weight: 600; text-align: center; pointer-events: none; animation: fade-in var(--d2) linear backwards; }
+.pool-switch.on { background: var(--hover); border-color: var(--ink-3); }
+
+/* ---------- the heatmap: nanotradingclub's dark chart full width over the page, with its own close ---------- */
+.heat-ov { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 16px; background: #0a0c10; animation: fade-in var(--d2) linear backwards; }
+.heat-ov-head { flex: none; display: flex; align-items: center; gap: 16px; color: #e8eaed; }
+.heat-ov-head b { font-size: 15px; font-weight: 700; }
+.heat-ov-head a { font-size: 13px; color: #8ab4f8; }
+.heat-ov-head .heat-ov-close { margin-left: auto; }
+.heat-ov .nano-wrap, .heat-ov .chart-empty { flex: 1; height: auto; min-height: 0; border-radius: 10px; }
+.heat-ov .nano-note, .heat-ov .nano-note b { color: #e8eaed; }
+.heat-ov .nano-note a { color: #8ab4f8; }
+.heat-ov .nano-note p { color: #bdc1c6; }
+
+/* ---------- the market kept out of sight while an agent it opened is on the trade screen ---------- */
+.screen-keep[hidden] { display: none !important; }
+html[data-vt='screen'] .main > .screen-keep > .page { view-transition-name: m-main; }
+
+/* ---------- the builder's saved agents: 맡기기 beside 차트에서 보기 ---------- */
+.bd-mine-act .bd-hire { height: 36px; }
+
+/* ==========================================================================================================
+   The first screen at about 1210x935: a short window with a narrow middle column (Moa docked on the right). The
+   chart takes about 40% of the window instead of 58%, and the market header packs into fewer rows, so the promise,
+   the chart and the first agents with their 맡기기 are all in view. A wider middle column keeps the taller chart.
+   ========================================================================================================== */
+@media (max-height: 999px) and (min-width: 1001px) {
+  @container trade (max-width: 720px) {
+    .chart-wrap, .chart-empty { height: clamp(300px, 36vh, 420px); }
+    /* the Gate chip joins the numbers' row; the swap count (in 최근 스왑) and the pool's kind step back */
+    .mh-main .mh-dex { display: none; }
+    .mh-stats .mh-dex-row { display: inline-flex; height: 24px; padding: 0 10px; }
+    .mh-stats .mh-dex-row b, .mh-stats .stat[data-k='swaps'], .mh-pool-kind { display: none; }
+    /* the chart's key sits over the chart's top left instead of taking a row of its own */
+    .chart-toolbar .chart-legend { position: absolute; top: calc(100% + 4px); left: 4px; z-index: 4; padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, .86); pointer-events: none; }
+    .market-head { gap: 4px; padding: 8px 16px 6px; }
+    .mh-main { gap: 4px 12px; min-height: 0; }
+    .mh-stats { gap: 2px 16px; min-height: 0; }
+    .mh-pool { margin-left: 0; }
+    .last { font-size: 21px; line-height: 26px; }
+    .chart-card { padding-top: 6px; }
+    .chart-toolbar { margin-bottom: 2px; }
+  }
+}
+/* The Gate chip's second place (in the numbers' row) shows only in the layout above. */
+.mh-dex-row { display: none; }
+
+/* A tall window: the HSKSwap side is now the first one and its pool strip is folded, so its panel under the chart is
+   as tall as the exchange side's (the columns stand whole without a scroll of their own, as they did there). */
+@media (min-height: 1000px) and (min-width: 1001px) {
+  .tdock.venue-dex { height: clamp(360px, 46vh, 660px); }
+}

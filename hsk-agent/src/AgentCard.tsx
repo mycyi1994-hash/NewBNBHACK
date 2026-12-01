@@ -60,14 +60,17 @@ export function HoldLines({ a, cls = 'hold-lines' }: { a: Agent; cls?: string })
   );
 }
 
-/** Small equity curve. */
+/**
+ * Small equity curve. `up`: the money ended above what was put in, the only case it is green (round 9 colour rule);
+ * otherwise it is drawn in ink, never red: beating holding on a loss is not a gain, and a loss is said in words.
+ */
 export function Equity({ pts, up, wide }: { pts: { value: number }[]; up: boolean; wide?: boolean }) {
   const W = wide ? 320 : 160, H = wide ? 72 : 56;
   if (pts.length < 2) return null;
   const xs = pts.filter((_, i) => i % Math.max(1, Math.floor(pts.length / 120)) === 0 || i === pts.length - 1);
   const lo = Math.min(...xs.map((p) => p.value)), hi = Math.max(...xs.map((p) => p.value)), span = hi - lo || 1;
   const d = xs.map((p, i) => `${i ? 'L' : 'M'}${((i / (xs.length - 1)) * W).toFixed(1)},${(H - 3 - ((p.value - lo) / span) * (H - 6)).toFixed(1)}`).join('');
-  const color = up ? '#16a34a' : '#dc2626';
+  const color = up ? '#16a34a' : '#5f6368';
   return (
     <svg className={wide ? 'ag-eq wide' : 'ag-eq'} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden>
       <path d={`${d}L${W},${H}L0,${H}Z`} fill={color} opacity=".1" />
@@ -116,7 +119,7 @@ export function AgentCard({ agent: a, size, actions }: { agent: Agent; size: 'ch
           <MoneyHero a={a} period={period} size="sm" />
           <PeriodMarks a={a} active={period} />
         </div>
-        <Equity pts={a.equity} up={a.total >= a.hold} wide />
+        <Equity pts={a.equity} up={a.total > 0.0005} wide />
         {!a.runnable && <p className="acard-demo">{t.whyNot(a.base)}</p>}
         <details className="acard-more">
           <summary>{t.acRules}</summary>

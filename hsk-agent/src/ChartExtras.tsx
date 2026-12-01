@@ -1,10 +1,12 @@
 // What sits around the price chart besides candles and indicators:
-//  - on the exchange chart, a "Heatmap" switch that shows nanotradingclub's own fire chart in place of Moa's chart:
-//    its order-book heatmap, liquidation map and liquidations, drawn by its own code. Nothing of it loads until the
-//    switch is on, and only where nanotradingclub lets this Moa show it (server/nanoFrame.ts reads its headers);
-//  - on the HSKSwap chart, the pool's liquidity read from the chain, as columns of blocks above the chart;
+//  - on the exchange chart, a "Heatmap" switch that opens nanotradingclub's own fire chart full width over the page
+//    (a dark pro chart squeezed into the white column read badly): its order-book heatmap, liquidation map and
+//    liquidations, drawn by its own code. Nothing of it loads until the switch is on, and only where nanotradingclub
+//    lets this Moa show it (server/nanoFrame.ts reads its headers);
+//  - on the HSKSwap chart, the pool's liquidity read from the chain, as columns of blocks above the chart, folded
+//    behind its own switch (open, it pushed the agents below the first screen);
 //  - on both, the "My trades" switch for the user's own agents' real trades on the candles.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useT } from './i18n.ts';
 import type { Asset } from './intent.ts';
 import type { Interval } from './cex.ts';
@@ -75,7 +77,41 @@ export function FillSwitch({ on, count, toggle }: { on: boolean; count: number; 
   );
 }
 
-/** nanotradingclub's chart where Moa's was, or why it cannot be shown. */
+/** The pool strip's switch, next to Indicators on the HSKSwap chart. */
+export function PoolSwitch({ on, toggle }: { on: boolean; toggle: () => void }) {
+  const { t } = useT();
+  return (
+    <button className={`ind-btn pool-switch${on ? ' on' : ''}`} aria-pressed={on} onClick={toggle} data-tip={t.prTip}>
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden><rect x="2" y="7" width="2.6" height="7" rx="1" fill="currentColor" opacity=".55" /><rect x="6.7" y="3" width="2.6" height="11" rx="1" fill="currentColor" /><rect x="11.4" y="5" width="2.6" height="9" rx="1" fill="currentColor" opacity=".75" /></svg>
+      {t.lpTitle}
+    </button>
+  );
+}
+
+/** nanotradingclub's chart full width over the page, with its own close button (and Esc). */
+export function HeatOverlay({ base, interval, state, onClose }: { base: string; interval: Interval; state: NanoState; onClose: () => void }) {
+  const { t } = useT();
+  const closeBtn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    closeBtn.current?.focus();
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('keydown', esc); back?.focus?.(); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="heat-ov" role="dialog" aria-modal="true" aria-label={t.nanoTitle(base)}>
+      <header className="heat-ov-head">
+        <b>{t.heatBtn} · {base}/USDT</b>
+        <a href={nanoChartUrl(base, interval, false)} target="_blank" rel="noreferrer">{t.nanoOpen} ↗</a>
+        <button ref={closeBtn} type="button" className="btn heat-ov-close" onClick={onClose}>{t.close}</button>
+      </header>
+      <NanoChart base={base} interval={interval} state={state} />
+    </div>
+  );
+}
+
+/** nanotradingclub's chart, or why it cannot be shown. */
 export function NanoChart({ base, interval, state }: { base: string; interval: Interval; state: NanoState }) {
   const { t } = useT();
   const open = <a href={nanoChartUrl(base, interval, false)} target="_blank" rel="noreferrer">{t.nanoOpen} ↗</a>;

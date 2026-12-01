@@ -1,5 +1,5 @@
 // Under Moa's pick in the chat: one quiet line that the coin's Moa AI also exists (it is never the pick itself).
-// Under the chart Moa AI is the first row of the short-term column (src/Horizons.tsx).
+// Under the chart Moa AI has one slot at every size: a row pinned above the columns (src/Horizons.tsx).
 import { useEffect, useState } from 'react';
 import { aiFeed, COINS } from './aiPilot.ts';
 import type { Asset } from './intent.ts';

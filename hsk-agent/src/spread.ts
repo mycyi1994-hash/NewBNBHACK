@@ -5,7 +5,9 @@
 //  - the HSKSwap pool fee, 0.3% per swap (the pool's own fee tier);
 //  - the exchange's taker fee, ASSUMED 0.1% (HashKey Global's and Gate's base spot tier; a higher tier pays less);
 //  - price impact on HSKSwap for the size, from the pool's real liquidity on chain (src/depth.ts), as the average
-//    price paid, not the last tick touched.
+//    price paid, not the last tick touched. The pool's side of every cost here is the one side-cost function
+//    (fills.ts `sideCost`, on `poolOnly(depth)`: the fee and the impact; the pool's drift from the exchange is the
+//    signal these strategies read, so it is not a cost on top).
 // Not counted, and said so on screen: moving coins or USDT between HSK Chain and the exchange (withdrawal fees,
 // bridge or transfer time, during which the gap can close), the exchange's own order book depth, and gas on HSK Chain
 // (a few cents).
@@ -14,12 +16,14 @@
 // on HSKSwap when the pool is cheaper than the exchange by more than a round trip costs, and sell it back on HSKSwap
 // when the discount has closed. That is the spread hunter (hunterAgent below).
 import type { Asset } from './intent.ts';
-import { buyImpact, type PoolState } from './depth.ts';
+import type { PoolState } from './depth.ts';
+import { fills, impact, poolOnly, roundTripCost, POOL_FEE as FILL_POOL_FEE } from './fills.ts';
 import { POOLS, poolState } from './dex.ts';
 import * as cex from './cex.ts';
 import type { Agent, Mark } from './agents.ts';
 
-export const POOL_FEE = 0.003;
+/** The HSKSwap pool fee: the one in fills.ts. */
+export const POOL_FEE = FILL_POOL_FEE;
 /** Assumed exchange taker fee (base tier). Shown wherever a net number is shown. */
 export const TAKER_FEE = 0.001;
 export const SIZES = [10, 100, 1000] as const;
@@ -51,11 +55,12 @@ export function sellImpact(p: PoolState, usd: number): number {
 }
 
 /**
- * What a swap of this size costs above (buy) or below (sell) the price before it, on average. Between two prices
- * on one stretch of liquidity a swap fills at their geometric mean, about half of how far it moved the price.
+ * What a swap of this size costs above (buy) or below (sell) the price before it, on average: the price-impact part of
+ * the one side-cost function (fills.ts `impact`, half of how far the swap moves the price). Infinity when the pool's
+ * depth cannot carry the size at all.
  */
-export const buySlip = (p: PoolState, usd: number) => { const m = buyImpact(p, usd); return Number.isFinite(m) ? Math.sqrt(1 + m) - 1 : Infinity; };
-export const sellSlip = (p: PoolState, usd: number) => { const m = sellImpact(p, usd); return Number.isFinite(m) && m < 1 ? 1 - Math.sqrt(1 - m) : Infinity; };
+export const buySlip = (p: PoolState, usd: number) => (fills(p, usd, 'buy') ? impact(p, usd, 'buy') : Infinity);
+export const sellSlip = (p: PoolState, usd: number) => (fills(p, usd, 'sell') ? impact(p, usd, 'sell') : Infinity);
 
 export type Venue = 'HashKey Global' | 'Gate';
 export interface SizeEdge { usd: number; slip: number; net: number }
@@ -106,9 +111,9 @@ export function spreadOf(i: { asset: Asset; pool: number; exchange: number; venu
  * side or its depth cannot carry the size. At REF_USD these are a spread's `roundTrip` and `vaultNet`.
  */
 export function vaultTrip(s: Pick<Spread, 'side' | 'gross'>, state: PoolState, usd: number): { cost: number; left: number } | undefined {
-  if (s.side !== 'poolCheap' || !(usd > 0)) return undefined;
-  const cost = 2 * POOL_FEE + buySlip(state, usd) + sellSlip(state, usd);
-  return Number.isFinite(cost) ? { cost, left: s.gross - cost } : undefined;
+  if (s.side !== 'poolCheap' || !(usd > 0) || !fills(state, usd, 'buy') || !fills(state, usd, 'sell')) return undefined;
+  const cost = roundTripCost(poolOnly(state, usd), usd);
+  return { cost, left: s.gross - cost };
 }
 
 /** The amounts the Arbitrage tab offers for a round trip. */
@@ -151,7 +156,10 @@ export const roundTrip = (p: Pick<GapPoint, 'buy' | 'sell'>) => 2 * POOL_FEE + (
 /** Points from the last `ms`, oldest first. */
 export const lastOf = (xs: GapPoint[], ms: number, now = Date.now()) => xs.filter((p) => p.t >= now - ms).sort((a, b) => a.t - b.t);
 
-/** How often (share of the records) the gap was outside the cost band, and the widest it got. */
+/**
+ * How often the gap was outside the CROSS-VENUE cost band (buy on one venue, sell on the other), and the widest it got.
+ * That needs an exchange account; for what the vault itself can do, see `vaultStats`.
+ */
 export function gapStats(xs: GapPoint[]) {
   let outside = 0, n = 0, widest = 0;
   for (const p of xs) {
@@ -163,6 +171,22 @@ export function gapStats(xs: GapPoint[]) {
     if (Math.abs(g) > Math.abs(widest)) widest = g;
   }
   return { n, outside, widest };
+}
+
+/**
+ * What the vault itself could act on: how many records had the pool cheaper than the exchange by more than a round
+ * trip on HSKSwap at REF_USD (the hunter's own entry test, before its record check). This is the arbitrage tab's
+ * footer: the cross-venue band of `gapStats` counts gaps the vault cannot trade.
+ */
+export function vaultStats(xs: GapPoint[]) {
+  let beat = 0, n = 0;
+  for (const p of xs) {
+    const g = gapOf(p);
+    if (g === undefined) continue;
+    n++;
+    if (g < -roundTrip(p)) beat++;
+  }
+  return { n, beat };
 }
 
 /* ---------- the spread hunter ---------- */
@@ -180,14 +204,15 @@ const closedAt = (p: GapPoint) => -roundTrip(p) / 2;
  * The hunter's rule, walked over the records.
  *  In: the pool is cheaper than the exchange by more than a round trip on HSKSwap costs (at REF_USD), and the record
  *      has already shown this pool closing such a discount once (a stale pool that never trades never qualifies).
- *  Out, the first of: the pool price has risen a round trip over what it paid (the discount paid off); the pool has
- *      risen and is back at the exchange price (an exchange that falls to the pool closes nothing for the vault);
- *      MAX_HOLD_MS in the coin; or the pool price STOP under what it paid.
+ *  Out, the first of: the pool price has risen by the discount it was bought at (it reached the exchange price of the
+ *      moment it bought: the gain the card promised, the discount less the round trip); the pool has risen and is
+ *      back at or above the exchange price now (the gap closed, whatever it leaves); MAX_HOLD_MS in the coin; or the
+ *      pool price STOP under what it paid. (Selling at "a round trip over the buy" was selling at break-even.)
  * Buys and sells are priced at the pool price with the recorded fee and slip: what the vault would get on HSKSwap.
  */
 export function hunterRun(xs: GapPoint[]) {
   const pts = [...xs].filter((p) => gapOf(p) !== undefined).sort((a, b) => a.t - b.t);
-  let cash = 1, qty = 0, peak = 1, maxDd = 0, trades = 0, inside = 0, since = 0, entry = 0, paid = 0;
+  let cash = 1, qty = 0, peak = 1, maxDd = 0, trades = 0, inside = 0, since = 0, entry = 0, paid = 0, aim = 0;
   let dip = false, reverted = false, dipGap = 0, dipPool = 0;
   const equity: { time: number; value: number }[] = [], bench: { time: number; value: number }[] = [], marks: Mark[] = [];
   const exits: ('target' | 'closed' | 'time' | 'stop')[] = [];
@@ -195,11 +220,11 @@ export function hunterRun(xs: GapPoint[]) {
   for (let k = 0; k < pts.length; k++) {
     const p = pts[k], g = gapOf(p)!, rt = roundTrip(p);
     if (qty === 0 && g < -rt && reverted) {
-      entry = p.pool; paid = cash;
+      entry = p.pool; paid = cash; aim = refOf(p)!;
       qty = (cash * (1 - POOL_FEE)) / (p.pool * (1 + (p.buy ?? 0))); cash = 0; trades++; since = p.t;
       marks.push({ time: Math.floor(p.t / 1000), side: 'buy', price: p.pool });
     } else if (qty > 0) {
-      const why = p.pool >= entry * (1 + rt) ? 'target' : g >= 0 && p.pool > entry ? 'closed' : p.t - since >= MAX_HOLD_MS ? 'time' : p.pool <= entry * (1 - STOP) ? 'stop' : null;
+      const why = p.pool >= aim ? 'target' : g >= 0 && p.pool > entry ? 'closed' : p.t - since >= MAX_HOLD_MS ? 'time' : p.pool <= entry * (1 - STOP) ? 'stop' : null;
       if (why) {
         const got = qty * p.pool * (1 - (p.sell ?? 0)) * (1 - POOL_FEE);
         marks.push({ time: Math.floor(p.t / 1000), side: 'sell', price: p.pool, ret: got / paid - 1 });

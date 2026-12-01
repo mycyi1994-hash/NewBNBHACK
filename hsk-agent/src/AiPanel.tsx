@@ -4,7 +4,7 @@
 // backtest, so it never appears in a "beats holding" list or a ranking.
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { useT, type Strings } from './i18n.ts';
-import { aiAgent, aiFeed, guardPoints, inputsMissing, verifyDecision, COINS, type AiDecision, type AiFeed } from './aiPilot.ts';
+import { aiAgent, aiFeed, deKey, guardPoints, inputsMissing, signalName, verifyDecision, COINS, type AiDecision, type AiFeed, type Score } from './aiPilot.ts';
 import type { Agent } from './agents.ts';
 import type { Asset } from './intent.ts';
 import { markColor } from './Mark.tsx';
@@ -39,7 +39,19 @@ export function AiBadge({ sm }: { sm?: boolean }) {
 }
 
 const when = (ms: number, lang: string) => new Date(ms).toLocaleString(lang === 'ko' ? 'ko-KR' : 'en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-const reasonOf = (d: AiDecision, lang: string) => (lang === 'ko' ? d.reasonKo : d.reason);
+/** The reason in the reader's language, with any snapshot key name in it put into plain words (older records have some). */
+const reasonOf = (d: AiDecision, lang: string) => (lang === 'ko' ? deKey(d.reasonKo, 'ko') : deKey(d.reason, 'en'));
+/** An input's name in plain words. */
+export const sigName = (s: string, lang: string) => signalName(s, lang === 'ko' ? 'ko' : 'en');
+
+/**
+ * The scorecard's first line, said plainly: how many decisions changed the share and how many calls failed. Both
+ * gradings count the same decisions, so either score gives these. Null before any call was made.
+ */
+export function scoreHead(t: Strings, f: Pick<AiFeed, 'score' | 'scoreNext'>): string | null {
+  const s: Score | undefined = f.score ?? f.scoreNext;
+  return s ? t.r9aScoreHead(s.changes, s.failed) : null;
+}
 const stateLine = (t: Strings, f: AiFeed) => (f.state === 'noKey' ? t.aiNoKeySub : f.state === 'off' ? t.aiOffSub : '');
 /** "inputs missing: pool price, pool flow", or nothing when the decision had them all. */
 const missingLine = (t: Strings, d: AiDecision | undefined) => { const m = d ? inputsMissing(d) : []; return m.length ? t.aiMissing(m.map((k) => t.aiInput[k] ?? k).join(', ')) : ''; };
@@ -132,6 +144,7 @@ export function AiCard({ f, onHire, onLog, open }: { f: AiFeed; onHire: (a: Agen
       {decided && last && <DecisionBeats key={last.hash} d={last} />}
       {f.trouble && <p className="aip-note warn">{t.aiTroubleSub(troubleKind(t, f))}</p>}
       {missing && <p className="aip-note">{missing}</p>}
+      {scoreHead(t, f) && <p className="aip-note aip-score-line">{scoreHead(t, f)}</p>}
       <p className="aip-paper">
         {p ? <><b className={p.total > 0 ? 'pos' : ''}>{pct(p.total)}</b> {t.aiPaper} · {t.aiVsHold(pct(p.hold))}</> : t.aiPaperNone}
       </p>
@@ -187,16 +200,19 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
       )}
       {(f.scoreNext || f.score) && (
         <div className="aip-log-paper aip-score">
-          <strong>{t.aiScore}</strong>
-          <table>
-            <thead><tr><th /><th>{t.aiScoreAhead}</th><th>{t.aiScoreBehind}</th><th>{t.aiScoreSame}</th><th>{t.aiScoreWait}</th></tr></thead>
-            <tbody>
-              {([['next', f.scoreNext], ['day', f.score]] as const).map(([h, sc]) => sc && (
-                <tr key={h}><th>{h === 'next' ? t.aiScoreNext : t.aiScoreDay}</th><td className={sc.ahead ? 'pos' : ''}>{sc.ahead}</td><td>{sc.behind}</td><td>{sc.same}</td><td>{sc.waiting}</td></tr>
-              ))}
-            </tbody>
-          </table>
-          <p>{t.aiScoreNote(f.score?.noPrice ?? 0)}</p>
+          <strong>{scoreHead(t, f)}</strong>
+          {/* Only the changes are graded, each against keeping the share before it. No colour: a count of calls, not money. */}
+          {((f.score ?? f.scoreNext)?.changes ?? 0) > 0 && (
+            <table>
+              <thead><tr><th /><th>{t.aiScoreAhead}</th><th>{t.aiScoreBehind}</th><th>{t.aiScoreSame}</th><th>{t.aiScoreWait}</th></tr></thead>
+              <tbody>
+                {([['next', f.scoreNext], ['day', f.score]] as const).map(([h, sc]) => sc && (
+                  <tr key={h}><th>{h === 'next' ? t.aiScoreNext : t.aiScoreDay}</th><td>{sc.ahead}</td><td>{sc.behind}</td><td>{sc.same}</td><td>{sc.waiting}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p>{t.r9aScoreNote(f.score?.noPrice ?? 0)}</p>
         </div>
       )}
       {!ds.length && <p className="muted">{t.aiLogEmpty}</p>}
@@ -220,8 +236,8 @@ export function AiLog({ f, onClose }: { f: AiFeed; onClose: () => void }) {
                 {missingLine(t, d) && <span className="aip-tag warn" style={tag()}>{missingLine(t, d)}</span>}
               </div>
               <p className="aip-why">{reasonOf(d, lang)}</p>
-              {gs.map(([h, g]) => <p key={h} className={`aip-grade ${g!.verdict}`}>{t.aiGrade(h, g!.verdict, Math.abs(g!.diff * 100).toFixed(1))} <small>{f.asset} {pct(g!.move, 2)} · AI {pct(g!.ai, 2)}</small></p>)}
-              {d.signals.length > 0 && <p className="aip-sigs"><span>{t.aiSignals}</span>{d.signals.map((s) => <i key={s}>{t.aiSig[s] ?? s}</i>)}</p>}
+              {gs.map(([h, g]) => <p key={h} className="aip-grade">{t.r9aGrade(h, g!.verdict, Math.abs(g!.diff * 100).toFixed(1))} <small>{f.asset} {pct(g!.move, 2)}</small></p>)}
+              {d.signals.length > 0 && <p className="aip-sigs"><span>{t.aiSignals}</span>{d.signals.map((s) => <i key={s}>{sigName(s, lang)}</i>)}</p>}
               <div className="aip-hash">
                 <code title={d.hash}>{d.hash.slice(0, 10)}…{d.hash.slice(-6)}</code>
                 <button type="button" className="btn sm" onClick={() => check(d)}>{t.aiCheck}</button>

@@ -353,7 +353,7 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         const raw = (body.context ?? {}) as { level?: unknown; asset?: unknown; mine?: unknown };
         // `mine`: the user's hired agents as their browser shows them (they live there, and only the ones on auto are
         // also here), cleaned; the chat's tools about them answer from it and can change nothing (server/moaTools.ts).
-        const context = { level: (['new', 'some', 'pro'] as const).find((l) => l === raw.level) ?? null, asset: typeof raw.asset === 'string' ? raw.asset.slice(0, 12) : undefined, mine: cleanMine(raw.mine), hasVault: !!who && !!cfg.vault };
+        const context = { level: (['new', 'some', 'pro'] as const).find((l) => l === raw.level) ?? null, asset: typeof raw.asset === 'string' ? raw.asset.slice(0, 12) : undefined, mine: cleanMine(raw.mine), hasVault: !!who && !!cfg.vault, cexOrders: env.MOA_CEX_TRADING === 'on' };
         // A proposed trade becomes a ticket for this wallet's Confirm button; nothing is sent from here.
         const propose = (o: Parameters<typeof issueTicket>[2]) => (!who ? 'The user is not logged in: no trade can be proposed. Tell them to log in first.' : !cfg.vault ? 'The user has no vault yet: no trade can be proposed.' : issueTicket(secret, who, o));
         const { runMoa } = await import('./moaAgent.ts');
@@ -424,7 +424,8 @@ export function createApi(env: Env, opts: { store?: AutoStore; shares?: ShareSto
         if (tradeLimit.take(`w:${who.toLowerCase()}`, true)) return send(429, { ok: false, reason: 'Too many orders for now. Try again later.' });
         // A shared agent's order names its creator, looked up here: the browser only says which shared agent it is.
         const creator = creatorOf(sharedOf({ id: body.shared }, shares).shared);
-        const r = await executeTrade(cfg, { asset: asset as 'HSK' | 'ETH' | 'BTC', side, amount, note: String(body.note ?? '').slice(0, 120), creator, agent: typeof body.agent === 'string' && body.agent ? body.agent.slice(0, 40) : undefined });
+        // A buy the vault cannot pay in full buys what it holds (at least $1), and says so, as on auto (executor.ts).
+        const r = await executeTrade(cfg, { asset: asset as 'HSK' | 'ETH' | 'BTC', side, amount, note: String(body.note ?? '').slice(0, 120), creator, agent: typeof body.agent === 'string' && body.agent ? body.agent.slice(0, 40) : undefined, partial: side === 'buy' });
         console.log(`[moa] agent order for ${who} ${side} ${amount} ${asset}: ${r.ok ? r.txHash : r.reason}`);
         return send(200, r);
       }

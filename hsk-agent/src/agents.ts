@@ -4,20 +4,24 @@
 //    classics come first (12-month time-series momentum, the Turtle 20/10 breakout, the 200-day average timing
 //    rule, the 50/200 golden cross), then standard indicator rules (MA50, EMA 20/50, RSI bounce, Bollinger).
 //  - Collect agents (daily, smart, trend-filter and RSI-weighted DCA): a buy every day on Gate daily candles,
-//    bigger on some days, smaller or skipped on others. Their returns are on the money put in so far.
-// Every agent is scored over the same window, the last three years (or all there is for a younger coin), so
-// returns and worst drops compare like for like. HashKey's own candles only go back to its listing dates
+//    bigger on some days, smaller or skipped on others. Their returns are on the money put in so far, and a period's
+//    result is a fresh DCA started at the period's start (`periodResult`).
+// Every agent of a coin is scored over the same window, the last three years, or for a younger coin from the same
+// start date for all of its agents (`coinWindow`), so returns, holding and worst drops compare like for like.
+// Decisions and live signals read closed daily candles only (the candle still forming is left out). HashKey's own candles only go back to its listing dates
 // (2024-05-29 for the BTC and ETH perpetuals), so the days before that are Gate spot daily candles joined in
 // front; an agent whose window crosses the join says so (`seam`).
 // Runnable: HSKSwap has a pool for the coin (HSK, ETH, BTC), so the agent can trade from the vault.
-// Fees: 0.3% per swap for runnable agents (the HSKSwap pool fee), 0.1% per trade for signal-only agents
-// (HashKey Global). Nothing here is invented: every number comes from the candles the exchanges return.
+// Costs: every trade (and every DCA buy) pays the one side-cost function (fills.ts `sideCost`): on HSKSwap the 0.3%
+// fee, the pool's moving gap to the exchange and price impact at the hire sheet's default amounts; 0.1% per trade
+// for signal-only agents (HashKey Global). Nothing here is invented: every number comes from the candles the
+// exchanges return and the pool read on chain.
 import * as cex from './cex.ts';
 import { gateDailyRange } from './gate.ts';
 import * as I from './indicators.ts';
 import type { Asset } from './intent.ts';
 import { INTERVAL_SECONDS, PER_DAY, WINDOW_DAYS, intervalOf, series, specLines, specNeed, specPane, specPositions, type MadeSpec, type SpecInterval } from './spec.ts';
-import { exchangeModel, haircutModel, impact, measureBasis, poolModel, sideCost, type FillModel } from './fills.ts';
+import { DCA_BUY_USD, exchangeModel, haircutModel, impact, measureBasis, poolModel, sideCost, usableFill, type FillModel } from './fills.ts';
 import type { Decision } from './journal.ts';
 import { poolDetail, poolState } from './dex.ts';
 import { MADE_PREFIX, madeById, madeList } from './madeStore.ts';
@@ -108,11 +112,42 @@ export const TIER: Record<RuleId, Tier> = {
  */
 export type Proof = 'paper' | 'record' | 'book' | 'common' | 'none';
 /**
- * How long a strategy is built to hold, from the length of the history its rule looks at: months to a year (long),
- * a few weeks (swing), or days (short). It is a property of the rule, not of how one backtest happened to go.
+ * How long an agent holds the coin once it buys: days (short, 단기 "며칠 안에"), weeks (swing, 중기 "몇 주"), or months
+ * (long, 장기 "몇 달씩"). Measured: the median holding time of its backtest's round trips (`medianHoldDays`, kept on
+ * the agent as `holdDays`), cut at SHORT_MAX_DAYS and SWING_MAX_DAYS. It is how the agent behaves, not how well it did.
+ * HORIZON below is the fallback from the length of the history the rule looks at, for an agent with no measured
+ * round trip (Moa AI, a hunter with no buy yet, a rule that never traded).
  */
 export type Horizon = 'long' | 'swing' | 'short';
 export const HORIZONS: Horizon[] = ['long', 'swing', 'short'];
+/** 단기 says "within days": at most ten days held (a week and a half), median over its round trips. */
+export const SHORT_MAX_DAYS = 10;
+/** 중기 says "weeks": up to about two months (eight to nine weeks). Longer than that is months: 장기. */
+export const SWING_MAX_DAYS = 60;
+/** The column for a median holding time in days. */
+export const horizonForDays = (days: number): Horizon => (days <= SHORT_MAX_DAYS ? 'short' : days <= SWING_MAX_DAYS ? 'swing' : 'long');
+/**
+ * The median number of days a backtest held the coin per round trip: from each entry (a buy that is not a resize) to
+ * its exit (a sell that is not a resize); a position still open at `to` counts up to `to`. A DCA agent never sells, so
+ * each buy is held until `to`. Undefined when it never bought.
+ */
+export function medianHoldDays(a: Pick<Agent, 'marks' | 'to' | 'kind'>): number | undefined {
+  const spans: number[] = [];
+  const marks = [...a.marks].sort((x, y) => x.time - y.time);
+  if (a.kind === 'collect') for (const m of marks) { if (m.side === 'buy') spans.push((a.to - m.time) / DAY); }
+  else {
+    let open: number | undefined;
+    for (const m of marks) {
+      if (m.resize) continue;
+      if (m.side === 'buy' && open === undefined) open = m.time;
+      else if (m.side === 'sell' && open !== undefined) { spans.push((m.time - open) / DAY); open = undefined; }
+    }
+    if (open !== undefined) spans.push((a.to - open) / DAY);
+  }
+  if (!spans.length) return undefined;
+  const s = spans.sort((x, y) => x - y), k = s.length >> 1;
+  return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
+}
 export const HORIZON: Record<Exclude<RuleId, 'made'>, Horizon> = {
   tsmom: 'long', multiTrend: 'long', dualMom: 'long', trend200: 'long', golden: 'long', turtle2: 'long',
   daily: 'long', smart: 'long', trendDca: 'long', rsiDca: 'long',
@@ -123,8 +158,12 @@ export const HORIZON: Record<Exclude<RuleId, 'made'>, Horizon> = {
   spread: 'short',
   aiPilot: 'short',
 };
-/** A made rule is placed by the longest stretch of days any of its conditions looks at. */
-export function horizonOf(a: { rule: RuleId; made?: MadeSpec }): Horizon {
+/**
+ * The column an agent belongs to: by its measured median holding time when it has one (`holdDays`), else by its rule
+ * (HORIZON); a made rule with no round trip yet by the longest stretch of days any of its conditions looks at.
+ */
+export function horizonOf(a: { rule: RuleId; made?: MadeSpec; holdDays?: number }): Horizon {
+  if (a.holdDays !== undefined && Number.isFinite(a.holdDays)) return horizonForDays(a.holdDays);
   if (a.rule !== 'made') return HORIZON[a.rule];
   const days = Math.max(0, ...[...(a.made?.buy ?? []), ...(a.made?.sell ?? [])].flatMap((c) => [c.a, c.b]).filter((x) => x.k !== 'num').map((x) => x.n ?? 0));
   return days >= 100 ? 'long' : days >= 15 ? 'swing' : 'short';
@@ -139,7 +178,8 @@ export const PROOF: Record<RuleId, Proof> = {
   rsi2h: 'none', rsi2q: 'none', ema921h: 'none', macd4h: 'none', bollh: 'none', rsih: 'none', donch1h: 'none', donch4h: 'none',
   // Peer-reviewed or working-paper tests (each text says which, and that the costs and assets differed); a practitioner
   // rule for the chandelier stop; nothing published for the 50/50 blend.
-  volTarget: 'paper', donchEns: 'paper', tsmom3: 'paper', maEns: 'paper', brkAtr: 'paper', coreTrend: 'none', basket: 'paper', breakC: 'book', turtle2C: 'book', donchianC: 'book',
+  // The basket's parts are published (its text says which); the mix itself is not, so like core-plus-trend it is 'none'.
+  volTarget: 'paper', donchEns: 'paper', tsmom3: 'paper', maEns: 'paper', brkAtr: 'paper', coreTrend: 'none', basket: 'none', breakC: 'book', turtle2C: 'book', donchianC: 'book',
   spread: 'none',
   aiPilot: 'none',
 };
@@ -220,7 +260,20 @@ const WARMUP = 60;          // days of indicator warm-up before the first decisi
 export const WINDOW = 1095; // every agent is scored over the last three years
 const MIN_DAYS = 200;       // a coin with less than this to score an agent on does not get that agent
 const DEPTH = 1900;         // days of history wanted: three years, a year of look-back, and room for "all history"
-const BASE_USD = 10;        // collect backtests buy $10 × the day's multiplier
+const BASE_USD = DCA_BUY_USD; // collect backtests buy $10 × the day's multiplier
+/** The warm-ups the daily rules need (12-month momentum and the basket: a year; most rules WARMUP). */
+const NEEDS = [WARMUP, ...Object.values(NEED)];
+/**
+ * The days every daily agent of a coin is scored over, from how many daily candles the coin has: the last three
+ * years, or for a younger coin everything after the longest warm-up of the rules it has enough history for (MIN_DAYS
+ * left after the warm-up), so that every agent of the coin starts on the same day and shows the same "holding". DCA
+ * agents use the same rule on their own candles, which start on the same day. A rule that needs more warm-up than
+ * that gets no agent on the coin (too little left to score).
+ */
+export function coinWindow(bars: number): number {
+  const need = Math.max(WARMUP, ...NEEDS.filter((n) => bars - 1 - n >= MIN_DAYS));
+  return Math.max(0, Math.min(WINDOW, bars - 1 - need));
+}
 
 export interface Agent {
   id: string;
@@ -259,15 +312,17 @@ export interface Agent {
    * `cost` is one side of a trade of `amountUsd`, everything included.
    */
   fill?: { source: FillModel['source']; fee: number; slip: number; basis?: number; samples: number; impactPct: number; amountUsd: number; cost: number };
+  /** The median days held per round trip in the backtest (`medianHoldDays`): what places it in 장기 / 중기 / 단기. */
+  holdDays?: number;
   /**
    * The same backtest cut in three at fixed points (see `run`):
    *  - `early`: from the start to the ranking year;
-   *  - `pick`: the ranking year, the third of the window that ends where the holdout starts. Ranking, the pick and
-   *    every "beats holding" label read this (`beatsHold`), plus `rank`: the worst drop, steadiness and entries of
-   *    everything before the holdout, for the tie-breaks;
-   *  - `holdout`: the last twelfth of the window (three months of three years), which nothing that ranks or picks
-   *    ever reads. It is reported only, as the result after the choice was made.
-   * No rule's numbers were tuned on any of this data (published or standard settings).
+   *  - `pick`: the year that ends where the holdout starts, shown in the detail view (`oosEdge`), plus `rank`: the
+   *    worst drop, steadiness and entries of everything before the holdout;
+   *  - `holdout`: the last twelfth of the window (three months of three years), shown on its own in the detail view.
+   * Nothing ranks or picks on these parts: "beats holding" (`beatsHold`) reads the whole window, the default is fixed
+   * in advance, and the list order is the tiers, working now and the worst drop (`byMerit`). No rule's numbers were
+   * tuned on any of this data (published or standard settings).
    */
   split?: {
     at: number; holdoutAt: number;
@@ -346,7 +401,12 @@ export const dailyHistory = (m: cex.Market) => cached(`hk:${m.symbol}`, async ()
   if (older.length) seams.set(m.symbol, own[0].time);
   return [...older, ...own];
 });
-const hashkeyDaily = dailyHistory;
+/**
+ * The daily candles every daily agent decides on: `dailyHistory` without the candle still forming, so a live signal
+ * (holding or not, today's buy) is read off a closed candle, as Moa AI's snapshot is (server/aiPilot.ts), and cannot
+ * flip and flip back during the day. The chart keeps drawing the forming candle (`dailyHistory`).
+ */
+const hashkeyDaily = (m: cex.Market) => dailyHistory(m).then((bars) => closedOnly(bars, '1d'));
 /** The longest look-back a condition can ask for (TERM_N's maximum), plus room for the indicators to settle. */
 const LOOKBACK_BARS = 460;
 /**
@@ -356,7 +416,7 @@ const LOOKBACK_BARS = 460;
  * Refreshed every two minutes, so an hourly agent sees a new candle soon after it closes.
  */
 export function madeHistory(m: cex.Market, interval: SpecInterval, now = Date.now()): Promise<Bar[]> {
-  if (interval === '1d') return dailyHistory(m);
+  if (interval === '1d') return dailyHistory(m).then((bars) => closedOnly(bars, '1d', now));
   return cached(`hk:${m.symbol}:${interval}`, async () => {
     const want = WINDOW_DAYS[interval] * PER_DAY[interval] + LOOKBACK_BARS;
     let out: Bar[] = [];
@@ -376,7 +436,8 @@ export const closedOnly = (bars: Bar[], interval: SpecInterval, now = Date.now()
   bars.length && bars[bars.length - 1].time + INTERVAL_SECONDS[interval] > now / 1000 ? bars.slice(0, -1) : bars;
 /** Gate daily candles for a coin with an HSKSwap pool (the collect agents and the HSKSwap chart). */
 export const collectHistory = (a: Asset) => cached(`gate:${a}`, () => { const now = Math.floor(Date.now() / 1000); return gateDailyRange(a, now - DEPTH * DAY, now + DAY); });
-const gateDaily = collectHistory;
+/** The same, closed candles only: what the collect agents decide and are scored on. */
+const gateDaily = (a: Asset) => collectHistory(a).then((bars) => closedOnly(bars, '1d'));
 
 /* ---------- fills: the pool a runnable coin trades on (fills.ts) ---------- */
 
@@ -404,6 +465,8 @@ const quietPools = new Set<string>();
  * Read the pool a runnable coin trades on: its depth, and a day of its swaps against the exchange's hourly candles
  * for the gap. Kept for fillKeepMs. Anything that cannot be read falls back to the haircut, never to a better fill.
  */
+/** The chain read in flight (or last finished) per market: what `settledFillModel` waits on. */
+const reads = new Map<string, Promise<FillModel>>();
 export function fillModelFor(m: cex.Market): Promise<FillModel> {
   if (!isRunnable(m.base)) return Promise.resolve(exchangeModel());
   const hit = models.get(m.symbol);
@@ -415,14 +478,45 @@ export function fillModelFor(m: cex.Market): Promise<FillModel> {
     if (model.source === 'haircut' && depth && detail && hours.length) quietPools.add(m.symbol); else quietPools.delete(m.symbol);
     return model;
   })();
+  reads.set(m.symbol, read);
   // A slow chain read does not hold the agents back: they use the haircut now, and the measured model once it arrives
   // (it then replaces the answer kept below, which would otherwise stay the haircut for as long as a model is kept).
+  // A read that came back without the pool's depth never replaces a model that has it (a failed read is not news).
   const at = Date.now();
-  void read.then((x) => { modelsReady.set(m.symbol, x); if (models.get(m.symbol)?.at === at) models.set(m.symbol, { at, p: Promise.resolve(x) }); }, () => undefined);
+  void read.then((x) => {
+    const had = modelsReady.get(m.symbol);
+    const take = usableFill(x) || !usableFill(had) ? x : had!;
+    modelsReady.set(m.symbol, take);
+    if (models.get(m.symbol)?.at === at) models.set(m.symbol, { at, p: Promise.resolve(take) });
+  }, () => undefined);
   const timeout = new Promise<FillModel>((ok) => setTimeout(() => ok(modelsReady.get(m.symbol) ?? haircutModel()), 25_000));
-  const p = Promise.race([read.catch(() => haircutModel()), timeout]).then((x) => { if (!modelsReady.has(m.symbol)) modelsReady.set(m.symbol, x); return x; });
+  const p = Promise.race([read.catch(() => haircutModel()), timeout]).then((x) => {
+    const had = modelsReady.get(m.symbol);
+    if (!had) modelsReady.set(m.symbol, x);
+    return usableFill(x) || !usableFill(had) ? x : had;
+  });
   models.set(m.symbol, { at, p });
   return p;
+}
+
+/**
+ * The fill model a list may be PUBLISHED with (the server's cache): it waits for the chain read itself (up to `waitMs`)
+ * instead of taking the haircut after 25 seconds, and answers only with a model that has the pool's depth (or the
+ * exchange model for a coin with no pool): the read's, else the last one kept (read earlier, or seeded from disk at a
+ * start). Null when there is none: the caller then publishes nothing for that market and keeps what it had, because a
+ * list scored without the pool's depth leaves out price impact and shows better numbers than a hire would get.
+ */
+export async function settledFillModel(m: cex.Market, waitMs = 180_000): Promise<FillModel | null> {
+  if (!isRunnable(m.base)) return exchangeModel();
+  const quick = await fillModelFor(m);
+  if (usableFill(quick)) return quick;
+  const read = reads.get(m.symbol);
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const got = read ? await Promise.race([read.catch(() => undefined), new Promise<undefined>((ok) => { late = setTimeout(() => ok(undefined), waitMs); })]) : undefined;
+  clearTimeout(late);
+  if (usableFill(got)) return got;
+  const kept = modelsReady.get(m.symbol);
+  return usableFill(kept) ? kept : null;
 }
 
 /* ---------- position agents ---------- */
@@ -733,7 +827,7 @@ export function scorePosition(rule: PositionRule, market: cex.Market, bars: Bar[
   const def = POSITION_RULES.find((r) => r.id === rule)!;
   // `bars` are candles of the rule's interval (madeHistory for a short-term rule); the window is in days.
   const iv = ruleInterval(rule);
-  const a = run({ id: `${rule}-${market.symbol}`, rule, style: def.style, risk: def.risk }, exposure(rule, bars, ref), NEED[rule] ?? WARMUP, market, bars, window ?? WINDOW_DAYS[iv], PER_DAY[iv], model);
+  const a = run({ id: `${rule}-${market.symbol}`, rule, style: def.style, risk: def.risk }, exposure(rule, bars, ref), NEED[rule] ?? WARMUP, market, bars, window ?? (iv === '1d' ? coinWindow(bars.length) : WINDOW_DAYS[iv]), PER_DAY[iv], model);
   if (!a) return null;
   // A weight agent's live signal: today's target share (before the band) and its band; the runner rebalances on it.
   const sized = isWeightRule(rule) && bars.length ? { target: clamp01(targets(rule, bars)[bars.length - 1]), band: BAND[rule] } : {};
@@ -771,7 +865,8 @@ export function decisionOf(a: Agent, bars: Bar[], iv: SpecInterval = '1d'): Deci
  */
 export function scoreMade(spec: MadeSpec, market: cex.Market, bars: Bar[], window?: number, model = fillModel(market)): Agent | null {
   const iv = intervalOf(spec);
-  const a = run({ id: MADE_PREFIX + spec.id, rule: 'made', style: 'trend', risk: 3 }, specPositions(spec, bars), specNeed(spec), market, bars, window ?? WINDOW_DAYS[iv], PER_DAY[iv], model);
+  // A daily made agent starts on its coin's one start date, like the built-in ones (`coinWindow`).
+  const a = run({ id: MADE_PREFIX + spec.id, rule: 'made', style: 'trend', risk: 3 }, specPositions(spec, bars), specNeed(spec), market, bars, window ?? (iv === '1d' ? coinWindow(bars.length) : WINDOW_DAYS[iv]), PER_DAY[iv], model);
   if (!a) return null;
   const out: Agent = { ...a, made: spec, ...(iv === '1d' ? {} : { interval: iv }) };
   return { ...out, decision: decisionOf(out, bars, iv) };
@@ -849,12 +944,14 @@ function run(who: { id: string; rule: RuleId; style: Style; risk: Risk }, pos: E
   const fill = { source: model.source, fee: model.fee, slip: model.slip, basis: model.basis, samples: model.samples, impactPct, amountUsd: model.amountUsd, cost: model.fee + model.slip + impactPct };
   const days = perDay === 1 ? steps : Math.round(steps / perDay);
   const size = share(pos[bars.length - 1]), live = size > 0;
+  const to = bars[bars.length - 1].time, holdDays = medianHoldDays({ marks, to, kind: 'position' });
   return {
     id: who.id, kind: 'position', rule, style: def.style, risk: def.risk, tier: TIER[rule], base: market.base,
     runnable, source: 'hashkey', market, fee,
-    days, from: bars[start].time, to: bars[bars.length - 1].time,
+    days, from: bars[start].time, to,
     total: eq - 1, hold: bars[bars.length - 1].close / bars[start].close - 1, maxDd, sharpe: stats(rets, perDay),
     trades, inMarket: inDays / steps, exposure: held / steps, moves, fill, split, equity, bench, yearly: yearly({ equity, bench }), marks, live, mult: size, price: bars[bars.length - 1].close,
+    ...(holdDays !== undefined ? { holdDays } : {}),
     seam: (seams.get(market.symbol) ?? 0) > bars[start].time ? seams.get(market.symbol) : undefined,
   };
 }
@@ -871,14 +968,20 @@ function collectMult(rule: CollectRule, price: number, ma20: number, ma50: numbe
   }
 }
 
-/** A buy every day over the window; decisions use yesterday's indicators so the test never peeks. */
-export function scoreCollect(rule: CollectRule, asset: Asset, bars: Bar[], window = WINDOW): Agent | null {
+/** The fill model a collect agent's buys pay: its coin's pool, as read for the coin's HashKey market. */
+const collectMarket = (a: Asset) => cex.MARKETS.find((m) => m.base === a && m.kind === 'perp') ?? cex.MARKETS.find((m) => m.base === a);
+/**
+ * A buy every day over the window; decisions use yesterday's indicators so the test never peeks. Every buy pays the
+ * one side-cost function at the base buy (fills.ts `sideCost` at DCA_BUY_USD: the pool fee, its moving gap and price
+ * impact), the same for every buy so that any period can be replayed from the marks (`periodResult`).
+ */
+export function scoreCollect(rule: CollectRule, asset: Asset, bars: Bar[], window = coinWindow(bars.length), model: FillModel = fillModel(collectMarket(asset) ?? cex.DEFAULT_MARKET)): Agent | null {
   if (bars.length < WARMUP + 90) return null;
   const def = COLLECT_RULES.find((r) => r.id === rule)!;
-  const fee = FEE_HSKSWAP;
+  const fee = model.fee, cost = sideCost(model, BASE_USD, 'buy');
   const c = bars.map((b) => b.close);
   const ma20 = I.sma(c, 20), ma50 = I.sma(c, 50), r = I.rsi(c);
-  const start = Math.max(WARMUP, c.length - window);
+  const start = Math.max(WARMUP, c.length - 1 - window);
   let qty = 0, put = 0, buys = 0, peak = 1, maxDd = 0, prev = 1;
   const rets: number[] = [];
   const equity: { time: number; value: number }[] = [];
@@ -886,7 +989,7 @@ export function scoreCollect(rule: CollectRule, asset: Asset, bars: Bar[], windo
   const marks: Mark[] = [];
   for (let i = start; i < c.length; i++) {
     const m = collectMult(rule, c[i], ma20[i - 1], ma50[i - 1], r[i - 1]);
-    if (m > 0) { const usd = BASE_USD * m; qty += (usd * (1 - fee)) / c[i]; put += usd; buys++; marks.push({ time: bars[i].time, side: 'buy', price: c[i], mult: Math.round(m * 100) / 100 }); }
+    if (m > 0) { const mr = Math.round(m * 100) / 100, usd = BASE_USD * mr; qty += (usd * (1 - cost)) / c[i]; put += usd; buys++; marks.push({ time: bars[i].time, side: 'buy', price: c[i], mult: mr }); }
     const e = put > 0 ? (qty * c[i]) / put : 1;
     if (put > 0 && equity.length) rets.push(e / prev - 1);
     prev = e;
@@ -897,14 +1000,18 @@ export function scoreCollect(rule: CollectRule, asset: Asset, bars: Bar[], windo
   }
   const last = c.length - 1;
   const mult = Math.round(collectMult(rule, c[last], ma20[last], ma50[last], r[last]) * 100) / 100;
-  const days = c.length - start;
-  return {
+  const days = c.length - start;   // buying days, the first one included
+  const impactPct = model.source === 'exchange' ? 0 : impact(model.depth, BASE_USD, 'buy');
+  const fill = { source: model.source, fee: model.fee, slip: model.slip, basis: model.basis, samples: model.samples, impactPct, amountUsd: BASE_USD, cost };
+  const a: Agent = {
     id: `${rule}-${asset}`, kind: 'collect', rule, style: 'collect', risk: def.risk, tier: TIER[rule], base: asset,
-    runnable: true, source: 'gate', fee,
+    runnable: true, source: 'gate', fee, fill,
     days, from: bars[start].time, to: bars[last].time,
     total: prev - 1, hold: c[last] / c[start] - 1, maxDd, sharpe: stats(rets),
-    trades: buys, inMarket: buys / days, equity, bench, yearly: yearly({ equity, bench }), marks, live: mult > 0, mult, price: c[last],
+    trades: buys, inMarket: buys / days, equity, bench, marks, live: mult > 0, mult, price: c[last],
   };
+  const holdDays = medianHoldDays(a);
+  return { ...a, yearly: yearly(a), ...(holdDays !== undefined ? { holdDays } : {}) };
 }
 
 /* ---------- loading ---------- */
@@ -922,7 +1029,7 @@ export async function rescore(a: Agent, window: number): Promise<Agent | null> {
   if (a.ai) return null;   // Moa AI has no backtest to rescore
   // A shared agent keeps its id and its creator over another window.
   if (a.made) return a.market ? scoreMadeLive(a.made, a.market, window).then((x) => x && (a.shared ? { ...x, id: a.id, shared: a.shared } : x)) : null;
-  if (a.kind === 'collect') return isRunnable(a.base) ? scoreCollect(a.rule as CollectRule, a.base, await gateDaily(a.base), window) : null;
+  if (a.kind === 'collect') { const m = collectMarket(a.base as Asset); return isRunnable(a.base) ? scoreCollect(a.rule as CollectRule, a.base, await gateDaily(a.base), window, m ? await fillModelFor(m) : haircutModel()) : null; }
   const iv = ruleInterval(a.rule);
   return a.market ? scorePosition(a.rule as PositionRule, a.market, await madeHistory(a.market, iv), window, iv === '1d' ? await refBars(a.market) : undefined, await fillModelFor(a.market)) : null;
 }
@@ -944,23 +1051,53 @@ export const ACTIVE_DAYS = 30;
 export const active = (a: Agent, now = Date.now() / 1000) => a.live || (lastTradeDays(a, now) ?? Infinity) <= ACTIVE_DAYS;
 /* ---------- the label rule, periods and tiers (research/strategy-selection.md §1.3 and §6) ---------- */
 
-/** One stretch of the backtest against holding over the same days. */
-export interface Period { from: number; to: number; total: number; hold: number }
+/**
+ * One stretch of the backtest against holding over the same days. A DCA agent's stretch is a fresh DCA started at
+ * its first day; `hold` is still putting all the money in on that first day and holding (a true statement), but that
+ * lump sum is the wrong comparison for buying a little every day, so the period says what it should be compared with:
+ *  - `vs: 'none'`: plain daily buying itself (there is nothing simpler to compare it with): no "vs holding" badge;
+ *  - `vs: 'dca'`: a tilted DCA (smart, trend-filter, RSI): compared with `dca`, plain daily buying of the same days
+ *    at the same cost per buy ("매일 똑같이 샀다면").
+ * Missing `vs`: a position agent, compared with holding.
+ */
+export interface Period { from: number; to: number; total: number; hold: number; vs?: 'none' | 'dca'; dca?: number }
+type Curves = Pick<Agent, 'equity' | 'bench'> & Partial<Pick<Agent, 'kind' | 'rule' | 'marks' | 'price' | 'fill'>>;
+/** The index of the first curve point at or after `t` (the last point when none is). */
+const atOrAfter = (xs: { time: number }[], t: number) => { let i = 0; while (i < xs.length - 1 && xs[i].time < t) i++; return i; };
+/**
+ * A fresh DCA over the curve's points i..j: the agent's own buys in those days (from its marks, at the cost per buy it
+ * was scored with) valued at day j's close, and plain daily buying of every one of those days. Prices come from the
+ * benchmark curve (close ÷ first close) and the last close.
+ */
+function dcaStretch(a: Curves, i: number, j: number): Period {
+  const bn = a.bench, last = bn[bn.length - 1].value, cost = a.fill?.cost ?? 0;
+  const px = (k: number) => (a.price ?? 1) * (bn[k].value / last);
+  const from = bn[i].time, to = bn[j].time;
+  let qty = 0, put = 0;
+  for (const m of a.marks ?? []) if (m.side === 'buy' && m.time >= from && m.time <= to) { const usd = m.mult ?? 1; qty += (usd * (1 - cost)) / m.price; put += usd; }
+  let plainQty = 0;
+  for (let k = i; k <= j; k++) plainQty += (1 - cost) / px(k);
+  const end = px(j), plain = (plainQty * end) / (j - i + 1) - 1;
+  return { from, to, total: put > 0 ? (qty * end) / put - 1 : 0, hold: bn[j].value / bn[i].value - 1, ...(a.rule === 'daily' ? { vs: 'none' as const } : { vs: 'dca' as const, dca: plain }) };
+}
+const isDca = (a: Curves) => a.kind === 'collect' && !!a.marks && a.price !== undefined;
 /**
  * The agent and holding over the last `days` days of its backtest (from its own equity and benchmark curves), or
- * undefined when the backtest is shorter than that. For the UI: "last year", "last 3 months", any period.
+ * undefined when the backtest is shorter than that. For the UI: "last year", "last 3 months", any period. A DCA
+ * agent's period is a fresh DCA started at the period's start (see `Period`), not a ratio of two value ÷ money-in
+ * readings (which mixed in the money put in before the period).
  */
-export function periodResult(a: Pick<Agent, 'equity' | 'bench'>, days: number): Period | undefined {
+export function periodResult(a: Curves, days: number): Period | undefined {
   const eq = a.equity, bn = a.bench;
   if (eq.length < 2) return undefined;
   const to = eq[eq.length - 1].time, from = to - days * 86_400;
   if (eq[0].time > from + 86_400) return undefined;
-  let i = 0;
-  while (i < eq.length - 1 && eq[i].time < from) i++;
+  const i = atOrAfter(eq, from);
+  if (isDca(a)) return dcaStretch(a, i, eq.length - 1);
   return { from: eq[i].time, to, total: eq[eq.length - 1].value / eq[i].value - 1, hold: bn[bn.length - 1].value / bn[i].value - 1 };
 }
-/** The three twelve-month blocks of a three-year backtest, oldest first (fewer for a younger coin). */
-export function yearly(a: Pick<Agent, 'equity' | 'bench'>): Period[] {
+/** The three twelve-month blocks of a three-year backtest, oldest first (fewer for a younger coin). DCA: fresh each block. */
+export function yearly(a: Curves): Period[] {
   const out: Period[] = [];
   const eq = a.equity, bn = a.bench;
   if (eq.length < 2) return out;
@@ -968,10 +1105,8 @@ export function yearly(a: Pick<Agent, 'equity' | 'bench'>): Period[] {
   for (let k = 3; k >= 1; k--) {
     const from = end - k * 365 * 86_400, to = end - (k - 1) * 365 * 86_400;
     if (eq[0].time > from + 86_400) continue;
-    let i = 0, j = 0;
-    while (i < eq.length - 1 && eq[i].time < from) i++;
-    while (j < eq.length - 1 && eq[j].time < to) j++;
-    out.push({ from: eq[i].time, to: eq[j].time, total: eq[j].value / eq[i].value - 1, hold: bn[j].value / bn[i].value - 1 });
+    const i = atOrAfter(eq, from), j = atOrAfter(eq, to);
+    out.push(isDca(a) ? dcaStretch(a, i, j) : { from: eq[i].time, to: eq[j].time, total: eq[j].value / eq[i].value - 1, hold: bn[j].value / bn[i].value - 1 });
   }
   return out;
 }
@@ -1021,7 +1156,9 @@ export function holdDrop(a: Pick<Agent, 'bench'>): number {
  * the order is working now first, then the smaller worst drop.
  *  - default: the pre-registered default for the coin (the basket on BTC and ETH, plain daily DCA on HSK);
  *  - ahead: passes the label rule (beatsHold);
- *  - calmer: a smaller worst drop than holding while holding the coin at least a quarter of the time, not ahead;
+ *  - calmer: a clearly smaller worst drop than holding (at most CALM_DROP of holding's) AND a result not far behind
+ *    holding (it ended with at least CALM_KEEP of what holding ended with), while holding the coin at least a quarter
+ *    of the time, not ahead;
  *  - classic: the folded classics (DEMOTED) and everything else that is not experimental;
  *  - lab: every agent on hourly or 4-hour candles and the 7/28/91-day momentum agent: too fast for 1–2% round
  *    trips. Never recommended, always last, hireable only after an explicit confirmation (`needsLabConfirm`).
@@ -1032,14 +1169,22 @@ export const LIST_TIERS: ListTier[] = ['default', 'ahead', 'calmer', 'classic', 
 export const defaultRuleFor = (base: string): RuleId | undefined => (base === 'BTC' || base === 'ETH' ? 'basket' : base === 'HSK' ? 'daily' : undefined);
 export const isDefault = (a: Pick<Agent, 'rule' | 'base'>) => defaultRuleFor(a.base) === a.rule;
 export const isLab = (a: Pick<Agent, 'rule' | 'interval'>) => ruleInterval(a.rule) !== '1d' || (a.interval !== undefined && a.interval !== '1d') || a.rule === 'tsmom3';
+/** "덜 출렁인": the worst drop at most three quarters of holding's (a quarter less is a difference a person feels). */
+export const CALM_DROP = 0.75;
+/** ...and it ended with at least 80% of what holding ended with: calmer at the price of a fifth of the result at most. */
+export const CALM_KEEP = 0.8;
+/** The calmer test on its own (for the tier and for the text that explains it). */
+export const isCalmer = (a: Pick<Agent, 'kind' | 'trades' | 'exposure' | 'inMarket' | 'maxDd' | 'total' | 'hold' | 'bench'>) =>
+  a.kind === 'position' && a.trades > 0 && (a.exposure ?? a.inMarket) >= MIN_OOS_EXPOSURE && a.maxDd <= CALM_DROP * holdDrop(a) && 1 + a.total >= CALM_KEEP * (1 + a.hold);
 export function tierOf(a: Agent): ListTier {
   if (isDefault(a)) return 'default';
   if (isLab(a)) return 'lab';
   if (beatsHold(a)) return 'ahead';
   // The folded classics stay classics unless they earn the label; the rest is calmer only when it held the coin
-  // (the same 25% exposure guard: sitting in cash is not calm, it is absent) and its worst drop was smaller.
+  // (the same 25% exposure guard: sitting in cash is not calm, it is absent), fell clearly less and did not give up
+  // much of holding's result for it.
   if (DEMOTED.has(a.rule)) return 'classic';
-  if (a.kind === 'position' && a.trades > 0 && (a.exposure ?? a.inMarket) >= MIN_OOS_EXPOSURE && a.maxDd < holdDrop(a)) return 'calmer';
+  if (isCalmer(a)) return 'calmer';
   return 'classic';
 }
 /**
@@ -1164,21 +1309,27 @@ const tierRank = (a: Agent) => LIST_TIERS.indexOf(tierOf(a));
 export const byMerit = (a: Agent, b: Agent) => tierRank(a) - tierRank(b) || Number(!active(a)) - Number(!active(b)) || Number(a.trades === 0) - Number(b.trades === 0) || a.maxDd - b.maxDd || a.id.localeCompare(b.id);
 
 /** The position agents for any HashKey market (the chart's market may not be in the listing). */
-export async function positionAgents(m: cex.Market, withRetired = false): Promise<Agent[]> {
-  const [bars, ref, model] = await Promise.all([hashkeyDaily(m), refBars(m), fillModelFor(m)]);
-  const daily = POSITION_RULES.filter((r) => ruleInterval(r.id) === '1d' && (withRetired || !isRetired({ rule: r.id, base: m.base }))).map((r) => scorePosition(r.id, m, bars, WINDOW, ref, model));
-  return [...daily, ...await shortAgents(m)].filter((a): a is Agent => a !== null);
+/**
+ * The position agents for any HashKey market (the chart's market may not be in the listing), every daily one from the
+ * coin's one start date (`coinWindow`). Agents that never traded in the window are left out of the lists (there is
+ * nothing to judge them by); `withRetired` (finding an agent someone hired) keeps them, and the retired ones. `model`:
+ * the fill model to score with (the server's cache passes the settled one); by default the one read now.
+ */
+export async function positionAgents(m: cex.Market, withRetired = false, model?: FillModel): Promise<Agent[]> {
+  const [bars, ref, read] = await Promise.all([hashkeyDaily(m), refBars(m), model ? Promise.resolve(model) : fillModelFor(m)]);
+  const daily = POSITION_RULES.filter((r) => ruleInterval(r.id) === '1d' && (withRetired || !isRetired({ rule: r.id, base: m.base }))).map((r) => scorePosition(r.id, m, bars, coinWindow(bars.length), ref, read));
+  return [...daily, ...await shortAgents(m, read)].filter((a): a is Agent => a !== null && (withRetired || !idle(a)));
 }
 /**
  * The short-term agents of a coin the vault can trade (BTC, ETH and HSK): each on its own hourly or 4-hour closed
  * candles. A coin whose shorter candles do not load still gets its daily agents.
  */
-export async function shortAgents(m: cex.Market): Promise<Agent[]> {
+export async function shortAgents(m: cex.Market, model?: FillModel): Promise<Agent[]> {
   if (!isRunnable(m.base)) return [];
   const rules = POSITION_RULES.filter((r) => ruleInterval(r.id) !== '1d');
   const sets = await Promise.all((['1h', '4h'] as const).map(async (iv) => {
     const bars = await madeHistory(m, iv).catch(() => [] as Bar[]);
-    return bars.length ? rules.filter((r) => ruleInterval(r.id) === iv).map((r) => scorePosition(r.id, m, bars)) : [];
+    return bars.length ? rules.filter((r) => ruleInterval(r.id) === iv).map((r) => scorePosition(r.id, m, bars, undefined, undefined, model)) : [];
   }));
   return sets.flat().filter((a): a is Agent => a !== null);
 }
@@ -1194,10 +1345,11 @@ function refBars(m: cex.Market): Promise<Bar[]> {
   return other ? hashkeyDaily(other).catch(() => []) : Promise.resolve([]);
 }
 
-/** The four collect agents for a coin with an HSKSwap pool. */
-export async function collectAgents(a: Asset): Promise<Agent[]> {
-  const bars = await gateDaily(a);
-  return COLLECT_RULES.map((r) => scoreCollect(r.id, a, bars)).filter((x): x is Agent => x !== null);
+/** The four collect agents for a coin with an HSKSwap pool, their buys costed on the coin's pool (`model`, or read now). */
+export async function collectAgents(a: Asset, model?: FillModel): Promise<Agent[]> {
+  const m = collectMarket(a);
+  const [bars, fill] = await Promise.all([gateDaily(a), model ? Promise.resolve(model) : m ? fillModelFor(m) : Promise.resolve(haircutModel())]);
+  return COLLECT_RULES.map((r) => scoreCollect(r.id, a, bars, undefined, fill)).filter((x): x is Agent => x !== null);
 }
 
 /** Every agent in the market. A market that fails to load is left out rather than filled in. */

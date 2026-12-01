@@ -184,21 +184,31 @@ describe('My agents under the chart: a portfolio in three zones', () => {
 });
 
 describe('My agents under the chart: the numbers', () => {
-  test('the tab and the My agents page agree number for number: the total, the result, each agent’s share, money and result', async () => {
+  // Round 9 (team D2): the page lists each agent once, as a compact row (no portfolio list beside the cards any more),
+  // so "each agent's value" is compared row against row, and the spent of all budgets beside the ring.
+  test('the tab and the My agents page agree number for number: the total, the result, spent of budgets, each agent’s money, value and result', async () => {
     const { page, errors, done } = await openTab({ view: 'wide', hired: FOUR });
     const tab = async () => ({
       total: await read(page.locator('.md-ring .pf-center > b')),
       result: await read(page.locator('.md-ring .pf-c-sub')),
-      key: await page.locator('.md-legend li').evaluateAll((els) => els.map((el) => [el.querySelector('b').textContent, el.querySelector('small').textContent].join(' '))),
+      spent: (await page.locator('.md-spent dd').first().textContent()).replace(/\s+/g, ' ').trim(),
+      value: await page.locator('.md-row').evaluateAll((els) => els.map((el) => (el.querySelector('.md-val dd, .md-none dd')?.textContent ?? '').replace(/\s+/g, ''))),
       money: await page.locator('.md-row .md-budget dd').evaluateAll((els) => els.map((el) => el.textContent.replace(/\s+/g, ' ').trim())),
       pnl: await page.locator('.md-row').evaluateAll((els) => els.map((el) => (el.querySelector('.md-pnl dd, .md-none dd')?.textContent ?? '').replace(/\s+/g, ''))),
     });
     const onPage = async () => ({
       total: await read(page.locator('.pf .pf-center > b')),
       result: await read(page.locator('.pf .pf-c-sub')),
-      key: await Promise.all((await page.locator('.pf-rows .pf-row').all()).map(async (row) => `${await read(row.locator('.pf-val b'))} ${await read(row.locator('.pf-share b'))}`)),
+      spent: (await page.locator('.pf .pf-spent b').textContent()).replace(/\s+/g, ' ').trim(),
+      value: await page.locator('.mine-page .slot.mine').evaluateAll((els) => els.map((el) => {
+        const v = el.querySelector('.slot-holds');
+        return (v ? [...v.children].filter((c) => !c.matches('small:first-child')).map((c) => c.textContent).join('') : el.querySelector('.slot-none b').textContent).replace(/\s+/g, '');
+      })),
       money: await page.locator('.mine-page .slot.mine .slot-money b').evaluateAll((els) => els.map((el) => el.textContent.replace(/\s+/g, ' ').trim())),
-      pnl: await Promise.all((await page.locator('.mine-page .slot.mine .slot-pnl').all()).map(async (el) => (await read(el)).replace(/^Profit \/ loss/, '').replace(/\s+/g, ''))),
+      pnl: await page.locator('.mine-page .slot.mine').evaluateAll((els) => els.map((el) => {
+        const p = el.querySelector('.slot-pnl');
+        return (p ? [...p.children].filter((c) => c.tagName !== 'SMALL').map((c) => c.textContent).join('') : el.querySelector('.slot-none b').textContent).replace(/\s+/g, '');
+      })),
     });
     // Prices are read again every 30 seconds: compare two readings of the tab with one of the page in between.
     let a, b, p;
@@ -208,7 +218,7 @@ describe('My agents under the chart: the numbers', () => {
       await page.waitForTimeout(1200);   // the digits roll to their value
       a = await tab();
       await go(page, 'mine');
-      await page.waitForSelector('.mine-page .pf-rows .pf-row', { timeout: 30_000 });
+      await page.waitForSelector('.mine-page .slot.mine', { timeout: 30_000 });
       await page.waitForTimeout(1200);
       p = await onPage();
       await go(page, 'trade');
@@ -221,7 +231,8 @@ describe('My agents under the chart: the numbers', () => {
     assert.match(a.total, /^\$\d/);
     assert.equal(a.total, p.total, 'the total in the ring');
     assert.equal(a.result, p.result, 'the result under it');
-    assert.deepEqual(a.key, p.key, 'each agent’s value and share');
+    assert.equal(a.spent, p.spent, 'spent of all the budgets');
+    assert.deepEqual(a.value, p.value, 'each agent’s value now');
     assert.deepEqual(a.money, p.money, 'each agent’s spent of budget');
     assert.deepEqual(a.pnl, p.pnl, 'each agent’s result');
     assert.deepEqual(a.money, ['$0 / $1', '$3.33 / $5', '$0 / $10', '$0 / $10']);

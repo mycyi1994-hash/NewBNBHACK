@@ -305,7 +305,7 @@ test('short-term rules are the published rules on shorter candles, with the stat
 
 test('the engine takes a share of the money per candle; on/off rules pay exactly what they did', async () => {
   const A = await import('./agents.ts');
-  const b = bars(wave(1400)), mk = market('BTCUSDT-PERPETUAL');
+  const b = bars(wave(1500)), mk = market('BTCUSDT-PERPETUAL');
   const on = A.positions('trend', b);
   const asBool = A.backtest('x', 'trend', on, 60, mk, b, 1095)!;
   const asOnes = A.backtest('x', 'trend', on.map((x) => (x ? 1 : 0)), 60, mk, b, 1095)!;
@@ -368,7 +368,7 @@ test('the research set: published parameters, shares between 0 and 1, decided on
 
 test('a weight agent is scored on its share, carries its live target, and reports its average exposure', async () => {
   const A = await import('./agents.ts');
-  const b = bars(Array.from({ length: 1400 }, (_, i) => 100 * (1 + 0.3 * Math.sin(i / 40)) * 1.001 ** i));
+  const b = bars(Array.from({ length: 1500 }, (_, i) => 100 * (1 + 0.3 * Math.sin(i / 40)) * 1.001 ** i));
   const a = A.scorePosition('volTarget', market('BTCUSDT-PERPETUAL'), b)!;
   assert.equal(a.days, 1095);
   assert.equal(a.band, 0.15);
@@ -410,7 +410,7 @@ test('retired and demoted per the research; a retired agent can still be found b
 
 test('every backtest is cut in three: early, the ranking year, and a holdout that ranking never reads', async () => {
   const A = await import('./agents.ts');
-  const b = bars(Array.from({ length: 1400 }, (_, i) => 100 * (1 + 0.3 * Math.sin(i / 40)) * 1.001 ** i));
+  const b = bars(Array.from({ length: 1500 }, (_, i) => 100 * (1 + 0.3 * Math.sin(i / 40)) * 1.001 ** i));
   for (const r of ['trend', 'maEns', 'volTarget', 'breakC'] as const) {
     const a = A.scorePosition(r, market('BTCUSDT-PERPETUAL'), b)!;
     const s = a.split!;
@@ -502,8 +502,8 @@ test('tiers: the default basket first, lab agents last and never recommended, th
   assert.equal(r.pick.rule, 'basket', 'the default is the pick');
   assert.ok(!r.others.some((a) => A.tierOf(a) === 'lab'));
   assert.equal(recommend(xs, { coin: 'BTC', exclude: [by('basket').id] })!.pick.rule === 'tsmom3', false, 'a lab agent is never the pick');
-  // a calmer agent: smaller worst drop than holding over the same days, not ahead
-  for (const a of xs) if (A.tierOf(a) === 'calmer') assert.ok(a.maxDd < A.holdDrop(a) && !A.beatsHold(a));
+  // a calmer agent: at most three quarters of holding's worst drop and at least 80% of holding's end, not ahead
+  for (const a of xs) if (A.tierOf(a) === 'calmer') assert.ok(a.maxDd <= 0.75 * A.holdDrop(a) && 1 + a.total >= 0.8 * (1 + a.hold) && !A.beatsHold(a));
 });
 
 test('the basket holds half always, checks monthly, and trades only on a 25-point move', async () => {
@@ -585,4 +585,80 @@ test('what an agent reads to decide: exchange candles for the rules, the pool fo
   assert.equal(A.sourceReads({ type: 'market', rule: 'spread' }), 'pool');
   assert.equal(A.sourceReads({ type: 'market', rule: 'basket' }), 'exchange');
   assert.equal(A.sourceReads({ type: 'custom' }), 'pool', 'a chat plan checks its stop and price cap against the pool price');
+});
+
+/* ---------- round 9 (team N): one cost model, DCA periods, calmer, one start date per coin ---------- */
+
+test('a DCA period is a fresh DCA started at the period\'s start, and says what it is compared with', async () => {
+  const A = await import('./agents.ts');
+  // up for three years, then down: a lump sum and a DCA tell different stories.
+  const closes = Array.from({ length: 1500 }, (_, i) => 100 * (i < 1100 ? 1.002 ** i : 1.002 ** 1100 * 0.997 ** (i - 1100)));
+  const b = bars(closes), model = haircutModel();
+  for (const rule of ['daily', 'smart', 'trendDca', 'rsiDca'] as const) {
+    const full = A.scoreCollect(rule, 'BTC', b, undefined, model)!;
+    for (const d of [90, 365]) {
+      const p = A.periodResult(full, d)!, fresh = A.scoreCollect(rule, 'BTC', b, d, model)!;
+      assert.equal(p.from, fresh.from, `${rule} ${d}d starts where a fresh DCA would`);
+      assert.ok(Math.abs(p.total - fresh.total) < 1e-9, `${rule} ${d}d: ${p.total} vs a fresh DCA ${fresh.total}`);
+      assert.ok(Math.abs(p.hold - fresh.hold) < 1e-9, 'holding: all the money in on the first day');
+      if (rule === 'daily') { assert.equal(p.vs, 'none', 'plain daily buying has nothing simpler to be compared with'); assert.equal(p.dca, undefined); }
+      else { assert.equal(p.vs, 'dca'); assert.ok(Math.abs(p.dca! - A.periodResult(A.scoreCollect('daily', 'BTC', b, undefined, model)!, d)!.total) < 1e-9, 'compared with plain daily buying of the same days'); }
+    }
+    // The whole window is the DCA from its first day; the old ratio of two value ÷ money-in readings is gone.
+    assert.ok(Math.abs(A.periodResult(full, full.days - 1)!.total - full.total) < 1e-9);
+    for (const y of full.yearly!) assert.ok(Math.abs(y.total - A.scoreCollect(rule, 'BTC', b.filter((x) => x.time <= y.to), Math.round((y.to - y.from) / DAY), model)!.total) < 1e-9, 'each yearly block is a fresh DCA too');
+  }
+  // A position agent's period is unchanged and carries no `vs`.
+  const pos = scorePosition('trend', market('BTCUSDT-PERPETUAL'), b)!;
+  assert.equal(A.periodResult(pos, 365)!.vs, undefined);
+});
+
+test('one side-cost function: a DCA buy pays the pool fee, its gap and its impact, like any trade', async () => {
+  const A = await import('./agents.ts');
+  const F = await import('./fills.ts');
+  const flat = bars(Array.from({ length: 400 }, () => 100));
+  const m = F.haircutModel();
+  const a = A.scoreCollect('daily', 'BTC', flat, undefined, m)!;
+  assert.ok(Math.abs(a.total - -(F.POOL_FEE + F.HAIRCUT)) < 1e-12, 'a flat price loses exactly one side of costs');
+  assert.equal(a.fill?.cost, F.sideCost(m, F.DCA_BUY_USD, 'buy'));
+  assert.equal(a.fill?.amountUsd, 10);
+  assert.ok(Math.abs(F.roundTripCost(m, 100) - 2 * F.sideCost(m, 100, 'buy')) < 1e-12);
+  assert.equal(F.gapFree(m).slip, 0);
+  assert.equal(F.ASSUMED_USD, 100, 'the costs inside every list are for the hire sheet\'s default budget');
+  const { STRINGS } = await import('./i18n.ts');
+  for (const lang of ['ko', 'en'] as const) assert.ok(STRINGS[lang].vnIf('x').includes(`$${F.ASSUMED_USD}`) && STRINGS[lang].amFoot.includes(`$${F.ASSUMED_USD}`), `${lang}: each list names the budget its costs are for`);
+});
+
+test('"덜 출렁인" needs a clearly smaller worst drop AND a result not far behind holding', async () => {
+  const A = await import('./agents.ts');
+  // holding: worst drop 50%, ends at 0.8
+  const fall = Array.from({ length: 400 }, (_, i) => ({ time: 1_700_000_000 + i * DAY, value: i < 200 ? 1 - 0.5 * (i / 200) : 0.5 + 0.3 * ((i - 200) / 199) }));
+  const base = { kind: 'position' as const, trades: 5, exposure: 0.5, inMarket: 0.5, bench: fall, hold: -0.2 };
+  assert.equal(A.isCalmer({ ...base, maxDd: 0.3, total: -0.1 }), true);
+  assert.equal(A.isCalmer({ ...base, maxDd: 0.4, total: 0.1 }), false, 'a drop of 40% against 50% is not clearly smaller');
+  assert.equal(A.isCalmer({ ...base, maxDd: 0.2, total: -0.4 }), false, 'ended with 60 against holding\'s 80: too far behind');
+  assert.equal(A.isCalmer({ ...base, maxDd: 0.2, total: -0.35 }), true, 'just over 80% of holding\'s end');
+  assert.equal(A.isCalmer({ ...base, maxDd: 0.2, total: 0, exposure: 0.2 }), false, 'sitting in cash is not calm');
+  assert.deepEqual([A.CALM_DROP, A.CALM_KEEP], [0.75, 0.8]);
+});
+
+test('every daily agent of a younger coin starts on the same day; agents that never traded are left out of the lists', async () => {
+  const A = await import('./agents.ts');
+  assert.equal(A.coinWindow(2000), 1095, 'three years when there is enough history');
+  assert.equal(A.coinWindow(736), 736 - 1 - 365, 'a younger coin: after the longest warm-up (a year)');
+  assert.equal(A.coinWindow(300), 300 - 1 - 92, 'too young for the year-long rules: after the longest warm-up it can still score');
+  const b = bars(Array.from({ length: 736 }, (_, i) => 100 * (1 + 0.3 * Math.sin(i / 40)) * 0.999 ** i)), m = market('HSKUSDT');
+  const xs = (['tsmom', 'trend', 'maEns', 'volTarget', 'basket', 'rsi', 'donchEns'] as const).map((r) => scorePosition(r, m, b)).filter((a): a is Agent => !!a);
+  assert.equal(xs.length, 7);
+  assert.equal(new Set(xs.map((a) => a.from)).size, 1, 'one start date');
+  assert.equal(new Set(xs.map((a) => a.hold)).size, 1, 'so one "holding" for the coin');
+  const dca = A.scoreCollect('daily', 'HSK', b, undefined, haircutModel())!;
+  assert.equal(dca.from, xs[0].from, 'DCA too');
+  // Decisions read closed candles: the daily lists use dailyHistory without the forming candle.
+  const src = (await import('node:fs')).readFileSync(new URL('./agents.ts', import.meta.url), 'utf8');
+  assert.match(src, /const hashkeyDaily = \(m: cex\.Market\) => dailyHistory\(m\)\.then\(\(bars\) => closedOnly\(bars, '1d'\)\)/);
+  assert.match(src, /if \(interval === '1d'\) return dailyHistory\(m\)\.then\(\(bars\) => closedOnly\(bars, '1d', now\)\)/);
+  assert.match(src, /const gateDaily = \(a: Asset\) => collectHistory\(a\)\.then\(\(bars\) => closedOnly\(bars, '1d'\)\)/);
+  assert.match(src, /filter\(\(a\): a is Agent => a !== null && \(withRetired \|\| !idle\(a\)\)\)/);
+  assert.equal(PROOF.basket, 'none', 'the basket\'s parts are published, the mix is not');
 });

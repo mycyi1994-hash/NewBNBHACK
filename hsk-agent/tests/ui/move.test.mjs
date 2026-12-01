@@ -4,7 +4,7 @@
 // mainnet, is contracts/scripts/upgrade-fork-test.mjs).
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { close, go, noOverflow, open } from './helpers.mjs';
+import { BASE, close, go, launch, noOverflow, open, SIZES } from './helpers.mjs';
 
 after(close);
 
@@ -28,10 +28,18 @@ const STATES = {
 
 /** A logged-in page whose /api/vault answers with `state()`; My agents is open. */
 async function at(size, state, storage = {}) {
-  const o = await open(size, '', { ...session, ...storage });
-  await o.page.route('**/api/vault', (r) => r.fulfill({ json: state() }));
-  await o.page.route('**/api/auto', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { agents: [] } }) : r.continue()));
-  await o.page.reload();
+  // The routes go in before the page that holds the session loads: asked first, the real demo server does not know the
+  // test session and logs it out (a race that failed about 1 run in 8 before round 9, and more often after).
+  const ctx = await (await launch()).newContext({ viewport: SIZES[size] });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/api/vault', (r) => r.fulfill({ json: state() }));
+  await page.route('**/api/auto', (r) => (r.request().method() === 'GET' ? r.fulfill({ json: { agents: [] } }) : r.continue()));
+  await page.goto(BASE + '/');
+  await page.evaluate((s) => { localStorage.clear(); localStorage.setItem('moa.lang', 'en'); localStorage.setItem('moa.level', 'some'); for (const [k, v] of Object.entries(s)) localStorage.setItem(k, v); }, { ...session, ...storage });
+  await page.reload();
+  const o = { page, errors, done: () => ctx.close() };
   await o.page.waitForSelector('.acct-btn', { timeout: 30_000 });
   // helpers' go() finds a screen by its English name; in Korean, My agents is found by its place (4th in the sidebar, 3rd tab)
   if (storage['moa.lang'] === 'ko') await o.page.locator(size === 'phone' ? '.tab:visible' : '.nav-item:visible').nth(size === 'phone' ? 2 : 3).click();

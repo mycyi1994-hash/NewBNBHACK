@@ -1,6 +1,7 @@
 // Agent identity: every agent gets a mark like an app icon.
 //  - The tile's colour is its family, which is how it trades: rides long rises (blue), follows the average (violet),
-//    waits for a crossing (amber), buys breakouts (green), buys dips (coral), collects a little at a time (teal).
+//    waits for a crossing (amber), buys breakouts (steel blue), buys dips (bronze), collects a little at a time (teal).
+//    No family is green, red or pink: those mean money gained and lost (round 9).
 //  - The white symbol is the rule itself, one drawing per rule, so two agents of one family still look different.
 //  - A coin badge sits in the corner when the coin is known.
 // Drawn on a 64-unit grid; symbols stay inside a circle of radius ~17 around the centre, so the corner badge never
@@ -45,8 +46,9 @@ const TONE: Record<Family, [string, string, string]> = {
   mom: ['#6fb1ff', '#3b6ff0', '#2443c4'],
   avg: ['#c3a6ff', '#8455f0', '#5a2cc9'],
   cross: ['#ffd36b', '#ffa22b', '#e5740b'],
-  brk: ['#5eeab0', '#16b884', '#087a5a'],
-  dip: ['#ffa48f', '#ff5f7a', '#d42f68'],
+  // Round 9: no agent wears green or red (or pink): those colours mean money gained and lost on every screen.
+  brk: ['#a9c3dc', '#4f7ca8', '#2c5279'],
+  dip: ['#f7cf8f', '#d38b2c', '#9a5a12'],
   col: ['#6be6e0', '#1cb2c7', '#0b7a9a'],
   arb: ['#7ee3ff', '#3f8cff', '#4b3fd9'],
   ai: ['#ffb3e6', '#c04cf0', '#3a2fd6'],

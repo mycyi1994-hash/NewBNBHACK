@@ -11,7 +11,7 @@ export interface ServerStep { kind: Step['kind']; asset?: 'HSK' | 'ETH' | 'BTC';
 /** An order Moa proposed: it runs only when the user presses Confirm, which sends back the server's one-time ticket. */
 export interface Proposal { token: string; asset: 'HSK' | 'ETH' | 'BTC'; side: 'buy' | 'sell'; amount: number; note: string; expiresAt: number }
 /** `mine`, `changes`, `hire`, `vaultChange`: what Moa's tools about the user's own agents asked the app to show (src/chatAgents.ts). */
-export interface MoaResult { mine?: boolean; changes?: AgentChange[]; hire?: { agentId: string; from: string }; vaultChange?: VaultChange; reply: string; plan?: { steps: ServerStep[]; missing: string[] }; executions: Exec[]; proposals?: Proposal[]; recommend?: { agentId: string; coin: string }; lp?: { usdt?: number; coin?: number; shape?: 'spot' | 'curve' | 'spotCurve' | 'bidask'; reachPct?: number; goal?: 'buy' | 'sell' | 'both'; step?: number; perSide?: number; perSideUp?: number } }
+export interface MoaResult { mine?: boolean; changes?: AgentChange[]; /** Changes the server's check refused: checked again here, their nearest real things become buttons. */ refused?: AgentChange[]; hire?: { agentId: string; from: string }; vaultChange?: VaultChange; reply: string; plan?: { steps: ServerStep[]; missing: string[] }; executions: Exec[]; proposals?: Proposal[]; recommend?: { agentId: string; coin: string }; lp?: { usdt?: number; coin?: number; shape?: 'spot' | 'curve' | 'spotCurve' | 'bidask'; reachPct?: number; goal?: 'buy' | 'sell' | 'both'; step?: number; perSide?: number; perSideUp?: number } }
 /** What the server needs to know about the user that is not in the words: their level and the coin on screen. */
 /** `mine`: the user's hired agents as this screen shows them; the server's Moa can read them but change nothing. */
 export interface MoaCtx { level?: 'new' | 'some' | 'pro' | null; asset?: string; mine?: MineSummary }
@@ -46,18 +46,21 @@ export async function confirmProposal(p: Proposal): Promise<Exec> {
   }
 }
 
+/** The first user turn when Moa spoke first: the API conversation must start with the user. */
+export const OPENED = '(I opened Moa. You spoke first.)';
 /**
- * The API conversation must start with the user. When Moa opened the conversation (its notes),
- * fold those notes into the user's first message as quoted context instead of sending them as turns.
+ * The conversation as the API takes it. When Moa opened it (its greeting, the weather card), those lines go in as
+ * Moa's own turn after a short opening user turn, so the model reads them as what it said itself and never disowns
+ * them. Lines in a row from the same side become one turn.
  */
 export function toApiHistory(history: { role: 'moa' | 'you'; text: string }[]) {
   const out: { role: 'user' | 'assistant'; content: string }[] = [];
-  let lead: string[] = [];
   for (const m of history) {
-    if (!out.length && m.role === 'moa') { lead.push(m.text); continue; }
-    const content = lead.length && m.role === 'you' ? `(Moa said earlier: “${lead.join(' ')}”)\n\n${m.text}` : m.text;
-    lead = [];
-    out.push({ role: m.role === 'you' ? 'user' : 'assistant', content });
+    const role = m.role === 'you' ? 'user' as const : 'assistant' as const;
+    if (!out.length && role === 'assistant') out.push({ role: 'user', content: OPENED });
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.content = `${last.content}\n\n${m.text}`;
+    else out.push({ role, content: m.text });
   }
   return out;
 }
@@ -79,7 +82,11 @@ export const SILENCE_MS = 25_000;
 /** No answer after this long: stop waiting, whatever the server says (six model calls would be the worst case). */
 export const ANSWER_MS = 150_000;
 
-export async function askMoa(history: { role: 'moa' | 'you'; text: string }[], onStep: (s: StepKey) => void, signal?: AbortSignal, context?: MoaCtx): Promise<MoaResult> {
+/**
+ * `onText`: the answer's words as the model writes them, a piece at a time; `round` changes when a new model call
+ * starts (after a tool), and its words replace the ones before, as the final reply does.
+ */
+export async function askMoa(history: { role: 'moa' | 'you'; text: string }[], onStep: (s: StepKey) => void, signal?: AbortSignal, context?: MoaCtx, onText?: (round: number, delta: string) => void): Promise<MoaResult> {
   // Three ways out: the user stops it, the server goes quiet, or the whole answer takes too long.
   const watch = new AbortController();
   const stopOn = () => watch.abort();
@@ -88,14 +95,14 @@ export async function askMoa(history: { role: 'moa' | 'you'; text: string }[], o
   const total = setTimeout(stopOn, ANSWER_MS);
   const heard = () => { clearTimeout(quiet); quiet = setTimeout(stopOn, SILENCE_MS); };
   try {
-    return await readMoa(history, onStep, watch.signal, heard, context);
+    return await readMoa(history, onStep, watch.signal, heard, context, onText);
   } finally {
     clearTimeout(quiet); clearTimeout(total);
     signal?.removeEventListener('abort', stopOn);
   }
 }
 
-async function readMoa(history: { role: 'moa' | 'you'; text: string }[], onStep: (s: StepKey) => void, signal: AbortSignal, heard: () => void, context?: MoaCtx): Promise<MoaResult> {
+async function readMoa(history: { role: 'moa' | 'you'; text: string }[], onStep: (s: StepKey) => void, signal: AbortSignal, heard: () => void, context?: MoaCtx, onText?: (round: number, delta: string) => void): Promise<MoaResult> {
   const r = await fetch('/api/moa', {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...authHeaders() },
@@ -115,8 +122,9 @@ async function readMoa(history: { role: 'moa' | 'you'; text: string }[], onStep:
     while ((nl = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
       if (!line.trim()) continue;
-      const ev = JSON.parse(line) as { type: string; step?: StepKey; error?: string; result?: MoaResult };
+      const ev = JSON.parse(line) as { type: string; step?: StepKey; error?: string; result?: MoaResult; round?: number; delta?: string };
       if (ev.type === 'step' && ev.step) onStep(ev.step);
+      else if (ev.type === 'text' && typeof ev.delta === 'string') onText?.(ev.round ?? 0, ev.delta);
       else if (ev.type === 'error') throw new Error(ev.error);
       else if (ev.type === 'done' && ev.result) return ev.result;
     }

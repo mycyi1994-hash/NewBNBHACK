@@ -18,15 +18,17 @@ const H = 3_600_000, H8 = 8 * H;
 const WORDS = {
   en: {
     tab: 'Arbitrage', names: ['Buy low, sell back', 'Both sides at once', 'Collect funding'], vault: 'Works from your vault', cex: 'Needs the exchange',
-    off: 'Moa does not send exchange orders yet', start: 'Start', hire: 'Give it to the hunter', noBuys: /It has not bought yet\. It buys when a chance comes\./,
+    off: 'Moa does not send exchange orders yet', start: 'Preview', hire: 'Give it to the hunter', noBuys: /It has not bought yet\. It buys when a chance comes\./,
     earn: '$1,000 earns about $0.30 a day', pay: '$1,000 would pay about $0.60 a day', range: 'Average of 100 settlements, Oct 27 – Nov 29',
-    leftOut: /Not counted: exchange fees, the pool’s gap when buying, margin and liquidation risk on the short\./, records: /\d+ of \d+ records beat the costs/,
+    leftOut: /Not counted: exchange fees, the pool’s gap when buying, margin and liquidation risk on the short\./, records: /\d+ of \d+ records were cheaper than the vault’s round trip/,
+    be: /^About [\d,]+ days of funding to pay back \$[\d.]+: buying and selling back on HSKSwap$|^The pool’s depth was not read/, never: 'Funding is below zero now: waiting never pays back the costs.',
   },
   ko: {
     tab: '아비트라지', names: ['싸게 사서 되팔기', '양쪽에서 동시에', '펀비 받기'], vault: '금고로 가능', cex: '거래소 필요',
-    off: '거래소 주문은 아직 보내지 않아요', start: '시작하기', hire: '헌터에게 맡기기', noBuys: /아직 산 적이 없어요\. 기회가 오면 사요\./,
+    off: '거래소 주문은 아직 보내지 않아요', start: '미리보기', hire: '헌터에게 맡기기', noBuys: /아직 산 적이 없어요\. 기회가 오면 사요\./,
     earn: '$1,000이면 하루 약 $0.30', pay: '$1,000이면 하루 약 $0.60를 내요', range: '10월 27일~11월 29일 정산 100번 평균',
-    leftOut: /빠진 것: 거래소 수수료, 살 때 풀 가격 차이, 선물 증거금과 청산 위험\./, records: /기록 \d+번 중 \d+번 비용을 넘었어요/,
+    leftOut: /빠진 것: 거래소 수수료, 살 때 풀 가격 차이, 선물 증거금과 청산 위험\./, records: /기록 \d+번 중 \d+번은 금고 왕복 비용보다 쌌어요/,
+    be: /^본전까지 약 [\d,]+일 · HSKSwap에서 사고 되파는 비용 \$[\d.]+$|^풀 깊이를 읽지 못해/, never: '지금은 펀딩이 0보다 낮아요. 기다려도 비용을 되찾지 못해요.',
   },
 };
 
@@ -126,18 +128,23 @@ describe('the Arbitrage tab: three strategies, one card each', () => {
         assert.equal(await hunt.locator('button.sx-go').isEnabled(), true);
         assert.match(await hunt.locator('.sx-rec').innerText(), w.noBuys);
         assert.ok((await hunt.locator('.sx-state').innerText()).trim().length > 5, 'why it waits');
-        // 2 and 3: need the exchange, and do not look as if Moa trades there
+        // 2 and 3: need the exchange, and do not look as if Moa trades there (round 9: with exchange orders off on this
+        // server their action is a grey "Preview", not a start)
         for (const kind of ['arb2', 'carry']) {
           const c = card(page, kind);
           assert.equal((await c.locator('.sx-tag').innerText()).trim(), w.cex);
           assert.equal((await c.locator('.sx-state').innerText()).trim(), w.off);
           assert.equal((await c.locator('button.sx-go').innerText()).trim(), w.start);
           assert.equal(await c.locator('button.sx-go').getAttribute('data-cex'), kind);
+          assert.equal(await c.locator('button.sx-go.b-secondary[data-preview]').count(), 1, `${kind}: a secondary preview, not a primary start`);
         }
         // 3: the stubbed funding, +0.01% every 8 hours for 100 settlements
         const carry = card(page, 'carry');
         assert.equal((await carry.locator('.sx-big').innerText()).trim(), w.earn);
         assert.equal(await carry.locator('.sx-big').getAttribute('data-side'), 'earn');
+        assert.equal(await carry.locator('.sx-big').evaluate((el) => el.classList.contains('pos')), false, 'funding to be earned is not money above the stake: neutral ink');
+        await carry.locator('.sx-be').filter({ hasText: /\S/ }).waitFor({ timeout: 30_000 });
+        assert.match((await carry.locator('.sx-be').innerText()).trim(), w.be, 'how many days of funding pay back the pool round trip');
         assert.equal((await carry.locator('.sx-rates [data-k="now"] dd').innerText()).trim(), '+0.010%');
         assert.equal((await carry.locator('.sx-rates [data-k="day"] dd').innerText()).trim(), '+0.030%');
         assert.equal((await carry.locator('.sx-rates [data-k="year"] dd').innerText()).trim(), '+10.9%');
@@ -187,7 +194,7 @@ describe('the first card: a round trip from the vault, in money', () => {
       near(left, gross - cost, 1e-12, `$${usd}: what is left is the gap less the round trip`);
       assert.equal((await hunt.locator('.sx-left').innerText()).trim(), money(left * usd), `$${usd}: the money shown is the share times the amount`);
       assert.match(await hunt.locator('.sx-cost').innerText(), new RegExp(`the gap \\${money(gross * usd).slice(1)} − round trip costs \\${money(cost * usd).slice(1)}$`));
-      assert.equal(await hunt.locator('.sx-left').evaluate((el) => el.classList.contains('pos')), left > 0, 'green only when something is left');
+      assert.equal(await hunt.locator('.sx-left').evaluate((el) => el.classList.contains('pos')), false, 'a figure that needs the gap to close is never green');
       // the same engine, run outside the browser on the pool as it is now (a swap in between may move it a hair)
       near(cost, POOL.trips[usd].cost, 2e-4, `$${usd}: the round trip cost`);
       near(left, POOL.trips[usd].left, 2e-4, `$${usd}: what is left`);
@@ -202,7 +209,7 @@ describe('the first card: a round trip from the vault, in money', () => {
     const n100 = Number(await big.getAttribute('data-v'));
     near(n100, POOL.net100, 2e-4, 'the cross-venue net at $100');
     assert.equal((await big.innerText()).trim(), money(n100 * 100));
-    assert.equal(await big.evaluate((el) => el.classList.contains('pos')), n100 > 0);
+    assert.equal(await big.evaluate((el) => el.classList.contains('pos')), false, 'needs an exchange sale the vault cannot make: never green');
     // the block and the age of the pool read stay on the card
     assert.match(await hunt.locator('.sx-now .rs').innerText(), /^Block \d{2},\d{3},\d{3}\s*·\s*read /);
     assert.deepEqual(errors, []);
@@ -286,6 +293,7 @@ describe('the funding card', () => {
     assert.equal((await big.innerText()).trim(), WORDS.en.pay);
     assert.equal(await big.getAttribute('data-side'), 'pay');
     assert.equal(await big.evaluate((el) => el.classList.contains('pos')), false, 'a cost is never green');
+    assert.equal((await card(page, 'carry').locator('.sx-be').innerText()).trim(), WORDS.en.never, 'a negative average never pays back the round trip');
     assert.equal((await card(page, 'carry').locator('.sx-rates [data-k="day"] dd').innerText()).trim(), '−0.060%');
     assert.equal((await card(page, 'carry').locator('.sx-rates [data-k="year"] dd').innerText()).trim(), '−21.9%');
     assert.deepEqual(await page.locator('.sx-fund-head span').allInnerTexts(), ['avg +0.010%', 'avg −0.020%']);
@@ -318,17 +326,17 @@ describe('the funding card', () => {
     await done();
   });
 
-  // The exchange start flow belongs to another team; src/cexStart.tsx is a placeholder here. This checks only that the
-  // two cards hand over to it, with what was asked for. When the real flow replaces the placeholder, adjust the selector.
-  test('Start on the exchange cards opens the exchange start flow for that strategy: the key first, then that no order is sent yet', async () => {
+  // This checks only that the two cards hand over to the exchange flow (src/cexStart.tsx), with what was asked for.
+  // With exchange orders off on this server (round 9) it opens straight on its one preview page: no steps.
+  test('Preview on the exchange cards opens the exchange preview for that strategy: no steps, orders off said plainly', async () => {
     const { page, errors, done } = await arb('desktop', 'en');
     for (const kind of ['arb2', 'carry']) {
       await card(page, kind).locator('button.sx-go').click();
       const flow = page.locator(`.cs[data-kind="${kind}"]`);
       await flow.waitFor({ timeout: 5_000 });
-      assert.equal(await flow.getAttribute('data-step'), '1', 'it opens on connecting the exchange key');
-      await page.locator('.cs-next').click();
-      await page.locator('.cs[data-step="2"]').waitFor({ timeout: 5_000 });
+      assert.equal(await flow.getAttribute('data-step'), 'preview', 'it opens on the preview page');
+      assert.equal(await page.locator('.cs-steps, .cs-next').count(), 0);
+      assert.match(await page.locator('.cs-truth').innerText(), /Exchange orders are off on this server/);
       await page.locator('.cs-close').click();
       await flow.waitFor({ state: 'detached', timeout: 5_000 });
     }

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { autoBlock, MIN_REST_MS, newRunnerState, nextPassAt, pauseForMove, signalTtl, startRunner, tick, TICK_MS, withDeadline, type Deps } from './autoRunner.ts';
+import { autoBlock, MIN_REST_MS, newRunnerState, nextPassAt, pauseForMove, signalTtl, startRunner, tick, TICK_MS, vaultCaps, withDeadline, type Deps } from './autoRunner.ts';
+import { fitToHeld } from './executor.ts';
 import { openStore } from './autoStore.ts';
 import { book, type HiredAgent, type Signal } from '../src/runner.ts';
 
@@ -16,9 +17,9 @@ const agent = (over: Partial<HiredAgent> = {}): HiredAgent => ({
 
 /** A stand-in chain and market: fills every order at $2,000 per ETH and remembers what it was asked. */
 function world(signal: Signal, vault: Partial<Awaited<ReturnType<Deps['status']>>> = {}) {
-  const sent: { side: string; amount: number; note: string }[] = [];
+  const sent: { side: string; amount: number; note: string; partial?: boolean }[] = [];
   const stops: string[] = [];
-  const state = { signal, fail: false, vault: { configured: true, maxTradeUsdt: '50', maxDailyUsdt: '100', holdings: [] as { symbol: string; amount: string; stopDue?: boolean }[], ...vault } };
+  const state = { signal, fail: false, vault: { configured: true, maxTradeUsdt: '50', maxDailyUsdt: '100', holdings: [] as { symbol: string; amount: string; stopDue?: boolean }[], ...vault } as Awaited<ReturnType<Deps['status']>> & { holdings: { symbol: string; amount: string; stopDue?: boolean }[] } };
   const deps: Deps = {
     status: async () => state.vault,
     signal: async () => state.signal,
@@ -26,7 +27,9 @@ function world(signal: Signal, vault: Partial<Awaited<ReturnType<Deps['status']>
       sent.push(req);
       if (state.fail) return { ok: false, reason: 'DailyCapExceeded(110000000, 100000000)' };
       const eth = req.side === 'buy' ? req.amount / 2000 : req.amount;
-      state.vault.holdings = [{ symbol: 'WETH', amount: String(req.side === 'buy' ? eth : 0) }];
+      // the vault's coin: what was there, plus a buy or minus a sale
+      const had = Number(state.vault.holdings[0]?.amount ?? 0);
+      state.vault.holdings = [{ symbol: 'WETH', amount: String(Math.max(0, had + (req.side === 'buy' ? eth : -eth))) }];
       return { ok: true, txHash: '0xabc', explorerUrl: 'https://x/tx/0xabc', amountIn: String(req.amount), amountOut: String(req.side === 'buy' ? eth : eth * 2000), tokenIn: '', tokenOut: '', block: '1' };
     },
     stop: async (_owner, asset) => { stops.push(asset); state.vault.holdings = []; return { ok: true, txHash: '0xstop', explorerUrl: 'https://x/tx/0xstop', amountOut: '17' }; },
@@ -34,7 +37,7 @@ function world(signal: Signal, vault: Partial<Awaited<ReturnType<Deps['status']>
   return { deps, sent, stops, state };
 }
 
-test('an agent on auto buys when its signal is on, once, with no one asked', async () => {
+test('an agent on auto buys when its signal is on, with no one asked, and fills its budget one slice a pass', async () => {
   const store = openStore();
   store.put(OWNER, agent());
   const w = world({ kind: 'position', live: true });
@@ -46,8 +49,11 @@ test('an agent on auto buys when its signal is on, once, with no one asked', asy
   assert.equal(h.fills.length, 1);
   assert.equal(h.pending, undefined);
   assert.equal(h.log.at(-1)?.k, 'filled');
-  await tick(store, w.deps, NOW + 300_000);
-  assert.equal(w.sent.length, 1, 'holding and the signal still on: nothing more to do');
+  // Changed on purpose (round 9, R1): with the signal still on it tops up, one $10 slice a pass, until it holds its
+  // $100 budget at cost; then nothing more (it used to stop at the first $10).
+  for (let k = 1; k <= 12; k++) await tick(store, w.deps, NOW + k * 300_000);
+  assert.deepEqual(w.sent.map((x) => x.amount), Array(10).fill(10), 'ten slices of $10, then full');
+  assert.equal(book(store.list(OWNER)[0]).basis, 100);
 });
 
 test('it sells what it holds when the signal goes off, and never more than the vault has', async () => {
@@ -80,13 +86,44 @@ test('limits are the owner\'s choice: with none set on the vault, an agent on au
   store.put(OWNER, agent({ budgetUsd: 15 }));
   const w = world({ kind: 'position', live: true }, { maxDailyUsdt: undefined, maxTradeUsdt: undefined });
   await tick(store, w.deps, NOW);
-  assert.deepEqual(w.sent.map((x) => x.amount), [10]);
-  // sold, signal on again: only what is left of its budget
-  w.state.signal = { kind: 'position', live: false };
   await tick(store, w.deps, NOW + 300_000);
-  w.state.signal = { kind: 'position', live: true };
   await tick(store, w.deps, NOW + 600_000);
-  assert.deepEqual(w.sent.map((x) => [x.side, x.amount]).at(-1), ['buy', 5]);
+  assert.deepEqual(w.sent.map((x) => x.amount), [10, 5], 'it fills its $15 budget and stops there');
+  // Changed on purpose (round 9, R1): sold, signal on again: its budget is free again (it is the most it holds at
+  // cost, not its lifetime buys), so it fills it again.
+  w.state.signal = { kind: 'position', live: false };
+  await tick(store, w.deps, NOW + 900_000);
+  w.state.signal = { kind: 'position', live: true };
+  await tick(store, w.deps, NOW + 1_200_000);
+  await tick(store, w.deps, NOW + 1_500_000);
+  assert.deepEqual(w.sent.map((x) => [x.side, x.amount]).slice(-2), [['buy', 10], ['buy', 5]]);
+});
+
+test('it never asks for more than the vault allows now: the smaller of its limits and the session’s, and what is left of the day', async () => {
+  const store = openStore();
+  store.put(OWNER, agent());
+  const w = world({ kind: 'position', live: true }, { maxTradeUsdt: '50', sessionMaxTradeUsdt: '7', remainingTodayUsdt: '12' });
+  await tick(store, w.deps, NOW);
+  w.state.vault.remainingTodayUsdt = '5';
+  await tick(store, w.deps, NOW + 300_000);
+  w.state.vault.remainingTodayUsdt = '0';
+  await tick(store, w.deps, NOW + 600_000);
+  assert.deepEqual(w.sent.map((x) => x.amount), [7, 5], 'the session caps a slice at $7; then $5 is all that is left of the day; then nothing is sent');
+  assert.ok(w.sent.every((x) => x.partial === true), 'an agent buy asks the vault to buy what it can if it holds less');
+  assert.equal(store.list(OWNER)[0].log.at(-1)?.k, 'filled', 'a used-up day is waited out, not a refused order');
+  assert.deepEqual(vaultCaps({ configured: true, maxTradeUsdt: '50', sessionMaxTradeUsdt: '20', remainingTodayUsdt: '30' }), { maxTradeUsd: 20, dayLeftUsd: 30 });
+  assert.deepEqual(vaultCaps({ configured: true }), {}, 'a limit not read is no cap here (the vault still checks it)');
+});
+
+test('a vault that holds less USDT than a buy asks for buys what it holds, at least $1 (R3)', () => {
+  assert.equal(fitToHeld(true, 10_000_000n, 25_000_000n, true), 10_000_000n, 'enough: all of it');
+  assert.equal(fitToHeld(true, 10_000_000n, 6_500_000n, true), 6_500_000n, 'short: what the vault holds');
+  // Selling all: a quantity that rounds a hair above the balance is that rounding; a real shortfall is still refused.
+  assert.equal(fitToHeld(false, 1241337855110502000000n, 1241337855110501972273n), 1241337855110501972273n, 'sell all: the rounding is dropped');
+  assert.equal(fitToHeld(false, 1_000_000n, 900_000n), null, 'a real shortfall on a sale is refused');
+  assert.equal(fitToHeld(true, 10_000_000n, 900_000n, true), null, 'under $1: not sent');
+  assert.equal(fitToHeld(true, 10_000_000n, 6_500_000n), null, 'a chat order or an arbitrage leg is exact');
+  assert.equal(fitToHeld(false, 10n ** 18n, 10n ** 17n, true), null, 'a sale is never resized here (the runner sells what the vault holds)');
 });
 
 test('an order the vault refuses is logged and not sent again every five minutes', async () => {
@@ -100,6 +137,13 @@ test('an order the vault refuses is logged and not sent again every five minutes
   assert.equal(w.sent.length, 1);
   const last = store.list(OWNER)[0].log.at(-1);
   assert.ok(last?.k === 'failed' && /DailyCapExceeded/.test(last.reason));
+  // It tries again at its next check (a daily rule: the next UTC midnight), not only after its signal has flipped.
+  const midnight = Math.floor(NOW / DAY) * DAY + DAY;
+  assert.deepEqual(store.list(OWNER)[0].rest, { until: midnight, why: 'failed' });
+  w.state.fail = false;
+  await tick(store, w.deps, midnight + 300_000);
+  assert.equal(w.sent.length, 2);
+  assert.equal(store.list(OWNER)[0].fills.length, 1);
 });
 
 test('a collect agent buys once a day, by its multiplier, and skips a day the rule says to sit out', async () => {
@@ -127,26 +171,41 @@ test('a stop-loss that is due is carried out, and the agent on that coin gets th
   assert.equal(book(h).qty, 0);
   assert.equal(h.fills.at(-1)?.usd, 17);
   assert.equal(h.fills.at(-1)?.txHash, '0xstop');
-  // the signal is still on, but it does not buy straight back in
+  // Changed on purpose (round 9, R2): the signal is still on, but it does not buy straight back in: it rests until its
+  // next scheduled check (a daily rule: the next UTC midnight) and says so; then it decides afresh and buys again.
+  // (It used to wait for its signal to go off and on again; a weight agent waited for a target that never came.)
+  const midnight = Math.floor(NOW / DAY) * DAY + DAY;
+  assert.deepEqual(h.rest, { until: midnight, why: 'stop' });
+  assert.deepEqual(h.log.at(-1), { at: NOW + 300_000, k: 'skipped', why: { k: 'afterStop', until: midnight } });
   await tick(store, w.deps, NOW + 600_000);
-  assert.equal(w.sent.length, 1);
-  // only after the signal has gone off and come on again
   w.state.signal = { kind: 'position', live: false };
   await tick(store, w.deps, NOW + 900_000);
   w.state.signal = { kind: 'position', live: true };
   await tick(store, w.deps, NOW + 1_200_000);
-  assert.equal(w.sent.length, 2);
+  assert.equal(w.sent.length, 1, 'nothing before the next check, whatever the signal does');
+  await tick(store, w.deps, midnight + 300_000);
+  assert.deepEqual(w.sent.map((x) => [x.side, x.amount]).at(-1), ['buy', 10], 're-armed: it buys at its next check');
 });
 
-test('after a stop-loss, an agent that buys on a schedule is paused instead of buying again the next day', async () => {
+test('after a stop-loss, a weight agent (the default basket) buys back at its next monthly check; a collect agent the next day', async () => {
   const store = openStore();
-  store.put(OWNER, agent({ source: { type: 'market', agentId: 'smart:ETH', kind: 'collect', rule: 'smart', base: 'ETH' } }));
-  const w = world({ kind: 'collect', mult: 1 });
+  store.put(OWNER, agent({ id: 'b1', perBuyUsd: 100, source: { type: 'market', agentId: 'basket:ETH', kind: 'position', rule: 'basket', base: 'ETH' } }));
+  store.put(OWNER, agent({ id: 'c1', source: { type: 'market', agentId: 'smart:ETH', kind: 'collect', rule: 'smart', base: 'ETH' } }));
+  const w = world({ kind: 'weight', target: 0.67, band: 0.25, price: 2000 });
+  w.deps.signal = async (h) => (h.id === 'b1' ? { kind: 'weight', target: 0.67, band: 0.25, price: 2000 } : { kind: 'collect', mult: 1 });
   await tick(store, w.deps, NOW);
-  w.state.vault.holdings = [{ symbol: 'WETH', amount: '0.005', stopDue: true }];
-  await tick(store, w.deps, NOW + DAY + 1000);
-  assert.equal(store.list(OWNER)[0].paused, true);
-  assert.equal(w.sent.length, 1);
+  assert.deepEqual(w.sent.map((x) => x.amount).sort((x, y) => y - x), [50, 10], 'the basket buys up to the vault’s $50 limit, the collect agent its $10');
+  w.state.vault.holdings = [{ symbol: 'WETH', amount: '0.03', stopDue: true }];
+  await tick(store, w.deps, NOW + 300_000);
+  const [b, c] = ['b1', 'c1'].map((id) => store.list(OWNER).find((x) => x.id === id)!);
+  assert.deepEqual([book(b).qty, book(c).qty, b.paused, c.paused], [0, 0, false, false], 'both sold out by the stop; neither is paused');
+  const month = new Date(NOW), nextMonth = Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 1);
+  assert.equal(b.rest?.until, nextMonth);
+  await tick(store, w.deps, NOW + DAY + 600_000);
+  assert.deepEqual(w.sent.slice(2).map((x) => x.amount), [10], 'the next day: only the collect agent buys');
+  await tick(store, w.deps, nextMonth + 300_000);
+  assert.ok(w.sent.slice(3).some((x) => x.side === 'buy' && x.amount === 50), 'the basket buys back at its next monthly check');
+  assert.equal(book(store.list(OWNER).find((x) => x.id === 'b1')!).basis, 50);
 });
 
 test('an owner with a vault and no auto agent still has stop-losses watched', async () => {
@@ -278,18 +337,19 @@ test('the spread hunter on auto: the runner reads this server’s gap record, bu
   assert.equal(w.sent[0].amount, 10);
   assert.ok(book(store.list(OWNER)[0]).qty > 0);
 
-  // someone who hires while that discount is already held does not join it
+  // someone who hires while that discount is already held does not join it (the first one tops up its own hold)
   store.put(OWNER, { ...hunter, id: 'h2', createdAt: T0 + 30.9 * H });
   await tick(store, deps, T0 + 31 * H + 60_000, state);
-  assert.equal(w.sent.length, 1, 'the late hire bought nothing; the first one is not asked twice');
+  assert.equal(store.list(OWNER).find((a) => a.id === 'h2')!.fills.length, 0, 'the late hire bought nothing');
   assert.equal(state.agents.get('h2')?.k, 'idle');
+  assert.deepEqual(w.sent.map((x) => [x.side, x.amount]), [['buy', 10], ['buy', 10]], 'the first one fills its budget: one more $10 slice');
 
   // the pool comes back to the exchange price: the record sells, and so does the vault
   record = rec(33, 30.5, 32);
   assert.equal(hunterRun(record).holding, false);
   await tick(store, deps, T0 + 33 * H, state);
-  assert.equal(w.sent.length, 2);
-  assert.equal(w.sent[1].side, 'sell');
+  assert.equal(w.sent.length, 3);
+  assert.equal(w.sent[2].side, 'sell');
   assert.equal(book(store.list(OWNER).find((a) => a.id === 'h1')!).qty, 0);
   setGapSource(async () => []);
 });

@@ -12,7 +12,7 @@
 // exchange limits (read here from /api/cex/status); and the mode is fixed to what the server can run: on its own.
 // Where this server runs no auto agents, or the wallet's exchange trading is off, the sheet says so and hires nothing.
 import { useEffect, useMemo, useState } from 'react';
-import { isWeightRule, needsLabConfirm, rescoreAt, ruleReads, sourceReads, unproven, type Agent } from './agents.ts';
+import { BAND, isWeightRule, needsLabConfirm, rescoreAt, ruleReads, sourceReads, unproven, type Agent } from './agents.ts';
 import { pct } from './AgentCard.tsx';
 import { describe, scheduleOf, type Plan } from './intent.ts';
 import { useT } from './i18n.ts';
@@ -25,12 +25,13 @@ import { newId } from './runner.ts';
 import { sharedLabel, whoText } from './Shared.tsx';
 import { Icon } from './Icons.tsx';
 import { AiBadge } from './AiPanel.tsx';
-import { book, type Amounts, type HireChoice, type HiredAgent, type Mode } from './runner.ts';
+import { book, budgetUsed, spendsOnce, type Amounts, type HireChoice, type HiredAgent, type Mode } from './runner.ts';
 import { hiredName, money } from './hiredText.ts';
 import { setLimits, setSession, setStopLoss, type SendResult } from './account.ts';
 import { WaitDots } from './motion.tsx';
-import { BUDGET_STEPS, mayDouble, PER_STEPS, startAmounts, walletSteps } from './hireSteps.ts';
+import { BUDGET_STEPS, fillPlan, mayDouble, PER_STEPS, startAmounts, suggestedDay, walletSteps } from './hireSteps.ts';
 import { readCexStatus, type CexStatus } from './cexStart.tsx';
+import { amountProblem, MAX_AMOUNT, wonText, type AmountProblem } from './amountInput.ts';
 import { loadRunnerStatus } from './RunnerPanel.tsx';
 
 const AMOUNT = /^\d+(\.\d{1,6})?$/;
@@ -46,22 +47,30 @@ export type HireTarget =
 // Steps for the − and + buttons (hireSteps.ts). They are only a convenience: the field takes any amount.
 const PER = PER_STEPS, BUDGET = BUDGET_STEPS;
 
-/** A dollar amount: type any number, or step through the usual ones. */
-export function Stepper({ id, value, options, onChange, label }: { id: string; value: number; options: number[]; onChange: (v: number) => void; label: string }) {
+/**
+ * A dollar amount: type any number, or step through the usual ones. With `onProblem`, what is typed is checked
+ * (src/amountInput.ts): an empty field, 0 or more than the most stays on screen as typed and is reported, instead of
+ * the last good amount standing in for it unseen; the sheet then waits and says why.
+ */
+export function Stepper({ id, value, options, onChange, label, onProblem }: { id: string; value: number; options: number[]; onChange: (v: number) => void; label: string; onProblem?: (p: AmountProblem) => void }) {
   const [text, setText] = useState(String(value));
   useEffect(() => { setText((cur) => (Number(cur) === value ? cur : String(value))); }, [value]);
+  const problem = onProblem ? amountProblem(text) : null;
+  useEffect(() => { onProblem?.(problem); }, [problem]); // eslint-disable-line react-hooks/exhaustive-deps
   const lower = [...options].reverse().find((o) => o < value), higher = options.find((o) => o > value);
   const typed = (raw: string) => {
     const v = raw.replace(/[^\d.]/g, '');
     setText(v);
+    // Reported in the same update as the text, so the button is never a frame behind what was typed.
+    onProblem?.(amountProblem(v));
     const n = Number(v);
-    if (v && Number.isFinite(n) && n > 0) onChange(Math.round(n * 100) / 100);
+    if (v && Number.isFinite(n) && n > 0 && (!onProblem || amountProblem(v) === null)) onChange(Math.round(n * 100) / 100);
   };
   return (
-    <span className="stepper" role="group" aria-label={label}>
-      <button type="button" disabled={lower === undefined} onClick={() => onChange(lower!)} aria-label={`${label} −`}>−</button>
-      <span className="stepper-in"><i aria-hidden>$</i><input id={id} inputMode="decimal" autoComplete="off" value={text} onChange={(e) => typed(e.target.value)} onBlur={() => setText(String(value))} aria-label={label} /></span>
-      <button type="button" disabled={higher === undefined} onClick={() => onChange(higher!)} aria-label={`${label} +`}>+</button>
+    <span className={`stepper${problem ? ' bad' : ''}`} role="group" aria-label={label}>
+      <button type="button" disabled={lower === undefined} onClick={() => { setText(String(lower)); onChange(lower!); }} aria-label={`${label} −`}>−</button>
+      <span className="stepper-in"><i aria-hidden>$</i><input id={id} inputMode="decimal" autoComplete="off" value={text} onChange={(e) => typed(e.target.value)} onBlur={() => { if (!problem) setText(String(value)); }} aria-label={label} aria-invalid={!!problem} /></span>
+      <button type="button" disabled={higher === undefined} onClick={() => { setText(String(higher)); onChange(higher!); }} aria-label={`${label} +`}>+</button>
     </span>
   );
 }
@@ -113,7 +122,10 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   // What is already set on the vault is shown as it is.
   const [dayOn, setDayOn] = useState(true);
   const [dayText, setDayText] = useState<string | null>(vault?.maxDailyUsdt ?? null);   // null: follow the suggestion
-  const day = dayText ?? String(Math.max(per * 3, per));
+  // An agent that goes in and out or holds a share (not a collect agent, not a plan) may fill its whole budget in a
+  // day when its rule says so, and its budget is the most it holds at cost (runner.ts budgetUsed).
+  const inOut = target.kind === 'agent' ? target.agent.kind === 'position' : target.kind === 'edit' && !spendsOnce(target.hired);
+  const day = dayText ?? String(suggestedDay(per, budget, inOut));
   const [stopOn, setStopOn] = useState(true);
   const [stop, setStop] = useState(String((vault?.stopLossBps || 1000) / 100));
   const dayOk = !dayOn || (AMOUNT.test(day) && Number(day) > 0);
@@ -141,7 +153,8 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const saveFee = feeVault && (approved === 'fail' || (typeof approved === 'number' && approved < fee));
   const feeLoading = feeVault && approved === null;
   // Per-agent budgets on the vault (version 3, when the owner turned them on): this agent may spend what is left of its budget.
-  const spent = target.kind === 'edit' ? book(target.hired).spent : 0;
+  // (An in/out or weight agent's budget is freed by its sales, so only what it holds at cost is in use.)
+  const spent = target.kind === 'edit' ? budgetUsed(target.hired) : 0;
   // Version 3: Moa's agent key trades only inside the owner's session (until when, which coins, most per buy). When
   // the session is missing, ending within a week, on another key, without this coin or below this buy, hiring renews
   // it for 90 days: one more confirmation in the wallet.
@@ -178,7 +191,16 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
     setBudget((b) => Math.min(b, cexMine.maxDayUsd));
     setPer((p) => Math.min(p, cexMine.maxOrderUsd, cexMine.maxDayUsd));
   }, [cexMine?.maxDayUsd, cexMine?.maxOrderUsd]); // eslint-disable-line react-hooks/exhaustive-deps
-  const valid = per > 0 && (weighted || budget >= per) && (onCex ? cexOk : !auto || (real && dayOk && stopOk && !autoOff)) && !feeLoading && (!lab || labOk);
+  // What is typed in the two fields: an empty field or 0 is not an amount (the button waits and says why).
+  const [perBad, setPerBad] = useState<AmountProblem>(null);
+  const [budgetBad, setBudgetBad] = useState<AmountProblem>(null);
+  const typedBad = budgetBad ?? (weighted ? null : perBad);
+  // Above what the vault holds, or above its daily limit: allowed, and said (the vault buys what it can, a day at a time).
+  const vaultUsdt = real && !onCex && vault?.usdtBalance !== undefined ? Number(vault.usdtBalance) : undefined;
+  const overBalance = vaultUsdt !== undefined && Number.isFinite(vaultUsdt) && !budgetBad && budget > vaultUsdt;
+  const dayCap = real && !onCex && vault?.maxDailyUsdt !== undefined ? Number(vault.maxDailyUsdt) : undefined;
+  const overDay = dayCap !== undefined && Number.isFinite(dayCap) && !typedBad && (weighted ? budget : per) > dayCap;
+  const valid = !typedBad && per > 0 && (weighted || budget >= per) && (onCex ? cexOk : !auto || (real && dayOk && stopOk && !autoOff)) && !feeLoading && (!lab || labOk);
   // The agent's past results rescored at the budget chosen (price impact grows with size on a thin pool).
   const [atSize, setAtSize] = useState<{ usd: number; edge: number } | null>(null);
   useEffect(() => {
@@ -192,8 +214,12 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
   const doubles = mayDouble(rule);
   // What it looks at to decide (agents.ts); where it trades is the same for every agent: HSKSwap, from the vault.
   const reads = target.kind === 'agent' ? ruleReads(target.agent.rule) : target.kind === 'edit' ? sourceReads(target.hired.source) : sourceReads({ type: 'custom' });
-  // How many buys the budget covers at this size: the plain version of "per buy" and "budget".
+  // How many buys the budget covers at this size: the plain version of "per buy" and "budget" (an agent that spends
+  // its budget once). An in/out agent instead fills its budget in slices while its signal is on, sells it all when it
+  // turns off and fills again the next time (runner.ts decide); a slice is never above the vault's per-trade limit.
   const times = per > 0 ? Math.floor(budget / per + 1e-9) : 0;
+  const fills = inOut && !weighted;
+  const fill = fillPlan(per, budget, onCex && cexMine ? cexMine.maxOrderUsd : maxTrade);
   // The demo notice only once the vault has answered: while it loads nothing is known yet.
   const why = vaultWhy(vault);
   const plan = target.kind === 'custom' ? target.plan : target.kind === 'edit' && target.hired.source.type === 'custom' ? target.hired.source.plan : undefined;
@@ -297,18 +323,29 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
         <div className={weighted ? 'hire-one' : 'hire-two'}>
           {!weighted && <label className="field" htmlFor="hire-per">
             <span>{t.hsPer}</span>
-            <Stepper id="hire-per" label={t.hsPer} value={per} options={PER} onChange={setPerKeep} />
+            <Stepper id="hire-per" label={t.hsPer} value={per} options={PER} onChange={setPerKeep} onProblem={setPerBad} />
+            {perBad && <small className="hire-bad" role="alert">{perBad === 'max' ? t.hsMaxAmount(MAX_AMOUNT.toLocaleString('en-US')) : t.hsMinAmount}</small>}
           </label>}
           <label className="field" htmlFor="hire-budget">
-            <span>{t.hsBudget}</span>
-            <Stepper id="hire-budget" label={t.hsBudget} value={budget} options={BUDGET} onChange={setBudget} />
+            <span>{t.hsBudget}{lang === 'ko' && !budgetBad && <small className="hire-won" data-tip={t.hsWonTip} title={t.hsWonTip}>{t.hsWon(wonText(budget))}</small>}</span>
+            <Stepper id="hire-budget" label={t.hsBudget} value={budget} options={BUDGET} onChange={setBudget} onProblem={setBudgetBad} />
+            {budgetBad && <small className="hire-bad" role="alert">{budgetBad === 'max' ? t.hsMaxAmount(MAX_AMOUNT.toLocaleString('en-US')) : t.hsMinAmount}</small>}
+            {overBalance && <small className="hire-over">{t.hsOverBalance(money(vaultUsdt!))}</small>}
+            {overDay && <small className="hire-over">{t.hsOverDay(money(dayCap!))}</small>}
           </label>
         </div>
         {atSize && atSize.usd === budget && <p className="hire-sub">{t.hsAtSize(`$${money(budget)}`, t.vsHold(pct(atSize.edge)))}</p>}
-        {weighted ? <p className="hire-times">{isAiRule ? t.aiHsWeight : t.hsWeight}</p> : budget < per ? <p className="hire-sub warn">{t.hsBudgetLow}</p> : <p className="hire-times">{t.hsTimes(times)}</p>}
+        {weighted ? <p className="hire-times">{isAiRule ? t.aiHsWeight : rule && isWeightRule(rule) ? t.hrWeight(Math.round(BAND[rule] * 100)) : t.hsWeight}</p> : budget < per ? <p className="hire-sub warn">{t.hsBudgetLow}</p> : fills ? (
+          <>
+            <p className="hire-times">{t.hrFill(money(fill.slice), money(budget), fill.parts)}</p>
+            {fill.parts > 1 && <p className="hire-sub">{auto || onCex ? t.hrFillAuto : t.hrFillAsk}</p>}
+            <p className="hire-sub">{t.hrFillOff}</p>
+          </>
+        ) : <p className="hire-times">{t.hsTimes(times)}</p>}
         {!weighted && !auto && per > maxTrade && <p className="hire-sub warn">{t.hsOverLimit(money(maxTrade))}</p>}
+        {fills && auto && !onCex && real && dayOn && dayOk && Number(day) >= per && Number(day) < budget && <p className="hire-sub">{t.hrDaySlow(money(Number(day)))}</p>}
         {doubles && <p className="hire-sub">{t.hsDouble(money(Math.min(per * 2, maxTrade)))}</p>}
-        {editing && <p className="hire-sub">{t.hsSpent(money(book(target.hired).spent))}</p>}
+        {editing && <p className="hire-sub">{inOut ? t.hrHeld(money(budgetUsed(target.hired))) : t.hsSpent(money(book(target.hired).spent))}</p>}
 
         {!onCex && <div className="field">
           <span>{t.hsMode}</span>
@@ -362,7 +399,7 @@ export default function HireSheet({ target, vault, onClose, onConfirm, onReloadV
             <span className="hire-lab-ok"><input type="checkbox" checked={labOk} onChange={(e) => setLabOk(e.target.checked)} />{t.tierLabConfirm}</span>
           </label>
         )}
-        <ul className="hire-checks">{(onCex ? t.hsCexChecks : t.hsChecks).map((c) => <li key={c}><Icon name="check" size={16} />{c}</li>)}</ul>
+        <ul className="hire-checks">{(onCex ? (inOut ? t.hrCexChecksHold : t.hsCexChecks) : inOut ? t.hrChecksHold : t.hsChecks).map((c) => <li key={c}><Icon name="check" size={16} />{c}</li>)}</ul>
         <p className="hire-trust"><a href="?trust" target="_blank" rel="noreferrer">{t.navTrust} ↗</a></p>
         {!onCex && (why === 'login' || why === 'off') && <p className="hire-note demo">{why === 'login' ? t.hsLogin : t.hsDemo}</p>}
       </div>

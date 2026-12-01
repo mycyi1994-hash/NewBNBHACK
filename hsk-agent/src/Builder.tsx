@@ -197,7 +197,7 @@ function RuleSide({ list, onChange, side, adv, quick, quickNames, t, lang }: {
   );
 }
 
-export default function Builder({ draft, onOpen }: { draft: BuildDraft | null; onOpen: (a: Agent) => void }) {
+export default function Builder({ draft, onOpen, onHire }: { draft: BuildDraft | null; onOpen: (a: Agent) => void; /** a saved agent's 맡기기: the hire sheet, on its rule scored now */ onHire?: (a: Agent) => void }) {
   const { t, lang } = useT();
   const toast = useToast();
   const mine = useMade();
@@ -523,6 +523,7 @@ export default function Builder({ draft, onOpen }: { draft: BuildDraft | null; o
                   <span className="bd-mine-act">
                     <button type="button" className="btn" onClick={() => { setD({ ...s }); setWords(''); setRead(null); setStarted(true); setStep(2); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>{t.buEdit}</button>
                     <button type="button" className="btn" onClick={async () => { if (!m) return; const a = await scoreMadeLive(s, m); if (a) onOpen(a); }}>{t.buOpen}</button>
+                    {onHire && <button type="button" className="btn-primary bd-hire" disabled={!m} onClick={async () => { if (!m) return; const a = await scoreMadeLive(s, m); if (a) onHire(a); }}>{t.buHire}</button>}
                     <button type="button" className="btn" onClick={() => setSharing(s)}><Icon name="share" size={16} />{t.shShare}</button>
                     <button type="button" className="icon-btn" onClick={() => { removeMade(s.id); if (d.id === s.id) setD({ ...d, id: undefined }); }} aria-label={t.buDelete} data-tip={t.buDelete}><Icon name="trash" size={18} /></button>
                   </span>

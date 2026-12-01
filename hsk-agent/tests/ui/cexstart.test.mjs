@@ -1,7 +1,8 @@
 // Exchange orders on screen (src/cexStart.tsx, src/cexStep.tsx, the hire sheet's exchange mode), with /api/cex/*
 // answered here (the server side has its own tests: server/cexTrade.test.ts). Nothing in this file reaches an
 // exchange. What is held:
-//   - the server's switch off (the default): every screen says what it said before exchange orders existed;
+//   - the server's switch off (the default): no steps (round 9), one preview page that says orders are off here,
+//     offers the DEX and folds the key form; the lines elsewhere say what they said before exchange orders existed;
 //   - the switch on: the beta notice, the wallet's own switch with its two limits, then the start;
 //   - an agent started on the exchange is hired through the ordinary hire sheet, with venue 'cex';
 //   - arbitrage: amount → preview → one Confirm → each way it can end, an unknown outcome shown as unknown;
@@ -80,7 +81,8 @@ async function flow(size, lang, api, target = 'arb2:ETH') {
     return route.fulfill({ status, json });
   });
   await page.goto(`${BASE}/?cexstart=${target}`);
-  await page.waitForSelector('.modal .cs[data-step="2"] .cs-two', { timeout: 30_000 });
+  // Off: the preview page (no steps). On: step 2 (a connected key skips step 1).
+  await page.waitForSelector('.modal .cs[data-step="2"] .cs-two, .modal .cs[data-step="preview"] .cs-two', { timeout: 30_000 });
   const shot = async (name) => { if (!shots) return; await page.waitForTimeout(350); await page.locator('.modal').screenshot({ path: join(shots, `cexstart-${name}-${lang}-${size === 'desktop' ? 1440 : 390}.png`) }); };
   /** Everything in the sheet stays inside it, and the page does not scroll sideways. */
   const fits = async () => {
@@ -95,18 +97,18 @@ const text = (page, sel) => page.locator(sel).innerText();
 
 describe('the server’s switch is off (the default): nothing is said to work', () => {
   for (const size of ['desktop', 'phone']) {
-    test(`${size}: step 2 says the same truth as before, with no switch, no amount and no way to send anything`, async () => {
+    test(`${size}: one preview page, no steps: orders are off here, said plainly, with no switch, no amount and no way to send anything`, async () => {
       const api = exchangeApi({ trading: 'off', futures: 'off' });
       const { page, errors, shot, fits, sent, done } = await flow(size, 'ko', api);
       assert.equal(await page.locator('.cs-two').getAttribute('data-trading'), 'off');
+      assert.equal(await page.locator('.modal .cs-steps, .modal .cs-next, .modal .cs-back').count(), 0, 'no wizard steps while orders are off');
       const truth = await text(page, '.cs-truth');
-      assert.match(truth, /거래소에서는 아직 시작할 수 없어요/);
+      assert.match(truth, /이 서버에서는 거래소 주문이 꺼져 있어요/);
       assert.match(truth, /아직 HashKey 거래소로 주문을 보내지 않아요\. 시작된 것도, 거기서 돌아가는 것도 없어요\./);
       assert.equal(await page.locator('.cs-beta, .cs-wallet, .cs-preview, .cs-confirm, .cs-go, .cs-log-btn, input[id^="cs-"]').count(), 0);
-      await page.locator('.cs-back').click();
-      assert.match(await text(page, '.cs-now'), /지금은 키를 연결하고 잔고를 보는 데까지 돼요\. 거래소 주문은 아직 보내지 않아요\./);
+      // The key card is folded under the page; opened, it says what a key does here.
+      await page.locator('.cs-key-btn').click();
       assert.match(await text(page, '.cex-notes'), /지금은 연결하면 거래소 잔고를 보여 줘요\. 거래소 주문은 아직 보내지 않아요\./);
-      await page.locator('.cs-next').click();
       await fits(); await shot('off');
       assert.deepEqual(sent('trading').concat(sent('propose'), sent('arb')), [], 'nothing was posted');
       assert.equal(api.s.asked.filter((a) => a.name === 'switch').length, 1, 'the switch was read once for the page');
@@ -121,7 +123,7 @@ describe('the server’s switch is off (the default): nothing is said to work', 
     api.answer = (name, body) => (name === 'switch' ? [404, { error: 'not found' }] : name === 'status' ? { connected: true, canStore: true, key: 'MoaT…7777', connectedAt: AT, checkedAt: AT, balances: [] } : real(name, body));
     const { page, errors, done } = await flow('desktop', 'en', api);
     assert.equal(await page.locator('.cs-two').getAttribute('data-trading'), 'off');
-    assert.match(await text(page, '.cs-truth'), /It cannot start on the exchange yet\./);
+    assert.match(await text(page, '.cs-truth'), /Exchange orders are off on this server/);
     assert.deepEqual(errors, []);
     await done();
   });

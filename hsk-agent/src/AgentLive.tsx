@@ -1,12 +1,13 @@
 // A hired agent as it shows up in Moa's conversation: the moment it is given money (HireCard) and its state
 // when asked about it later (StatusCard). Both read the agent's own record and the live price, wear the agent's
 // colour (the same one as on "My agents" and in the top bar), and move only while the agent is running.
+import { perBuyOf } from './perBuy.ts';
 import { useRemoveAsk } from './RemoveAgent.tsx';
 import type { CSSProperties } from 'react';
 import { useT, type Strings } from './i18n.ts';
 import { Face, pct, ruleLines } from './AgentCard.tsx';
 import { RollNum } from './motion.tsx';
-import { book, pnl, statusOf, type HiredAgent, type Status } from './runner.ts';
+import { book, budgetUsed, pnl, statusOf, type HiredAgent, type Status } from './runner.ts';
 import { hiredName, money, qtyText, signedMoney, statusText } from './hiredText.ts';
 
 /** Running = watching the market and able to act (not paused, not finished). */
@@ -56,7 +57,8 @@ export function HireCard({ h, color, now, onView, onPause, onResume }: {
       </div>
       <div className="hc-money">
         <b>${money(h.budgetUsd)}</b><span>{t.hcGiven}</span>
-        <small>{t.hcPer(money(h.perBuyUsd))} · {h.mode === 'auto' ? t.hcAuto : t.hcAsk}</small>
+        {/* The amount per buy only for an agent that buys in amounts (a weight agent's record holds its budget there). */}
+        <small>{perBuyOf(h) !== undefined && <>{t.hcPer(money(perBuyOf(h)!))} · </>}{h.mode === 'auto' ? t.hcAuto : t.hcAsk}</small>
       </div>
       {line && <p className="hc-rule">{line}</p>}
       <div className="hc-actions">
@@ -77,7 +79,9 @@ export function StatusCard({ h, color, price, now, onEdit, onPause, onResume, on
   const run = isRunning(st);
   const b = book(h);
   const p = pnl(h, price);
-  const frac = h.budgetUsd > 0 ? Math.min(1, b.spent / h.budgetUsd) : 0;
+  // The budget in use: an in/out or weight agent's sales free what they cost (runner.ts budgetUsed).
+  const used = budgetUsed(h);
+  const frac = h.budgetUsd > 0 ? Math.min(1, used / h.budgetUsd) : 0;
   const tone = p === undefined ? '' : p > 0.004 ? 'pos' : p < -0.004 ? 'neg' : '';
   // Delete asks first, in the one confirmation every screen shares.
   const askRemove = useRemoveAsk();
@@ -92,7 +96,7 @@ export function StatusCard({ h, color, price, now, onEdit, onPause, onResume, on
       </div>
       <div className="sc2-money">
         <span className="gauge" role="img" aria-label={`${Math.round(frac * 100)}%`}><i style={{ width: `${Math.round(frac * 100)}%` }} /></span>
-        <span>{t.scUsed(money(b.spent), money(h.budgetUsd))}</span>
+        <span>{t.scUsed(money(used), money(h.budgetUsd))}</span>
         {b.qty > 0 && <span className="sc2-held">{qtyText(b.qty)} {h.asset}{price !== undefined ? ` · $${money(b.qty * price)}` : ''}</span>}
       </div>
       <div className="status-actions">

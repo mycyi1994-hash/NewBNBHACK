@@ -14,8 +14,9 @@ import { ASSETS, type Asset, type Every } from './intent.ts';
 import { isWeightRule, ruleInterval, type RuleId } from './agents.ts';
 import { intervalOf } from './spec.ts';
 import { agentRows, totalPnl, type PriceOf } from './portfolio.ts';
-import { book, type HiredAgent, type Mode, type Status } from './runner.ts';
+import { budgetUsed, type HiredAgent, type Mode, type Status } from './runner.ts';
 import { BUDGET_STEPS, PER_STEPS } from './hireSteps.ts';
+import { parseVaultChange } from './chatOrders.ts';
 
 /** The most the chat proposes: the top step of the hire sheet's own buttons. A larger amount is typed in the sheet. */
 export const MAX_BUDGET = BUDGET_STEPS[BUDGET_STEPS.length - 1];
@@ -89,7 +90,7 @@ export function mineSummary(hired: HiredAgent[], priceOf: PriceOf, now: number, 
     const shape = shapeOf(r.h);
     return {
       id: r.h.id, ...names(r.h), coin: r.h.asset, ...shape, mode: r.h.mode, state: r.status,
-      budgetUsd: r.h.budgetUsd, perBuyUsd: shape.kind === 'weight' ? null : r.h.perBuyUsd, spentUsd: cents(book(r.h).spent),
+      budgetUsd: r.h.budgetUsd, perBuyUsd: shape.kind === 'weight' ? null : r.h.perBuyUsd, spentUsd: cents(budgetUsed(r.h)),
       holds: r.qty, valueUsd: cents(r.coins), atCost: r.atCost, pnlUsd: r.pnl === undefined ? null : cents(r.pnl), pnlPct: r.pnlPct ?? null,
     };
   });
@@ -236,6 +237,8 @@ export type AgentAsk =
   /** Several agents fit and the words name none: ask which. */
   | { k: 'which'; change: AgentChange; among: MineAgent[] }
   | { k: 'coin'; agent: string; coin: string }
+  /** "Do ETH too" with several agents and none named: ask which one to hire on that coin as well. */
+  | { k: 'coinWhich'; coin: string; among: MineAgent[] }
   | { k: 'careful'; agent?: string };
 
 const flat = (s: string) => s.toLowerCase().replace(/[\s·\-_.'’]/g, '');
@@ -284,6 +287,16 @@ const PACE: [RegExp, Every][] = [
   [/(일주일(?:에 한\s?번|마다)|매주|주\s?1회|주에 한\s?번|weekly|every week|once a week)/i, 'week'],
   [/(하루(?:에 한\s?번|마다)|매일|하루 한\s?번|daily|every day|once a day)/i, 'day'],
 ];
+/** "Trade less often" without an exact pace: one step slower (or faster) than the agent's own, where it has one. */
+const LESS_OFTEN = /(덜\s?자주|자주\s?(?:말고|하지\s?말)|천천히\s?(?:거래|사)|less (?:often|frequently)|trade less|fewer trades|not so often)/i;
+const MORE_OFTEN = /(더\s?자주|좀\s?자주|more (?:often|frequently)|trade more)/i;
+const PACES: Every[] = ['hour', 'day', 'week'];
+/** The next pace in the asked direction; a pace that is not one of the three (a 4-hour candle) has no step, and stays. */
+export function paceStep(from: Checks, dir: 'less' | 'more'): Every {
+  const i = PACES.indexOf(from as Every);
+  if (i < 0) return dir === 'less' ? 'week' : 'hour';
+  return PACES[Math.max(0, Math.min(PACES.length - 1, i + (dir === 'less' ? 1 : -1)))];
+}
 const COIN_TO = /((?:으로|로)\s*(?:바꿔|바꾸|옮겨|갈아|해\s?줘)|\b(?:switch|move|change)\b.{0,30}\bto\b|\binstead\b|대신)/i;
 /** A wish to take less risk ("더 조심스럽게"), not a question about what to watch out for ("조심할 점이 뭐야?"). */
 const CAREFUL_WORDS = /(조심스럽게|조심스레|조심해서|조심하게|더 조심|안전하게|더 안전|덜 위험|위험.{0,6}(?:줄여|낮춰|낮게)|보수적으로|(?:more|be) careful|safer|less risk|lower (?:the )?risk|more conservative|more cautious)/i;
@@ -298,6 +311,15 @@ const LOOK_WORDS = /(봐|보게|보면|확인|체크|한\s?번만|check|look|onl
 function coinTo(q: string): string | undefined {
   const all = '(btc|bitcoin|비트코인|비트|eth|ethereum|ether|이더리움|이더|hsk|sol|solana|솔라나|xrp|리플|bnb|doge|도지)';
   const m = new RegExp(`${all}\\s*(?:으로|로)`, 'i').exec(q) ?? new RegExp(`\\b(?:to|on|into)\\s+${all}\\b`, 'i').exec(q);
+  return m ? COIN_WORDS.find(([re]) => re.test(m[1]))?.[1] : undefined;
+}
+
+/** The coin a sentence adds ("ETH도 같이 봐줘", "do it on ETH too"): the one right before "도", or after "also on". */
+function coinAlso(q: string): string | undefined {
+  const all = '(btc|bitcoin|비트코인|비트|eth|ethereum|ether|이더리움|이더|hsk|sol|solana|솔라나|xrp|리플|bnb|doge|도지)';
+  const m = new RegExp(`${all}\\s*도\\s*(?:같이|함께)?\\s*(?:봐|보|해|사|거래|맡|돌려|굴려)`, 'i').exec(q)
+    ?? new RegExp(`\\b(?:also|too)\\b.{0,24}\\b(?:on|for|with|into)\\s+${all}\\b`, 'i').exec(q)
+    ?? new RegExp(`\\b(?:on|for|with)\\s+${all}\\s+(?:too|as well)\\b`, 'i').exec(q);
   return m ? COIN_WORDS.find(([re]) => re.test(m[1]))?.[1] : undefined;
 }
 
@@ -346,13 +368,64 @@ export function readAgentAsk(q: string, mine: MineAgent[], last?: string): Agent
   if (pace && amount === undefined && (named.length > 0 || LOOK_WORDS.test(q))) {
     return one((id) => ({ action: 'pace', agent: id, every: pace }), (a) => a.paceEditable);
   }
+  // "Less often" / "more often": a step from the agent's own pace. Only a plan has one; for the others the check says
+  // so, with the nearest real things.
+  const freq = amount === undefined && !pace ? (LESS_OFTEN.test(q) ? 'less' : MORE_OFTEN.test(q) ? 'more' : undefined) : undefined;
+  if (freq) return one((id) => ({ action: 'pace', agent: id, every: paceStep(mine.find((a) => a.id === id)?.checks ?? 'day', freq) }), (a) => a.paceEditable);
   const coin = COIN_TO.test(q) && !SCREEN_WORDS.test(q) ? coinTo(q) : undefined;
   if (coin) {
     const from = named.length === 1 ? named[0] : !named.length && about ? about : (named.length ? named : mine).length === 1 ? (named[0] ?? mine[0]) : undefined;
     // With several agents and none named, the coin alone does not say which one: left to the AI or to a question.
     if (from) return { k: 'coin', agent: from.id, coin };
   }
+  // "ETH too": the same agent on another coin as well (a new hire; the old one keeps running). Several agents and
+  // none named or talked about: ask which.
+  const also = !SCREEN_WORDS.test(q) ? coinAlso(q) : undefined;
+  if (also) {
+    const from = named.length === 1 ? named[0] : !named.length && about ? about : (named.length ? named : mine).length === 1 ? (named[0] ?? mine[0]) : undefined;
+    return from ? { k: 'coin', agent: from.id, coin: also } : { k: 'coinWhich', coin: also, among: named.length ? named : mine };
+  }
   if (CAREFUL_WORDS.test(q)) return { k: 'careful', agent: named.length === 1 ? named[0].id : !named.length && about ? about.id : mine.length === 1 ? mine[0].id : undefined };
   if (SHOW_WORDS.test(q)) return { k: 'show' };
   return undefined;
+}
+
+/* ---------- a request with several parts: each part read, none dropped ---------- */
+
+/** One part of a request: about an agent (read above), about the vault's own settings (chatOrders.ts), or neither. */
+export type AskPart = { k: 'agent'; ask: AgentAsk; text: string } | { k: 'vault'; text: string } | { k: 'other'; text: string };
+/**
+ * Where a request splits into parts: commas, "and", "그리고", and a Korean verb joined by -고 or -면서 ("5달러만 쓰고,
+ * 덜 자주…", "손절 걸고 ETH도…"). A word that merely ends in 고 (최고) can split too; a part that is read as nothing is
+ * said back as "not done", never acted on.
+ */
+const SPLIT = /\s*(?:[,，;]|\s(?:and then|and also|and|also|then)\s|그리고(?:\s?나서)?|(?<=[가-힣])(?:고|면서)(?=[\s,]))\s*/i;
+export const clausesOf = (q: string): string[] => q.split(SPLIT).map((x) => x.trim()).filter((x) => x.length >= 2);
+
+/**
+ * The parts of a request that has more than one, in order. Empty when it has one (then the sentence is read whole).
+ * A part that only names an agent belongs to the next one ("듀얼, 멈춰"), and an agent named in one part is the one
+ * meant by the next parts that name none.
+ */
+export function readParts(q: string, mine: MineAgent[], last?: string): AskPart[] {
+  const raw = clausesOf(q);
+  if (raw.length < 2) return [];
+  const cs: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (i < raw.length - 1 && agentsNamed(c, mine).length > 0 && !parseVaultChange(c) && !readAgentAsk(c, mine)) { raw[i + 1] = `${c} ${raw[i + 1]}`; continue; }
+    cs.push(c);
+  }
+  if (cs.length < 2) return [];
+  let about = last;
+  return cs.map((c): AskPart => {
+    if (parseVaultChange(c)) return { k: 'vault', text: c };
+    const named = agentsNamed(c, mine);
+    if (named.length === 1) about = named[0].id;
+    const ask = readAgentAsk(c, mine, about);
+    if (!ask) return { k: 'other', text: c };
+    if (ask.k === 'change' && ask.change.agent !== 'all') about = ask.change.agent;
+    else if (ask.k === 'coin') about = ask.agent;
+    return { k: 'agent', ask, text: c };
+  });
 }

@@ -55,7 +55,7 @@ export default function AccountButton({ vault, onReload, onRetryVault }: { vault
     if (r.ok) { setOpen(true); return; }
     if (r.why === 'choose') setChoices(wallets());
     else if (r.why === 'nowallet') setNoWallet(true);
-    else toast(r.why === 'rejected' ? t.acRejected : t.acFailed(r.detail ?? ''));
+    else toast(r.why === 'rejected' ? t.acRejected : t.acFailed(r.detail ?? ''), 'info');
   };
 
   if (!s) {
@@ -83,7 +83,13 @@ export default function AccountButton({ vault, onReload, onRetryVault }: { vault
           <div className="acct-pop note" role="dialog" aria-label={t.acLogin}>
             <b>{t.acNoWalletTitle}</b>
             <p>{t.acNoWallet}</p>
-            <a className="btn" href="https://metamask.io/download/" target="_blank" rel="noreferrer">{t.acGetWallet} ↗</a>
+            {/* What logging in changes, in three lines, and the way on without a wallet. */}
+            <div className="acct-why">
+              <small>{t.acWhyTitle}</small>
+              <ul>{t.acWhy.map((x) => <li key={x}><Icon name="check" size={14} />{x}</li>)}</ul>
+            </div>
+            <a className="btn-primary acct-get" href="https://metamask.io/download/" target="_blank" rel="noreferrer">{t.acGetWallet} ↗</a>
+            <button type="button" className="btn-text acct-demo" onClick={() => setNoWallet(false)}>{t.acDemoGo}</button>
           </div>
         )}
       </div>

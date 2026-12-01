@@ -31,20 +31,27 @@ function stateLine(t: ReturnType<typeof useT>['t'], why: VaultWhy): string {
   return why === 'login' ? t.vcLoginLine : why === 'making' ? t.acMaking : why === 'wait' ? t.vcWait : t.vcDemoLine;
 }
 
-/** Sidebar: one row. Connected shows what is left today with a thin gauge; demo says so in two words. */
-export function VaultMini({ vault }: { vault: VaultInfo | null }) {
+/**
+ * Sidebar: one row, and a button. Connected, it shows what is left today with a thin gauge and opens the vault's own
+ * page; without a vault it says why in two words and opens the real vault Moa's agent trades from, to look inside and
+ * test ("실제 금고 둘러보기"). `active`: that page is on screen.
+ */
+export function VaultMini({ vault, onOpen, active }: { vault: VaultInfo | null; onOpen?: () => void; active?: boolean }) {
   const { t } = useT();
   const on = !!vault?.configured;
   const u = on ? vaultUse(vault!) : null;
   const why = vaultWhy(vault);
+  const go = on ? t.vmMine : t.vmShowcase;
   return (
-    <div className={`vault-mini${on ? ' on' : ''}`} data-tip={on ? (u!.none ? limitsText(t, vault!) : t.vcSide(usd(u!.left))) : stateLine(t, why)}>
+    <button type="button" className={`vault-mini${on ? ' on' : ''}${active ? ' active' : ''}`} onClick={onOpen} aria-current={active ? 'page' : undefined}
+      aria-label={`${t.mineVault} · ${stateText(t, why)} · ${go}`} data-tip={on ? (u!.none ? limitsText(t, vault!) : t.vcSide(usd(u!.left))) : stateLine(t, why)}>
       <span className="nav-icon"><Icon name="shield" size={18} /></span>
       <span className="nav-text">
         <span className="vm-top"><b>{t.mineVault}</b><span className={`vm-state${on ? ' on' : ''}`}><i />{stateText(t, why)}</span></span>
         {u && (u.none ? <small>{limitsText(t, vault!)}</small> : <><Gauge frac={u.frac} label={t.vcUsed(usd(u.used), usd(u.max))} /><small>{t.vcSide(usd(u.left))}</small></>)}
+        <small className="vm-go">{go} <Icon name="chevron" size={12} /></small>
       </span>
-    </div>
+    </button>
   );
 }
 

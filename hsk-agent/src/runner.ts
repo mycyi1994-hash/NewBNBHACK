@@ -4,27 +4,33 @@
 //  - "auto": the server calls the same decide() on its own timer and sends the order at once, app open or not.
 // Either way the order goes to the owner's vault, which enforces the owner's limits again.
 import type { Asset, Every, Plan } from './intent.ts';
-import type { Agent, RuleId } from './agents.ts';
-import type { MadeSpec } from './spec.ts';
+import { ruleInterval, type Agent, type RuleId } from './agents.ts';
+import { intervalOf, type MadeSpec } from './spec.ts';
 import { makeJournal, noteWithHash, type Decision as RuleDecision, type Journal } from './journal.ts';
 import type { SharedRef } from './share.ts';
 
 export type Mode = 'ask' | 'auto';
 
 export const DAY = 86_400_000;
-const PERIOD = { hour: 3_600_000, day: DAY, week: 7 * DAY } as const;
+const HOUR = 3_600_000;
+const PERIOD = { hour: HOUR, day: DAY, week: 7 * DAY } as const;
 const TINY = 1e-12;
 
 export type Side = 'buy' | 'sell';
 export type Why =
-  | { k: 'signalOn' }
+  /** `held`: what it already holds at cost when this buy tops it up toward its budget (absent on the first buy). */
+  | { k: 'signalOn'; held?: number }
   | { k: 'signalOff' }
   | { k: 'weight'; pct: number }
   | { k: 'daily'; mult: number }
   | { k: 'plan' }
   | { k: 'stop'; pct: number; key: string }
   | { k: 'take'; pct: number; key: string };
-export type SkipWhy = { k: 'belowMa' } | { k: 'tooSmall' } | { k: 'overMax'; max: number };
+/**
+ * `dayLimit`: the vault's daily limit is used up for today. `afterStop`: the vault's stop-loss sold the coin, and the
+ * agent decides again at its next scheduled check (`until`, ms).
+ */
+export type SkipWhy = { k: 'belowMa' } | { k: 'tooSmall' } | { k: 'overMax'; max: number } | { k: 'dayLimit' } | { k: 'afterStop'; until: number };
 /** `journal`: the inputs the order was decided on and their keccak256 hash, which goes in the trade's on-chain note. */
 export interface Order { id: string; at: number; side: Side; usd?: number; qty?: number; why: Why; journal?: Journal }
 export interface Fill { at: number; side: Side; usd: number; qty: number; txHash?: string; explorerUrl?: string }
@@ -72,8 +78,13 @@ export interface HiredAgent extends Amounts {
   pending?: Order;
   /** Last time a collect or plan buy was asked, filled, skipped or declined. */
   lastRunAt?: number;
-  /** Position agents: the side the user declined, so it does not ask again until the signal flips. */
+  /** Position agents asking first: the side the user declined, so it does not ask again until the signal flips. */
   declined?: Side;
+  /**
+   * On auto, after the vault's stop-loss sold its coin ('stop') or after an order the vault or exchange refused
+   * ('failed'): no order before `until`, the agent's next scheduled check (nextCheck), and then it decides afresh.
+   */
+  rest?: { until: number; why: 'stop' | 'failed' };
   /** Plan guards (stop-loss, take-profit) that already fired. */
   fired: string[];
   fills: Fill[];
@@ -108,7 +119,29 @@ export function book(h: Pick<HiredAgent, 'fills'>) {
   return { qty: qty > TINY ? qty : 0, basis, spent, proceeds, avg: qty > TINY ? basis / qty : undefined };
 }
 
-export const leftToSpend = (h: HiredAgent) => Math.max(0, h.budgetUsd - book(h).spent);
+/**
+ * Two meanings of "budget", one per kind of agent:
+ *  - an agent that spends its budget once (a collect agent, a plan from the chat): every buy counts, until it is used up;
+ *  - an agent that goes in and out, or holds a share (in/out and weight agents, Moa AI): the budget is the most it may
+ *    hold at cost. A sale frees what it cost, so it can buy again the next time its rule says so.
+ */
+export const spendsOnce = (h: Pick<HiredAgent, 'source'>) => h.source.type === 'custom' || h.source.kind === 'collect';
+/** How much of the budget is in use now: everything bought (spends once), or what it holds at cost (the others). */
+export const budgetUsed = (h: Pick<HiredAgent, 'source' | 'fills'>) => (spendsOnce(h) ? book(h).spent : book(h).basis);
+export const leftToSpend = (h: HiredAgent) => Math.max(0, h.budgetUsd - budgetUsed(h));
+
+/**
+ * When the agent decides next after `at` (UTC): the close of its next candle (daily, 4-hour or hourly), the first day of
+ * the next month for the basket (checked once a month), the next 4-hour candle for Moa AI, or a plan's next buying period.
+ */
+export function nextCheck(h: Pick<HiredAgent, 'source' | 'spec' | 'asset'>, at: number): number {
+  if (h.source.type === 'custom') { const acc = accumulateStep(h); return at + PERIOD[acc?.kind === 'accumulate' ? acc.every ?? 'day' : 'day']; }
+  const rule = h.source.rule;
+  if (rule === 'basket') { const d = new Date(at); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1); }
+  const iv = h.spec ? intervalOf(h.spec) : rule === 'aiPilot' ? '4h' : ruleInterval(rule);
+  const step = iv === '1h' ? HOUR : iv === '4h' ? 4 * HOUR : DAY;
+  return Math.floor(at / step) * step + step;
+}
 
 /** Profit or loss since hiring, at the given price. Undefined before the first fill. */
 export function pnl(h: HiredAgent, price?: number): number | undefined {
@@ -117,11 +150,16 @@ export function pnl(h: HiredAgent, price?: number): number | undefined {
   return b.qty * price + b.proceeds - b.spent;
 }
 
-const accumulateStep = (h: HiredAgent) =>
+const accumulateStep = (h: Pick<HiredAgent, 'source' | 'asset'>) =>
   h.source.type === 'custom' ? h.source.plan.steps.find((s) => s.kind === 'accumulate' && s.asset === h.asset) : undefined;
 
 /** The next thing the agent wants. Idempotent: calling it again on the updated agent returns idle. */
-export function decide(h: HiredAgent, s: Signal, now: number, opts: { maxTradeUsd?: number } = {}): Decision {
+/**
+ * `maxTradeUsd`: the most one order may be (the vault's per-trade limit and the agent session's, or the exchange's).
+ * `dayLeftUsd`: what is left of the vault's daily limit today; a buy never asks for more, so it is never refused for it.
+ */
+export interface DecideOpts { maxTradeUsd?: number; dayLeftUsd?: number }
+export function decide(h: HiredAgent, s: Signal, now: number, opts: DecideOpts = {}): Decision {
   const d = decideOnly(h, s, now, opts);
   // An order the rule's inputs are known for carries its journal: those inputs, the order and what the agent held.
   if (d.type !== 'order' || !s.decision) return d;
@@ -129,22 +167,30 @@ export function decide(h: HiredAgent, s: Signal, now: number, opts: { maxTradeUs
   const journal = makeJournal({ v: 1, decision: s.decision, order: { side: d.order.side, usd: d.order.usd, qty: d.order.qty, why: chainWhy(d.order.why) }, held: { qty: b.qty, budgetUsd: h.budgetUsd, price: s.price }, at: now });
   return { type: 'order', order: { ...d.order, journal } };
 }
-function decideOnly(h: HiredAgent, s: Signal, now: number, opts: { maxTradeUsd?: number }): Decision {
+function decideOnly(h: HiredAgent, s: Signal, now: number, opts: DecideOpts): Decision {
   if (h.paused) return { type: 'idle' };
+  // After the vault's stop-loss or a refused order: nothing until the agent's next scheduled check.
+  if (h.rest && now < h.rest.until) return h.pending ? { type: 'cancel' } : { type: 'idle' };
   const b = book(h);
   const left = Math.max(0, h.budgetUsd - b.spent);
-  const cap = (usd: number) => cents(Math.min(usd, left, opts.maxTradeUsd ?? Infinity));
+  const perTrade = Math.min(opts.maxTradeUsd ?? Infinity, opts.dayLeftUsd ?? Infinity);
+  const cap = (usd: number) => cents(Math.min(usd, left, perTrade));
+  /** A buy the vault's daily limit alone made too small. */
+  const dayShort = (usd: number) => opts.dayLeftUsd !== undefined && cents(Math.min(usd, left, opts.maxTradeUsd ?? Infinity)) >= 1;
 
-  if (s.kind === 'weight') return decideWeight(h, s, b, opts);
+  if (s.kind === 'weight') return decideWeight(h, s, b, perTrade);
 
   if (s.kind === 'position') {
-    const want: Side | null = b.qty > 0 && !s.live ? 'sell' : b.qty === 0 && s.live && left >= 1 ? 'buy' : null;
+    // In while the signal is on: it fills up to its budget at cost, one slice per run, each no larger than its
+    // per-trade amount, the vault's per-trade limit or what is left of the vault's day. Out when it turns off: all of it.
+    const room = Math.max(0, h.budgetUsd - b.basis);
+    const want: Side | null = b.qty > 0 && !s.live ? 'sell' : s.live && room >= 1 ? 'buy' : null;
     if (h.pending) return h.pending.side !== want ? { type: 'cancel' } : { type: 'idle' };
     if (!want) return { type: 'idle', clearDeclined: !!h.declined };
     if (h.declined === want) return { type: 'idle' };
     if (want === 'sell') return { type: 'order', order: { side: 'sell', qty: b.qty, why: { k: 'signalOff' } } };
-    const usd = cap(h.perBuyUsd);
-    return usd >= 1 ? { type: 'order', order: { side: 'buy', usd, why: { k: 'signalOn' } } } : { type: 'idle' };
+    const usd = cents(Math.min(h.perBuyUsd, room, perTrade));
+    return usd >= 1 ? { type: 'order', order: { side: 'buy', usd, why: b.basis >= 0.01 ? { k: 'signalOn', held: cents(b.basis) } : { k: 'signalOn' } } } : { type: 'idle' };
   }
 
   if (h.pending) return { type: 'idle' };
@@ -154,7 +200,7 @@ function decideOnly(h: HiredAgent, s: Signal, now: number, opts: { maxTradeUsd?:
     if (left < 1) return { type: 'idle' };
     if (s.mult <= 0) return { type: 'skip', why: { k: 'belowMa' } };
     const usd = cap(h.perBuyUsd * s.mult);
-    return usd >= 1 ? { type: 'order', order: { side: 'buy', usd, why: { k: 'daily', mult: s.mult } } } : { type: 'skip', why: { k: 'tooSmall' } };
+    return usd >= 1 ? { type: 'order', order: { side: 'buy', usd, why: { k: 'daily', mult: s.mult } } } : { type: 'skip', why: dayShort(h.perBuyUsd * s.mult) ? { k: 'dayLimit' } : { k: 'tooSmall' } };
   }
 
   // A custom plan from the conversation: guards first, then the next scheduled buy.
@@ -178,7 +224,7 @@ function decideOnly(h: HiredAgent, s: Signal, now: number, opts: { maxTradeUsd?:
   if (left < 1) return { type: 'idle' };
   if (acc.maxPrice !== undefined && price > acc.maxPrice) return { type: 'skip', why: { k: 'overMax', max: acc.maxPrice } };
   const usd = cap(h.perBuyUsd);
-  return usd >= 1 ? { type: 'order', order: { side: 'buy', usd, why: { k: 'plan' } } } : { type: 'skip', why: { k: 'tooSmall' } };
+  return usd >= 1 ? { type: 'order', order: { side: 'buy', usd, why: { k: 'plan' } } } : { type: 'skip', why: dayShort(h.perBuyUsd) ? { k: 'dayLimit' } : { k: 'tooSmall' } };
 }
 
 /**
@@ -186,7 +232,7 @@ function decideOnly(h: HiredAgent, s: Signal, now: number, opts: { maxTradeUsd?:
  * at the coin's price, once the share it holds is `band` or more away from the target. A buy never takes the cost of
  * what it holds past the budget, and stays within the vault's per-trade limit; a sell never sells more than it holds.
  */
-function decideWeight(h: HiredAgent, s: Extract<Signal, { kind: 'weight' }>, b: ReturnType<typeof book>, opts: { maxTradeUsd?: number }): Decision {
+function decideWeight(h: HiredAgent, s: Extract<Signal, { kind: 'weight' }>, b: ReturnType<typeof book>, perTrade: number): Decision {
   if (!(s.price > 0) || !(h.budgetUsd > 0)) return { type: 'idle' };
   const goal = Math.min(1, Math.max(0, Number.isFinite(s.target) ? s.target : 0));
   const value = b.qty * s.price, held = value / h.budgetUsd;
@@ -200,7 +246,7 @@ function decideWeight(h: HiredAgent, s: Extract<Signal, { kind: 'weight' }>, b: 
     return qty > TINY ? { type: 'order', order: { side: 'sell', qty, why } } : { type: 'idle' };
   }
   const room = Math.max(0, h.budgetUsd - b.basis);
-  const usd = cents(Math.min(goal * h.budgetUsd - value, room, opts.maxTradeUsd ?? Infinity));
+  const usd = cents(Math.min(goal * h.budgetUsd - value, room, perTrade));
   return usd >= 1 ? { type: 'order', order: { side: 'buy', usd, why } } : { type: 'idle' };
 }
 
@@ -226,13 +272,16 @@ export function hunterIn(a: Pick<Agent, 'live'> & Partial<Pick<Agent, 'marks'>>,
 
 export type Status = 'paused' | 'confirm' | 'done' | 'working' | 'waiting';
 
-/** One word for the bar. "working" means it holds coins or already acted in this period. */
+/**
+ * One word for the bar. "working" means it holds coins or already acted in this period. An in/out or weight agent is
+ * never "done": a sale frees its budget for the next time its rule says to buy.
+ */
 export function statusOf(h: HiredAgent, now: number): Status {
   if (h.paused) return 'paused';
   if (h.pending) return 'confirm';
   const b = book(h);
   const left = h.budgetUsd - b.spent;
-  if (h.source.type === 'market' && h.source.kind === 'position') return b.qty > 0 ? 'working' : left < 1 ? 'done' : 'waiting';
+  if (h.source.type === 'market' && h.source.kind === 'position') return b.qty > 0 ? 'working' : 'waiting';
   if (h.source.type === 'market') return left < 1 ? 'done' : h.lastRunAt !== undefined && now - h.lastRunAt < DAY ? 'working' : 'waiting';
   const acc = accumulateStep(h);
   const period = acc?.kind === 'accumulate' ? PERIOD[acc.every ?? 'day'] : DAY;
@@ -248,6 +297,16 @@ export function statusOf(h: HiredAgent, now: number): Status {
 export function lastEvent<K extends LogEvent['k']>(h: HiredAgent, ...kinds: K[]): Extract<LogEvent, { k: K }> | undefined {
   for (let i = h.log.length - 1; i >= 0; i--) if ((kinds as string[]).includes(h.log[i].k)) return h.log[i] as Extract<LogEvent, { k: K }>;
   return undefined;
+}
+
+/**
+ * A buy the vault could not pay in full, so it bought with what it held (server/executor.ts `partial`): the fill is a
+ * cent or more under the order that asked for it. Only in the vault: an exchange fill can be a little under its order.
+ */
+export function shortBuy(h: Pick<HiredAgent, 'log' | 'venue'>, e: Extract<LogEvent, { k: 'filled' }>): boolean {
+  if (e.fill.side !== 'buy' || h.venue === 'cex') return false;
+  const asked = h.log.find((x): x is Extract<LogEvent, { k: 'asked' }> => x.k === 'asked' && x.order.id === e.orderId)?.order.usd;
+  return asked !== undefined && asked - e.fill.usd >= 0.01;
 }
 
 /** The note stored on-chain with the trade (the vault keeps 120 characters). */
@@ -270,8 +329,10 @@ export type Outcome =
   | { ok: false; reason: string; demo?: boolean };
 
 /**
- * The agent after one of its orders was sent: the fill on its books, or the failure in its log. A failed or refused
- * order is not retried at once: a position agent waits for its signal to flip, a collect agent for its next period.
+ * The agent on auto after one of its orders was sent (server/autoRunner.ts): the fill on its books, or the failure in
+ * its log. A failed or refused order is not retried at once: an in/out or weight agent rests until its next scheduled
+ * check (a refused sale at most an hour, since getting out matters more), a collect agent or a plan until its next period.
+ * (The app's own approve and decline, for agents that ask first, are in src/App.tsx.)
  */
 export function settle(h: HiredAgent, o: Order, r: Outcome, at: number): HiredAgent {
   const position = h.source.type === 'market' && h.source.kind === 'position';
@@ -281,5 +342,17 @@ export function settle(h: HiredAgent, o: Order, r: Outcome, at: number): HiredAg
     const fill: Fill = { at, side: o.side, usd: Number(o.side === 'buy' ? r.amountIn : r.amountOut), qty: Number(o.side === 'buy' ? r.amountOut : r.amountIn), txHash: r.txHash, explorerUrl: r.explorerUrl };
     return { ...base, fills: [...h.fills, fill], lastRunAt: o.side === 'buy' ? at : h.lastRunAt, log: [...h.log, { at, k: 'filled', orderId: o.id, fill }] };
   }
-  return { ...base, declined: position ? o.side : h.declined, lastRunAt: position || o.side === 'sell' ? h.lastRunAt : at, log: [...h.log, { at, k: 'failed', orderId: o.id, reason: r.reason, demo: r.demo }] };
+  const failed = { ...base, log: [...h.log, { at, k: 'failed' as const, orderId: o.id, reason: r.reason, demo: r.demo }] };
+  if (!position) return { ...failed, lastRunAt: o.side === 'sell' ? h.lastRunAt : at };
+  const next = nextCheck(h, at);
+  return { ...failed, rest: { until: o.side === 'buy' ? next : Math.min(next, at + HOUR), why: 'failed' } };
+}
+
+/**
+ * The agent after the vault's stop-loss sold its coin (the sale is already on its books): it rests until its next
+ * scheduled check and then decides afresh, as it would have anyway. It says so in its log, with the time.
+ */
+export function afterStop(h: HiredAgent, at: number): HiredAgent {
+  const until = nextCheck(h, at);
+  return { ...h, declined: undefined, rest: { until, why: 'stop' }, log: [...h.log, { at, k: 'skipped', why: { k: 'afterStop', until } }] };
 }

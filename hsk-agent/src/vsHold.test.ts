@@ -72,3 +72,13 @@ test('a badge is green only when the amount shown is above what was put in', () 
   assert.equal(vsHold('ko', { total: 0.2, hold: -0.1 }).up, true);
   assert.equal(vsHold('ko', { total: -0.2, hold: -0.4 }).up, false);
 });
+
+// Round 9 colour rule: a win over holding on a loss is not green ("100만원 → 77만원" beside a green ▲ read as a gain).
+test('toneOf: green only when the money ended above what was put in', async () => {
+  const { toneOf } = await import('./vsHold.ts');
+  assert.equal(toneOf({ total: -0.23, hold: -0.30 }), 'less', 'ahead of holding but down: ink, "lost less"');
+  assert.equal(toneOf({ total: 0.12, hold: 0.05 }), 'gain');
+  assert.equal(toneOf({ total: 0, hold: -0.1 }), 'less', 'flat is not a gain');
+  assert.equal(toneOf({ total: -0.1, hold: 0.2 }), 'behind');
+  assert.equal(toneOf({ total: 0.105, hold: 0.1 }), 'even');
+});

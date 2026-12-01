@@ -8,6 +8,9 @@
 // agree number for number. With no agent hired the tab is one calm block that starts Moa's default for the coin on
 // screen (MineEmpty.tsx), and it says so plainly when it is a demo, when nobody is logged in, while the vault is
 // being read, and when the vault could not be read.
+// Whenever there is no vault (a demo server, nobody logged in, the vault still being made) the tab wears the 데모
+// badge with "주문은 어디에도 보내지 않아요" under its title, the ring is labelled 예산 (budgets, not money in a vault),
+// and the count does not say "작동 중" in green (round 9: live, logged out, it read "2개 작동 중 · 에이전트 자산 $200").
 import { createContext, useContext, useState, type CSSProperties, type PointerEvent } from 'react';
 import { useT, type Lang, type Strings } from './i18n.ts';
 import type { Quote } from './market.ts';
@@ -17,7 +20,8 @@ import { Icon } from './Icons.tsx';
 import { pct } from './AgentCard.tsx';
 import { isRunning, Mark, ruleLine } from './AgentLive.tsx';
 import { RollNum } from './motion.tsx';
-import { book, type HiredAgent } from './runner.ts';
+import { budgetUsed, type HiredAgent } from './runner.ts';
+import { perBuyOf } from './perBuy.ts';
 import { hiredName, money, qtyText, skipText, statusText, whyText } from './hiredText.ts';
 import { agentRows, totalPnl, type AgentRow, type PriceOf } from './portfolio.ts';
 import { Ring, share, signedUsd, tone, usd } from './PortfolioRing.tsx';
@@ -125,6 +129,8 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
   const watching = hired.length > 0 && (signedIn || hired.some((h) => h.mode === 'auto'));
   const run = useRunnerStatus(undefined, watching);
   const why = vaultFailed ? 'failed' : vaultWhy(vault);
+  // No vault behind these agents: nothing they decide is sent anywhere. (A vault that could not be read is not this.)
+  const noVault = why === 'off' || why === 'login' || why === 'making';
 
   if (!hired.length) return why === 'wait' ? <MineSkeleton /> : <MineEmpty why={why} vault={vault} host={host} onReloadVault={onReloadVault} />;
 
@@ -134,7 +140,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
   const tp = totalPnl(rows);
   const running = rows.filter((r) => r.running).length;
   const sum = rows.reduce((s, r) => {
-    const spent = book(r.h).spent;
+    const spent = budgetUsed(r.h);   // the budget in use now, not lifetime buys (an in/out agent refills after selling)
     return { spent: s.spent + spent, budget: s.budget + r.h.budgetUsd, coins: s.coins + r.coins, left: s.left + (r.h.paused || r.h.venue === 'cex' ? 0 : Math.max(0, r.h.budgetUsd - spent)) };
   }, { spent: 0, budget: 0, coins: 0, left: 0 });
   // What the vault holds in USDT, only when it was read: an unread balance is never a zero.
@@ -159,9 +165,12 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
       <section className="md-zone md-sum" aria-label={t.pfTitle}>
         <header className="md-head">
           <h3>{t.pfTitle}</h3>
-          {why === 'off' && <span className="fork-badge">{t.offDemoTag}</span>}
-          <span className={`pf-live${running ? ' on' : ''}`}><i aria-hidden />{running ? t.pfRunning(running) : t.pfNoneRunning}</span>
+          {noVault && <span className="fork-badge">{t.offDemoTag}</span>}
+          {/* While the vault is read nothing is claimed; with no vault the count says demo, never "작동 중" in green. */}
+          {why === 'wait' ? null : noVault ? <span className="pf-live" data-demo><i aria-hidden />{t.d1DemoCount(rows.length)}</span>
+            : <span className={`pf-live${running ? ' on' : ''}`}><i aria-hidden />{running ? t.pfRunning(running) : t.pfNoneRunning}</span>}
         </header>
+        {noVault && <p className="md-note md-demo" role="note">{t.mdDemoLine}</p>}
         {short && (
           <p className="md-warn" role="status">
             <Icon name="shield" size={16} />
@@ -171,7 +180,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
         <div className="md-sum-body">
           <div className="md-ring">
             <Ring slices={rows.map((r) => ({ key: r.h.id, value: r.value, color: r.color }))} active={active} onActive={setActive} running={running > 0}>
-              <small>{hit ? hiredName(t, hit.h) : t.mdCenter}</small>
+              <small>{hit ? hiredName(t, hit.h) : noVault || why === 'wait' ? t.d1Budget : t.mdCenter}</small>
               {hit ? <b>{usd(hit.value)}</b> : <b><RollNum text={usd(total)} /></b>}
               {hit
                 ? <span className="pf-c-sub">{share(hit.share)}{hit.pnl !== undefined && <em className={tone(hit.pnl)}>{signedUsd(hit.pnl)}</em>}</span>
@@ -210,7 +219,6 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
             </li>
           ))}
         </ul>}
-        {why === 'off' && <p className="md-note">{t.mdDemoLine}</p>}
         <p className="md-note md-price">{priceTime ? t.pfPriceAt(priceTime) : t.pfPriceWait}</p>
       </section>
 
@@ -223,9 +231,10 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
           <div className="md-cols" aria-hidden><span>{t.thName}</span><span>{t.thBudget}</span><span>{t.scValue}</span><span>{t.thPnl}</span><span /></div>
           <ol className="md-list stagger" aria-label={t.navMine}>
             {rows.slice(0, SHOWN).map((r) => {
-              const h = r.h, st = r.status, b = book(h);
+              const h = r.h, st = r.status;
               const busy = !!h.pending && sending.has(h.pending.id);
-              const frac = h.budgetUsd > 0 ? Math.min(1, b.spent / h.budgetUsd) : 0;
+              const used = budgetUsed(h);
+              const frac = h.budgetUsd > 0 ? Math.min(1, used / h.budgetUsd) : 0;
               const pill = st === 'confirm' ? 'ask' : isRunning(st) ? 'on' : 'off';
               const rule = ruleLine(t, h);
               return (
@@ -235,7 +244,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
                     <Mark h={h} size="sm" />
                     <span className="md-main">
                       <span className="md-title"><button className="md-name" onClick={() => onOpen(h.id)}>{hiredName(t, h)}</button>{h.mode === 'auto' && <span className="auto-tag">{t.autoBadge}</span>}</span>
-                      <span className="md-meta"><span className={`st-pill ${pill}`}><i aria-hidden />{busy ? t.stSending : statusText(t, h, now)}</span><small>{h.asset} · {t.mdPer(money(h.perBuyUsd))}</small></span>
+                      <span className="md-meta"><span className={`st-pill ${pill}`}><i aria-hidden />{busy ? t.stSending : statusText(t, h, now)}</span><small>{h.asset}{perBuyOf(h) !== undefined ? <> · {t.mdPer(money(h.perBuyUsd))}</> : null}</small></span>
                     </span>
                   </div>
                   {/* what it does, in its rule's own words: shown where a short list leaves the room */}
@@ -243,7 +252,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
                   <dl className="md-nums">
                     <div className="md-budget">
                       <dt>{t.thBudget}</dt>
-                      <dd>${money(b.spent)} <em>/ ${money(h.budgetUsd)}</em><span className={`gauge${frac >= 0.999 ? ' full' : ''}`} aria-hidden><i style={{ width: `${Math.round(frac * 100)}%` }} /></span></dd>
+                      <dd>${money(used)} <em>/ ${money(h.budgetUsd)}</em><span className={`gauge${frac >= 0.999 ? ' full' : ''}`} aria-hidden><i style={{ width: `${Math.round(frac * 100)}%` }} /></span></dd>
                     </div>
                     {/* Before its first trade there is nothing to value and nothing made: said once, not as two dashes. */}
                     {r.pnl === undefined && r.qty === 0 ? <div className="md-none"><dt>{t.scValue} · {t.thPnl}</dt><dd>{t.pfNoTrade}</dd></div> : <>
@@ -252,7 +261,7 @@ export default function MineDock({ hired, quotes, vault, vaultFailed = false, no
                     </>}
                   </dl>
                   <span className="md-ctl">
-                    {st === 'confirm' ? <button className="btn sm md-ask" onClick={() => onOpen(h.id)} disabled={busy}>{t.stReview}</button> : <>
+                    {st === 'confirm' ? <button className="b-secondary b-sm md-ask" onClick={() => onOpen(h.id)} disabled={busy}>{t.stReview}</button> : <>
                       {onChart && lastMark(h) && <button className="icon-btn md-chart" onClick={() => onChart(h.id)} aria-label={t.fmOpen} data-tip={t.fmOpen}><Icon name="chart" size={16} /></button>}
                       <button className="icon-btn md-edit" onClick={() => onEdit(h.id)} aria-label={t.scEdit} data-tip={t.scEdit}><Icon name="edit" size={16} /></button>
                       {h.paused

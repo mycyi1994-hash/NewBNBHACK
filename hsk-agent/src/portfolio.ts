@@ -6,7 +6,8 @@ import type { Asset } from './intent.ts';
 import type { VaultInfo } from './parts.tsx';
 
 /** Categorical colours, in a fixed order (validated for colour-blind separation on white). */
-export const AGENT_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+/** One colour per hired agent, in hiring order. None is green, red or pink: those mean gains and losses (round 9). */
+export const AGENT_COLORS = ['#257de0', '#f08a24', '#0e9fbd', '#7a52e0', '#c9a000', '#4b5d78', '#3d4fc4', '#a8692a'];
 export const OTHER_COLOR = '#9aa0a6';
 /** Coins keep one colour each, ordered so neighbours on the ring stay apart. */
 export const COIN_ORDER = ['USDT', 'ETH', 'BTC', 'HSK'] as const;
@@ -49,7 +50,9 @@ export function agentRows(hired: HiredAgent[], priceOf: PriceOf, now: number): A
     const price = priceOf(h.asset);
     const p = pnl(h, price);
     const coins = b.qty > 0 ? (price !== undefined ? b.qty * price : b.basis) : 0;
-    const value = Math.max(0, h.budgetUsd - b.spent) + b.proceeds + coins;
+    // Cash left of its budget: an in/out or weight agent buys again with what its sales freed, so its lifetime buys
+    // can pass its budget; what it got back counts before the floor at zero, not after.
+    const value = Math.max(0, h.budgetUsd - b.spent + b.proceeds) + coins;
     const status = statusOf(h, now);
     return {
       h, color: colors.get(h.id) ?? OTHER_COLOR, value, atCost: b.qty > 0 && price === undefined, qty: b.qty, coins,
@@ -97,7 +100,7 @@ export function coinSlices(vault: VaultInfo | null, hired: HiredAgent[], priceOf
   }
   for (const h of hired) {
     const b = book(h);
-    sum.USDT += Math.max(0, h.budgetUsd - b.spent) + b.proceeds;
+    sum.USDT += Math.max(0, h.budgetUsd - b.spent + b.proceeds);
     if (b.qty > 0) { const price = priceOf(h.asset); sum[h.asset as CoinKey] += price !== undefined ? b.qty * price : b.basis; }
   }
   return { source: 'books', slices: COIN_ORDER.map((k) => ({ key: k, value: sum[k], color: COIN_COLORS[k] })).filter((s) => s.value > 0.005) };

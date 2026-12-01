@@ -7,21 +7,21 @@
 // Moa team wrote (src/sharedSeeds.ts), labelled as an example and never given a person's name.
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Agent } from './agents.ts';
-import { ruleLines, Face } from './AgentCard.tsx';
+import { drop, ruleLines, Face } from './AgentCard.tsx';
 import { CardChart, ChartLegend } from './MarketCard.tsx';
-import { MoneyHero, PeriodMarks, periodResult, usePeriod, type PeriodDays } from './Perf.tsx';
+import { dropIn, MoneyHero, PeriodMarks, periodResult, usePeriod, type PeriodDays } from './Perf.tsx';
 import { Reveal, SlidePill } from './motion.tsx';
 import { Icon } from './Icons.tsx';
 import { markColor } from './Mark.tsx';
 import { Modal, StateBox, useToast } from './ui.tsx';
 import { STRINGS, useT, type Lang, type Strings } from './i18n.ts';
-import { nickOf, shortAddress, useSession } from './account.ts';
+import { logIn, nickOf, shortAddress, useSession, wallets, type WalletChoice } from './account.ts';
 import * as cex from './cex.ts';
-import { FEE_CHOICES, RANK_SORTS, feeOn, feeText, rankShared, shareLink, type RankSort, type SharedAgent, type SharedRef } from './share.ts';
+import { FEE_CHOICES, RANK_SORTS, excessOf, familyRuleOf, feeOn, feeText, rankShared, shareLink, type RankSort, type SharedAgent, type SharedRef } from './share.ts';
+import type { RuleId } from './agents.ts';
 import { isSeed } from './sharedSeeds.ts';
 import { getShared, publishShared, scoreShared, tagOf, unpublishShared, useFeesLive, useFeesShared, useMineShared, useShared, type PublishWhy, type Scored } from './shareClient.ts';
 import { money } from './hiredText.ts';
-import { stakeOf, won } from './vsHold.ts';
 import type { MadeSpec } from './spec.ts';
 
 const baseOf = (market: string) => cex.MARKETS.find((m) => m.symbol === market)?.base ?? '';
@@ -38,6 +38,8 @@ export const sharedName = (lang: Lang, s: Pick<SharedAgent, 'spec' | 'seed'>) =>
 const outAgent = (lang: Lang, s: SharedAgent, a: Agent): Agent => ({ ...a, ...(a.made ? { made: { ...a.made, name: sharedName(lang, s) } } : {}), shared: tagOf(s) });
 const feeLabel = (t: Strings, bps: number) => (bps > 0 ? t.shFee(feeText(bps)) : t.shFeeNone);
 const linkOf = (id: string) => shareLink(location.origin, id);
+/** The mark a shared agent wears: an example by the Moa team wears its family's (read from its rule); a person's rule the plain "made" mark. */
+const markRule = (s: Pick<SharedAgent, 'id' | 'spec'>): RuleId => (isSeed(s.id) ? familyRuleOf(s.spec) : 'made');
 
 /** The label as a chip: grey for a person's rule, Moa's tint for an example. */
 export function SharedLabel({ s }: { s: Pick<SharedRef, 'id'> }) {
@@ -46,7 +48,7 @@ export function SharedLabel({ s }: { s: Pick<SharedRef, 'id'> }) {
 }
 
 /**
- * The like on a shared agent: a heart and the server's count, always shown (a zero is a zero). Pressing it sends one
+ * The like on a shared agent: a heart and the server's count (no number while it is zero). Pressing it sends one
  * like for the logged-in wallet, or takes it back, and the count that comes back is the one shown: nothing is added
  * here first. Logged out (a demo too) it says to log in; on your own agent it says so.
  */
@@ -58,7 +60,7 @@ export function LikeButton({ s, onLike }: { s: SharedAgent; onLike: (id: string,
   const own = !!session && session.address.toLowerCase() === s.creator.toLowerCase();
   const tip = !session ? t.lkLogin : own ? t.lkOwn : s.liked ? t.lkUnlike : s.likes === 0 ? t.lkFirst : t.lkLike;
   const press = async () => {
-    if (!session) { toast(t.lkLogin); return; }
+    if (!session) { toast(t.lkLogin, 'info'); return; }
     if (own) { toast(t.lkOwn); return; }
     setBusy(true);
     const ok = await onLike(s.id, !s.liked);
@@ -66,9 +68,10 @@ export function LikeButton({ s, onLike }: { s: SharedAgent; onLike: (id: string,
     if (!ok) toast(t.lkFail);
   };
   return (
-    <button className={`like${s.liked ? ' on' : ''}${s.likes === 0 ? ' zero' : ''}`} aria-pressed={!!s.liked} aria-busy={busy} disabled={busy} data-likes={s.likes} data-tip={tip} aria-label={`${tip} · ${t.lkCount(s.likes)}`} onClick={() => void press()}>
+    <button className={`like${s.liked ? ' on' : ''}${s.likes === 0 ? ' zero' : ''}`} aria-pressed={!!s.liked} aria-busy={busy} disabled={busy} data-likes={s.likes} data-tip={tip} aria-label={s.likes > 0 ? `${tip} · ${t.lkCount(s.likes)}` : tip} onClick={() => void press()}>
       <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden><path d="M12 20.3 4.6 13a4.9 4.9 0 0 1 0-7 4.9 4.9 0 0 1 7 0l.4.5.4-.5a4.9 4.9 0 0 1 7 0 4.9 4.9 0 0 1 0 7z" fill={s.liked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" /></svg>
-      <b>{s.likes}</b>
+      {/* A zero is not printed: the heart alone invites the first like. Any other count is the server's, as sent. */}
+      {s.likes > 0 && <b>{s.likes}</b>}
     </button>
   );
 }
@@ -97,10 +100,10 @@ export function SharedCard({ s, a, period, like }: { s: SharedAgent; a: Scored['
   const base = baseOf(s.spec.market);
   const [buy, sell] = ruleLines(t, { rule: 'made', made: s.spec });
   return (
-    <article className="mc sh-card flat" data-shared={s.id} style={{ '--fam': markColor('made') } as CSSProperties}>
+    <article className="mc sh-card flat" data-shared={s.id} style={{ '--fam': markColor(markRule(s)) } as CSSProperties}>
       <header className="mc-top">
         <div className="mc-title">
-          <Face rule="made" base={base} size="lg" />
+          <Face rule={markRule(s)} base={base} size="lg" />
           <span className="mc-name">
             <b>{sharedName(lang, s)}</b>
             <small className="sh-by">{s.seed ? s.seed.line[lang] : t.shBy(whoText(lang, s))}</small>
@@ -117,48 +120,61 @@ export function SharedCard({ s, a, period, like }: { s: SharedAgent; a: Scored['
       <ul className="sh-facts">
         <li className={s.feeBps ? 'fee' : ''}><Icon name="coin" size={14} />{feeLabel(t, s.feeBps)}</li>
         <li data-hires={s.hires}><Icon name="bot" size={14} />{t.shHires(s.hires)}</li>
-        {like ? <li>{like}</li> : <li data-likes={s.likes}><Icon name="heart" size={14} />{t.lkCount(s.likes)}</li>}
+        {like ? <li>{like}</li> : s.likes > 0 && <li data-likes={s.likes}><Icon name="heart" size={14} />{t.lkCount(s.likes)}</li>}
       </ul>
     </article>
   );
 }
 
+/** A row of the ranking with what it is ranked by: the backtest's return and holding's over the page's period. */
+type Ranked = Scored & { total?: number; hold?: number };
+
 /**
- * One row of the ranking: its place, mark and name with the one line and the label (an example by the Moa team, or a
- * person's rule with who made it), the curve, the money for the period with just holding under it, the like, the
- * hires, and the two actions every card has. "Details" opens the agent in full, on this page.
+ * One row of the ranking: its place, mark (an example wears its family's) and name with the one line and the label
+ * (an example by the Moa team, or a person's rule with who made it), the curve, the money for the period with just
+ * holding under it, its worst drop over the same days, the like, the hires (only when someone hired it), and the two
+ * actions every card has. "Details" opens the agent in full, on this page.
+ * The row carries the figures it is ranked by (data-total, data-hold) and the server's counts (data-likes,
+ * data-hires), so anyone can work the order out again from what the page received.
  */
-function RankRow({ x, rank, period, onOpen, onHire, onLike }: { x: Scored; rank: number | null; period: PeriodDays; onOpen: () => void; onHire: (a: Agent) => void; onLike: (id: string, on: boolean) => Promise<boolean> }) {
+function RankRow({ x, rank, period, onOpen, onHire, onLike }: { x: Ranked; rank: number | null; period: PeriodDays; onOpen: () => void; onHire: (a: Agent) => void; onLike: (id: string, on: boolean) => Promise<boolean> }) {
   const { t, lang } = useT();
   const { s } = x;
   const ready = x.a && x.a !== 'fail' ? x.a : null;
   const base = baseOf(s.spec.market);
   const line = s.seed ? s.seed.line[lang] : ruleLines(t, { rule: 'made', made: s.spec }).join(' · ');
+  const worst = ready && x.total !== undefined ? dropIn(ready.equity, period) : undefined;
+  const rule = markRule(s);
   return (
-    <Reveal as="li" k={`rank-${s.id}`} dep={period} className={`rk-row${rank !== null && rank <= 3 ? ` top top-${rank}` : ''}`} data-shared={s.id} data-rank={rank ?? ''} data-seed={s.seed ? '1' : undefined} style={{ '--fam': markColor('made') } as CSSProperties}>
-      <span className="rk-n" aria-label={rank !== null ? t.rkRank(rank) : t.rkNoRank}>{rank ?? '–'}</span>
-      <button className="rk-who" onClick={onOpen}>
-        <Face rule="made" base={base} size="lg" />
-        <span className="rk-name">
-          <b>{sharedName(lang, s)}</b>
-          <small>{line}</small>
-        </span>
-      </button>
-      <div className="rk-by">
-        <SharedLabel s={s} />
-        {!s.seed && <small className="rk-maker">{t.shBy(whoText(lang, s))}{s.feeBps > 0 ? ` · ${t.shFee(feeText(s.feeBps))}` : ''}</small>}
-      </div>
-      <div className="rk-chart">{ready && <CardChart a={ready} days={period} />}</div>
-      <div className="rk-money">
-        {ready ? <MoneyHero a={ready} period={period} size="sm" /> : <p className="sh-wait">{x.a === undefined ? <><span className="spin" aria-hidden />{t.shScoring}</> : t.shNoScore}</p>}
-      </div>
-      <div className="rk-social">
-        <LikeButton s={s} onLike={onLike} />
-        <span className="rk-hires" data-hires={s.hires} data-tip={t.shHires(s.hires)}><Icon name="bot" size={15} />{t.rkHires(s.hires)}</span>
-      </div>
-      <div className="rk-acts">
-        <button className="mp-run ghost" onClick={onOpen}>{t.mpMore}</button>
-        <button className="mp-run" disabled={!ready} onClick={() => ready && onHire(outAgent(lang, s, ready))}>{t.acHire}</button>
+    <Reveal as="li" k={`rank-${s.id}`} dep={period} className="rk-cell">
+      <div className={`rk-row${rank !== null && rank <= 3 ? ` top top-${rank}` : ''}`} data-shared={s.id} data-rank={rank ?? ''} data-seed={s.seed ? '1' : undefined} data-mark={rule}
+        data-total={x.total ?? ''} data-hold={x.hold ?? ''} data-likes={s.likes} data-hires={s.hires} style={{ '--fam': markColor(rule) } as CSSProperties}>
+        <span className="rk-n" aria-label={rank !== null ? t.rkRank(rank) : t.rkNoRank}>{rank ?? '–'}</span>
+        <button className="rk-who" onClick={onOpen}>
+          <Face rule={rule} base={base} size="lg" />
+          <span className="rk-name">
+            <b>{sharedName(lang, s)}</b>
+            <small>{line}</small>
+          </span>
+        </button>
+        <div className="rk-by">
+          <SharedLabel s={s} />
+          {!s.seed && <small className="rk-maker">{t.shBy(whoText(lang, s))}{s.feeBps > 0 ? ` · ${t.shFee(feeText(s.feeBps))}` : ''}</small>}
+        </div>
+        <div className="rk-chart">{ready && <CardChart a={ready} days={period} />}</div>
+        <div className="rk-money">
+          {ready ? <MoneyHero a={ready} period={period} size="sm" /> : <p className="sh-wait">{x.a === undefined ? <><span className="spin" aria-hidden />{t.shScoring}</> : t.shNoScore}</p>}
+          {worst !== undefined && <small className="rk-drop" data-drop={worst}>{t.rkDrop(drop(worst))}</small>}
+        </div>
+        <div className="rk-social">
+          <LikeButton s={s} onLike={onLike} />
+          {/* nobody hired it yet: nothing is printed, rather than "0" */}
+          {s.hires > 0 && <span className="rk-hires" data-tip={t.shHires(s.hires)}><Icon name="bot" size={15} />{t.rkHires(s.hires)}</span>}
+        </div>
+        <div className="rk-acts">
+          <button className="mp-run ghost" onClick={onOpen}>{t.mpMore}</button>
+          <button className="mp-run" disabled={!ready} onClick={() => ready && onHire(outAgent(lang, s, ready))}>{t.acHire}</button>
+        </div>
       </div>
     </Reveal>
   );
@@ -166,9 +182,10 @@ function RankRow({ x, rank, period, onOpen, onHire, onLike }: { x: Scored; rank:
 
 /**
  * The market's "Made by people" tab: a ranking of everything shared, the Moa team's examples and people's agents by
- * the same rule. The order is by something the app computed or counted: the backtest's result over the page's
- * period (the default), the server's likes, its hires, or the newest. The line under the heading says which, and
- * that a past result promises nothing. `coin` narrows it to one coin (null: all).
+ * the same rule. The order is by something the app computed or counted: the result against just holding over the
+ * page's period (the default; src/share.ts `rankShared`), the server's likes, its hires, or the newest. With one coin
+ * picked, its agents are ranked among themselves; with every coin, each is measured against holding its own coin.
+ * The line under the heading says which, and that a past result promises nothing. `coin` narrows it (null: all).
  */
 export function PeopleBoard({ onHire, onBuild, coin, period, controls }: {
   onHire: (a: Agent) => void; onBuild: () => void; coin: string | null; period: PeriodDays;
@@ -183,17 +200,20 @@ export function PeopleBoard({ onHire, onBuild, coin, period, controls }: {
   const opened = Array.isArray(list) ? list.find((x) => x.s.id === openId) : undefined;
   const openedAgent = opened?.a && opened.a !== 'fail' ? opened.a : null;
   const rows = useMemo(() => (Array.isArray(list) ? list.filter((x) => !coin || baseOf(x.s.spec.market) === coin) : []), [list, coin]);
+  // Only the Moa team's examples so far: the line under the heading says so, and that sharing puts one here.
+  const seedsOnly = Array.isArray(list) && list.length > 0 && list.every((x) => isSeed(x.s.id));
   // The order waits for every backtest, so the places do not shuffle while they come in.
   const scoring = rows.some((x) => x.a === undefined);
-  const totalOf = (x: Scored) => (x.a && x.a !== 'fail' ? periodResult(x.a, period)?.total : undefined);
-  const ranked = useMemo(() => rankShared(rows.map((x) => ({ ...x, total: totalOf(x) })), sort), [rows, sort, period]); // eslint-disable-line react-hooks/exhaustive-deps
-  const noLikes = Array.isArray(list) && rows.length > 0 && rows.every((x) => x.s.likes === 0);
+  const ranked = useMemo(() => rankShared(rows.map((x): Ranked => {
+    const r = x.a && x.a !== 'fail' ? periodResult(x.a, period) : undefined;
+    return r ? { ...x, total: r.total, hold: r.hold } : { ...x };
+  }), sort), [rows, sort, period]);
   let place = 0;
   return (
     <section className="mp-sec rk" aria-label={t.shHead}>
       <div className="mp-sec-head">
         <h2 className="mp-h2">{t.shHead}{rows.length > 0 && <small>{rows.length}</small>}</h2>
-        <p className="mp-sub">{t.rkSub}</p>
+        <p className={`mp-sub${seedsOnly ? ' rk-seeds' : ''}`}>{seedsOnly ? t.rkSeedsOnly : t.rkSub}</p>
         <button className="btn sm sh-make" onClick={onBuild}><Icon name="plus" size={14} />{t.shMake}</button>
       </div>
       <div className="mp-filters rk-tools">
@@ -203,21 +223,18 @@ export function PeopleBoard({ onHire, onBuild, coin, period, controls }: {
           {RANK_SORTS.map((x) => <button key={x} data-sort={x} className={sort === x ? 'on' : ''} aria-pressed={sort === x} onClick={() => setSort(x)}>{t.rkSort[x]}</button>)}
         </div>
       </div>
-      <p className="rk-how" data-sort={sort}><Icon name="podium" size={16} /><span><b>{t.rkSay(sort, t.pfLong[period])}</b> {sort === 'result' ? t.rkHow(won(lang, stakeOf(lang))) : t.rkCounts}</span></p>
+      <p className="rk-how" data-sort={sort} data-coin={coin ?? 'all'}><Icon name="podium" size={16} /><span><b>{sort === 'result' ? t.rkSayVs(t.pfLong[period]) : t.rkSay(sort, t.pfLong[period])}</b> {sort === 'result' ? (coin ? t.rkHowCoin(coin) : t.rkHowAll) : t.rkCounts}</span></p>
       {list === 'fail' && <StateBox title={t.shFail} retry={t.retry} onRetry={reload} compact />}
-      {(list === null || (rows.length > 0 && scoring)) && <ul className="rk-list" aria-hidden>{[0, 1, 2, 3, 4].map((i) => <li key={i} className="rk-row rk-skel"><span className="skel" /></li>)}</ul>}
+      {(list === null || (rows.length > 0 && scoring)) && <ul className="rk-list" aria-hidden>{[0, 1, 2, 3].map((i) => <li key={i} className="rk-cell"><div className="rk-row rk-skel"><span className="skel" /></div></li>)}</ul>}
       {Array.isArray(list) && !rows.length && <p className="sh-empty"><Face rule="made" base={coin ?? undefined} size="md" />{coin && list.length ? t.amPeopleNone(coin) : t.shEmpty}</p>}
       {rows.length > 0 && !scoring && (
-        <>
-          {noLikes && <p className="rk-zero" role="note"><Icon name="heart" size={15} />{t.lkNone}</p>}
-          <ol className="rk-list" data-sort={sort}>
-            {ranked.map((x) => {
-              // Under "result" an agent with no result for this period has no place; the others count on.
-              const rank = sort === 'result' && x.total === undefined ? null : ++place;
-              return <RankRow key={x.s.id} x={x} rank={rank} period={period} onOpen={() => setOpenId(x.s.id)} onHire={onHire} onLike={like} />;
-            })}
-          </ol>
-        </>
+        <ol className="rk-list" data-sort={sort}>
+          {ranked.map((x) => {
+            // Under "result" an agent with no result for this period has no place; the others count on.
+            const rank = sort === 'result' && excessOf(x) === undefined ? null : ++place;
+            return <RankRow key={x.s.id} x={x} rank={rank} period={period} onOpen={() => setOpenId(x.s.id)} onHire={onHire} onLike={like} />;
+          })}
+        </ol>
       )}
       {opened && (
         <Modal title={t.rkDetail} onClose={() => setOpenId(null)} actions={<>
@@ -271,6 +288,43 @@ export function SharedLink({ id, onClose, onHire }: { id: string; onClose: () =>
 
 const why = (t: Strings, w: PublishWhy) => t.shWhy[w];
 
+/**
+ * Log in from inside the share sheet (a share goes under the wallet that logs in): the same login as the top bar
+ * (account.ts `logIn`), with its two detours shown here, not behind the sheet: several wallets to choose from, or none.
+ * Once logged in, the sheet reads the session and offers "Share it".
+ * TODO(merge): if team F adds a shared login control (F9: what logging in changes), use it here.
+ */
+function useSheetLogin() {
+  const { t } = useT();
+  const [busy, setBusy] = useState(false);
+  const [choices, setChoices] = useState<WalletChoice[] | null>(null);
+  const [none, setNone] = useState(false);
+  const [err, setErr] = useState('');
+  const enter = async (walletId?: string) => {
+    setBusy(true); setErr(''); setNone(false); setChoices(null);
+    const r = await logIn(walletId);
+    setBusy(false);
+    if (r.ok) return;
+    if (r.why === 'choose') setChoices(wallets());
+    else if (r.why === 'nowallet') setNone(true);
+    else setErr(r.why === 'rejected' ? t.acRejected : t.acFailed(r.detail ?? ''));
+  };
+  const button = <button className="btn-primary sh-login" disabled={busy} onClick={() => void enter()}>{busy ? <><span className="spin" aria-hidden />{t.acLoggingIn}</> : <><Icon name="user" size={16} />{t.acLogin}</>}</button>;
+  const detour = (
+    <>
+      {choices && (
+        <div className="sh-wallets" role="group" aria-label={t.acPick}>
+          <b>{t.acPick}</b>
+          {choices.map((w) => <button key={w.id} className="btn" onClick={() => void enter(w.id)}>{w.icon ? <img src={w.icon} alt="" width={20} height={20} /> : <Icon name="shield" size={16} />}{w.name}</button>)}
+        </div>
+      )}
+      {none && <p className="bd-alert"><b>{t.acNoWalletTitle}</b> {t.acNoWallet} <a href="https://metamask.io/download/" target="_blank" rel="noreferrer">{t.acGetWallet} ↗</a></p>}
+      {err && <p className="hire-sub warn" role="alert">{err}</p>}
+    </>
+  );
+  return { button, detour };
+}
+
 /** Share one of your own agents: pick a fee, see the name it goes under, then copy the link. */
 export function ShareSheet({ spec, onClose }: { spec: MadeSpec; onClose: () => void }) {
   const { t, lang } = useT();
@@ -288,6 +342,7 @@ export function ShareSheet({ spec, onClose }: { spec: MadeSpec; onClose: () => v
   const shared = done ?? had ?? null;
   const pool = ['BTC', 'ETH', 'HSK'].includes(baseOf(spec.market));
   const nick = session ? nickOf(session.address, lang) : '';
+  const login = useSheetLogin();
   const go = async () => {
     setBusy(true); setErr('');
     const r = await publishShared(spec, fee, nick);
@@ -310,7 +365,9 @@ export function ShareSheet({ spec, onClose }: { spec: MadeSpec; onClose: () => v
       <button className="btn-primary" onClick={() => copy(link, () => toast(t.copied))}>{t.shCopyLink}</button>
     </> : <>
       <button className="btn-text" onClick={onClose}>{t.cancel}</button>
-      <button className="btn-primary" disabled={!session || !pool || busy || mine === null && !!session} onClick={() => void go()}>{busy ? <span className="spin" aria-hidden /> : <Icon name="share" size={16} />}{t.shGo}</button>
+      {/* Logged out, the main button logs in (the share goes under that wallet); then it becomes "Share it". */}
+      {!session && pool ? login.button
+        : <button className="btn-primary" disabled={!session || !pool || busy || mine === null && !!session} onClick={() => void go()}>{busy ? <span className="spin" aria-hidden /> : <Icon name="share" size={16} />}{t.shGo}</button>}
     </>}>
       <div className="sh-sheet">
         <div className="hire-who"><Face rule="made" base={baseOf(spec.market)} size="lg" /><p>{spec.name}<small>{ruleLines(t, { rule: 'made', made: spec })[0]}</small></p></div>
@@ -337,6 +394,7 @@ export function ShareSheet({ spec, onClose }: { spec: MadeSpec; onClose: () => v
             {session && <p className="sh-as"><span>{t.shAs}</span><b>{whoText(lang, { id: '', creator: session.address, nick })}</b></p>}
             <p className="sh-label"><Icon name="info" size={14} />{t.shLabel}</p>
             {!session && <p className="bd-alert warn">{t.shLogin}</p>}
+            {!session && login.detour}
             {!pool && <p className="bd-alert warn">{t.shOnlyPool}</p>}
           </>
         )}

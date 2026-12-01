@@ -14,6 +14,8 @@ import type { Decision } from './journal.ts';
 import { canonical } from './journal.ts';
 import type * as cex from './cex.ts';
 import type { AnchorRef, AnchorStatus } from './aiAnchor.ts';
+import { STRINGS } from './i18n.ts';
+import { ASSUMED_USD, haircutModel, sideCost, type FillModel } from './fills.ts';   // team N: the paper result's cost (paperTrack)
 
 export const AI_RULE = 'aiPilot' as const;
 export const AI_INTERVAL = '4h' as const;
@@ -47,11 +49,25 @@ export const PAPER_FEE = 0.003;
 export const SIGNAL_KEYS = [
   'price', 'ret1d', 'ret7d', 'ret30d', 'ret90d', 'ma20', 'ma50', 'ma200', 'vsMa20', 'vsMa50', 'vsMa200', 'vol20',
   'poolPrice', 'poolGap', 'poolNet100', 'poolRoundTrip', 'poolDepth2pct',
-  'flowNet24h', 'flowBuy24h', 'flowSell24h', 'flowSwaps24h', 'flowNet7d', 'prevTarget',
+  'flowNet24h', 'flowBuy24h', 'flowSell24h', 'flowSwaps24h', 'flowNet7d', 'prevTarget', 'tradeCost',
 ] as const;
 export type SignalKey = typeof SIGNAL_KEYS[number];
 /** Keys whose values are shares (0.012 = 1.2%); the model sees them as percents. */
-const PCT_KEYS = new Set<SignalKey>(['ret1d', 'ret7d', 'ret30d', 'ret90d', 'vsMa20', 'vsMa50', 'vsMa200', 'vol20', 'poolGap', 'poolNet100', 'poolRoundTrip', 'prevTarget']);
+const PCT_KEYS = new Set<SignalKey>(['ret1d', 'ret7d', 'ret30d', 'ret90d', 'vsMa20', 'vsMa50', 'vsMa200', 'vol20', 'poolGap', 'poolNet100', 'poolRoundTrip', 'prevTarget', 'tradeCost']);
+/**
+ * Kept in the record (and the journal) but not shown to the model: costs and depth at a fixed $100 or as a pool total
+ * say nothing about what a follower pays, and the model kept citing them as reasons to hold cash. The model gets
+ * `tradeCost` instead: one side of a trade at the size a follower trades.
+ */
+const RECORD_ONLY = new Set<SignalKey>(['poolNet100', 'poolRoundTrip', 'poolDepth2pct']);
+/** The keys the model sees and may name as its signals. */
+export const MODEL_KEYS = SIGNAL_KEYS.filter((k) => !RECORD_ONLY.has(k));
+/**
+ * The budget a follower's costs are computed for: the hire sheet's default budget (src/fills.ts ASSUMED_USD, the same
+ * size the backtests use). One decision moves at most STEP of it, so the cost shown is for a trade of
+ * FOLLOWER_USD × STEP.
+ */
+export const FOLLOWER_USD = 100;
 
 /** The groups of inputs that come from the chain and can fail to be read: the pool* keys and the flow* keys. */
 export type AiInput = 'pool' | 'flow';
@@ -62,7 +78,7 @@ export const FLOW_COINS: Asset[] = ['HSK'];
  * and `missing` names each whole group that is absent. `poolAgeMin` / `flowAgeMin`: how old that group is, in minutes,
  * when it comes from the server's own record (the recorded gap, the on-chain reader) instead of a read made just now.
  */
-export type AiSnapshot = { asset: Asset; candle: number; missing?: AiInput[]; poolAgeMin?: number; flowAgeMin?: number } & Partial<Record<SignalKey, number>>;
+export type AiSnapshot = { asset: Asset; candle: number; missing?: AiInput[]; poolAgeMin?: number; flowAgeMin?: number; /** The trade size `tradeCost` is for (USD). */ costAtUsd?: number } & Partial<Record<SignalKey, number>>;
 
 /** Why a decision kept the previous target instead of taking the model's. */
 export type HeldWhy = 'off' | 'stale' | 'noData' | 'timeout' | 'callFailed' | 'refusal' | 'invalid';
@@ -174,6 +190,11 @@ export interface SnapshotInput {
   pool?: { price: number; gap: number; net100?: number; roundTrip?: number; depth2pct?: number; ageMin?: number } | null;
   /** The pool's on-chain flow (FLOW_COINS only, src/onchain.ts), as of `ageMin` minutes ago; the week only once 7 days are read. */
   flow?: { net24h: number; buy24h: number; sell24h: number; swaps24h: number; net7d?: number; ageMin?: number } | null;
+  /**
+   * What one side of a trade costs a follower (src/fills.ts sideCost: pool fee, the pool's drift from the exchange,
+   * price impact), as a share of the amount traded, for a trade of `atUsd`. Null when the pool could not be read.
+   */
+  cost?: { side: number; atUsd: number } | null;
   prevTarget: number | null;
 }
 /**
@@ -203,6 +224,7 @@ export function buildSnapshot(i: SnapshotInput): { ok: true; snap: AiSnapshot } 
   if (i.pool) { put('poolPrice', i.pool.price); put('poolGap', i.pool.gap); put('poolNet100', i.pool.net100); put('poolRoundTrip', i.pool.roundTrip); put('poolDepth2pct', i.pool.depth2pct); }
   if (i.flow) { put('flowNet24h', i.flow.net24h); put('flowBuy24h', i.flow.buy24h); put('flowSell24h', i.flow.sell24h); put('flowSwaps24h', i.flow.swaps24h); put('flowNet7d', i.flow.net7d); }
   put('prevTarget', i.prevTarget ?? undefined);
+  if (i.cost && Number.isFinite(i.cost.side) && i.cost.side >= 0) { put('tradeCost', i.cost.side); s.costAtUsd = i.cost.atUsd; }
   const age = (m: number | undefined) => (m !== undefined && Number.isFinite(m) && m >= 1 ? Math.round(m) : undefined);
   if (i.pool && age(i.pool.ageMin) !== undefined) s.poolAgeMin = age(i.pool.ageMin);
   if (i.flow && age(i.flow.ageMin) !== undefined) s.flowAgeMin = age(i.flow.ageMin);
@@ -215,11 +237,12 @@ export function buildSnapshot(i: SnapshotInput): { ok: true; snap: AiSnapshot } 
 /** The snapshot as the model reads it: percents for shares, a few significant digits, the candle as a UTC time. */
 export function forModel(s: AiSnapshot): Record<string, number | string> {
   const out: Record<string, number | string> = { asset: s.asset, candleClosedUtc: new Date((s.candle + AI_EVERY_MS / 1000) * 1000).toISOString() };
-  for (const k of SIGNAL_KEYS) {
+  for (const k of MODEL_KEYS) {
     const v = s[k];
     if (v === undefined) continue;
     out[PCT_KEYS.has(k) ? `${k}Pct` : k] = PCT_KEYS.has(k) ? Number((v * 100).toFixed(2)) : Number(v.toPrecision(6));
   }
+  if (s.tradeCost !== undefined && s.costAtUsd !== undefined) out.tradeCostAtUsd = s.costAtUsd;
   if (s.poolAgeMin !== undefined) out.poolAgeMin = s.poolAgeMin;
   if (s.flowAgeMin !== undefined) out.flowAgeMin = s.flowAgeMin;
   if (s.missing?.length) out.missing = s.missing.join(', ');
@@ -235,7 +258,7 @@ export const OUTPUT_SCHEMA = {
     target: { type: 'number', description: 'Share of the budget to hold in the coin for the next 4 hours, 0 to 1' },
     reason: { type: 'string', description: 'Why, in plain English words, at most 200 characters' },
     reason_ko: { type: 'string', description: 'The same reason in plain Korean, at most 200 characters' },
-    signals: { type: 'array', items: { type: 'string', enum: [...SIGNAL_KEYS] }, description: 'The snapshot inputs the decision leaned on most (1 to 4)' },
+    signals: { type: 'array', items: { type: 'string', enum: [...MODEL_KEYS] }, description: 'The snapshot inputs the decision leaned on most (1 to 4)' },
   },
   required: ['target', 'reason', 'reason_ko', 'signals'],
   additionalProperties: false,
@@ -244,6 +267,20 @@ export const OUTPUT_SCHEMA = {
 /** Plain words only: no markup, links or control characters, one line, at most 200 characters. */
 export function plain(x: string, max = 200): string {
   return x.replace(/[\u0000-\u001f\u007f<>{}[\]`*_#|\\]/g, ' ').replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, max).trim();
+}
+/** The snapshot's key names, longest first, that are not plain words already ("vsMa200", "poolGap"; not "price"). */
+const KEY_RE = new RegExp(`\\b(${[...SIGNAL_KEYS].filter((k) => /[A-Z0-9]/.test(k)).sort((x, y) => y.length - x.length).join('|')})(?:Pct)?\\b`, 'g');
+/** A key's name in plain words, in English or Korean ("vsMa20" → "vs 20-day average" / "20일 평균 대비"). */
+export function signalName(k: string, lang: 'en' | 'ko'): string {
+  const t = STRINGS[lang];
+  return t.aiSig[k] ?? t.r9aSig[k] ?? k;
+}
+/**
+ * A text with every snapshot key name in it put into plain words. The model names its inputs in its reasons and has
+ * written them as keys ("vsMa20 -6.76%"); people read those reasons, on the card and through the chat.
+ */
+export function deKey(text: string, lang: 'en' | 'ko'): string {
+  return text.replace(KEY_RE, (m, k: string) => { const w = signalName(k, lang); return w === k ? m : w; });
 }
 /** The model's output read strictly: a finite number, two non-empty reasons and known signal names, or why not. */
 export function parseOutput(raw: unknown): { ok: true; target: number; reason: string; reasonKo: string; signals: SignalKey[] } | { ok: false; why: string } {
@@ -254,7 +291,7 @@ export function parseOutput(raw: unknown): { ok: true; target: number; reason: s
   const target = typeof o.target === 'number' ? o.target : typeof o.target === 'string' && o.target.trim() !== '' ? Number(o.target) : NaN;
   if (!Number.isFinite(target)) return { ok: false, why: 'no target number' };
   if (typeof o.reason !== 'string' || typeof o.reason_ko !== 'string') return { ok: false, why: 'no reason' };
-  const reason = plain(o.reason), reasonKo = plain(o.reason_ko);
+  const reason = deKey(plain(o.reason), 'en'), reasonKo = deKey(plain(o.reason_ko), 'ko');
   if (!reason || !reasonKo) return { ok: false, why: 'empty reason' };
   const known = new Set<string>(SIGNAL_KEYS);
   const signals = (Array.isArray(o.signals) ? o.signals : []).filter((s): s is SignalKey => typeof s === 'string' && known.has(s)).filter((s, j, xs) => xs.indexOf(s) === j).slice(0, 4);
@@ -309,16 +346,19 @@ export function madeDecision(base: { at: number; asset: Asset; prev: number | nu
 export interface Paper {
   /** From the first decision the model made to the last decision (ms). */
   since: number; to: number; days: number;
-  /** Following the recorded targets at the recorded prices, with PAPER_FEE on each change; and just holding. */
+  /** Following the recorded targets at the recorded prices, each change paying the side cost (see paperTrack); and just holding. */
   total: number; hold: number; maxDd: number; changes: number;
   equity: { time: number; value: number }[]; bench: { time: number; value: number }[];
 }
 /**
  * What following the recorded targets would have made, from the first decision the model made: between two decisions
- * the share in force rides the price move between their recorded prices. Paper only: no vault traded this, the fee is
- * the pool's 0.3% on each change, price impact is not counted. Null before the model's first decision.
+ * the share in force rides the price move between their recorded prices. Paper only: no vault traded this. Each change
+ * of share pays the one side-cost function (fills.ts `sideCost`, team N) on the share that changes hands, for a budget
+ * of `usd` (the hire sheet's default): the pool fee, the pool's moving gap and price impact from `model` (pass the
+ * coin's pool model, agents.ts `fillModel`; without one, the stated haircut for an unmeasured pool is used, as for any
+ * agent). Null before the model's first decision.
  */
-export function paperTrack(ds: AiDecision[]): Paper | null {
+export function paperTrack(ds: AiDecision[], model: FillModel = haircutModel(), usd = ASSUMED_USD): Paper | null {
   const xs = ds.filter((d) => d.price !== undefined && d.price > 0);
   const first = xs.findIndex((d) => !d.held);
   if (first < 0) return null;
@@ -329,7 +369,7 @@ export function paperTrack(ds: AiDecision[]): Paper | null {
   for (let j = 0; j < run.length; j++) {
     const d = run[j];
     if (j > 0) eq *= 1 + w * (d.price! / run[j - 1].price! - 1);
-    if (d.target !== w) { eq *= 1 - PAPER_FEE * Math.abs(d.target - w); w = d.target; changes++; }
+    if (d.target !== w) { const move = Math.abs(d.target - w); eq *= 1 - sideCost(model, usd * eq * move, d.target > w ? 'buy' : 'sell') * move; w = d.target; changes++; }
     peak = Math.max(peak, eq); maxDd = Math.max(maxDd, 1 - eq / peak);
     equity.push({ time: Math.floor(d.at / 1000), value: eq });
     bench.push({ time: Math.floor(d.at / 1000), value: d.price! / p0 });
@@ -354,45 +394,58 @@ export const NEXT: Horizon = { after: 0, late: AI_EVERY_MS + GRADE_LATE_MS };
 export interface Grade {
   /** When the price it was graded on was recorded (ms). */
   at: number;
-  /** The coin's move over the day, what the share in force made of it, and that less the move (ahead of holding when above zero). */
-  move: number; ai: number; diff: number;
+  /**
+   * The coin's move over the time graded; what the new share made of it (`ai`) and what keeping the previous share
+   * would have made (`kept`); and the difference, the change's own worth (`diff` = ai − kept, ahead when above zero).
+   */
+  move: number; ai: number; kept: number; diff: number;
   verdict: 'ahead' | 'behind' | 'same';
 }
 export interface Score {
-  /** Decisions with a grade, and how they split against just holding the coin for the same day. */
+  /** Decisions the model made (an answer that passed the form), and how many of them changed the share. */
+  made: number; changes: number;
+  /** Calls that were made and gave no usable answer (failed, late, declined, out of form): never graded. */
+  failed: number;
+  /** Changes with a grade, and how they split against keeping the previous share for the same time. */
   graded: number; ahead: number; behind: number; same: number;
-  /** Too young to grade yet; and never gradable: no price was recorded at the decision or a day after it. */
+  /** Changes too young to grade yet; and never gradable: no price was recorded at the change or after it. */
   waiting: number; noPrice: number;
-  /** The grades added up, in shares (0.012 = 1.2 points): the share in force, and holding. */
-  ai: number; hold: number;
+  /** The graded changes' worth added up, in shares of the budget (0.012 = 1.2 points). */
+  diff: number;
 }
+/** A call was made and nothing usable came back. A hold for old or missing data made no call and is not counted. */
+export const callFailed = (d: Pick<AiDecision, 'held' | 'model'>) => !!d.held && d.held !== 'off' && d.model !== null;
 /**
- * Every decision since the model's first one, graded a day later (or, with NEXT, at the next decision): the share it
- * left in force, as if kept that long, against holding the coin for the same time. Decisions that kept the previous share are graded too (keeping is a
- * decision). No fee and no price impact: this grades the call, the paper result follows the money. The prices are the
- * ones recorded in later decisions, so a grade never reads anything the record does not hold; a decision with no price
- * at either end gets no grade (it is counted in `noPrice`), and a young one waits.
+ * The model's decisions graded a day later (or, with NEXT, at the next decision). Only decisions the model really
+ * made are graded, and each against keeping the share that was in force before it: (new share − previous share) ×
+ * the coin's move. A decision that kept the share scores zero by construction, so only the changes are graded, and
+ * `changes` says how many there were; a call that failed is counted in `failed`, never graded. This grades the call
+ * itself, not the market's direction: at 0% kept at 0% nothing is "better" when the price falls. No fee and no price
+ * impact: the paper result follows the money. The prices are the ones recorded in later decisions, so a grade never
+ * reads anything the record does not hold; a change with no price at either end gets no grade (`noPrice`), and a
+ * young one waits. Null when no call was ever made.
  */
 export function gradeAll(ds: AiDecision[], h: Horizon = DAY): { grades: Map<Hex, Grade>; score: Score | null } {
   const grades = new Map<Hex, Grade>();
-  const first = ds.findIndex((d) => !d.held);
-  if (first < 0) return { grades, score: null };
-  const run = ds.slice(first);
-  const priced = run.filter((d) => d.price !== undefined && d.price > 0);
-  /* The record's own clock: the newest decision. A grade is still to come while that is inside the day and its slack. */
-  const newest = run[run.length - 1].at;
-  const score: Score = { graded: 0, ahead: 0, behind: 0, same: 0, waiting: 0, noPrice: 0, ai: 0, hold: 0 };
-  let j = 0;
-  for (const d of run) {
-    const due = d.at + h.after;
+  const failed = ds.filter(callFailed).length;
+  const made = ds.filter((d) => !d.held && d.model !== null);
+  if (!made.length && !failed) return { grades, score: null };
+  const priced = ds.filter((d) => d.price !== undefined && d.price > 0);
+  /* The record's own clock: the newest decision. A grade is still to come while that is inside the time and its slack. */
+  const newest = ds.length ? ds[ds.length - 1].at : 0;
+  const score: Score = { made: made.length, changes: 0, failed, graded: 0, ahead: 0, behind: 0, same: 0, waiting: 0, noPrice: 0, diff: 0 };
+  for (const d of made) {
+    const from = d.prev ?? 0;
+    if (Math.abs(d.target - from) < 1e-9) continue;
+    score.changes++;
     if (!(d.price !== undefined && d.price > 0)) { score.noPrice++; continue; }
-    while (j < priced.length && (priced[j].at < due || priced[j].at <= d.at)) j++;
-    const e = priced[j];
+    const due = d.at + h.after;
+    const e = priced.find((x) => x.at >= due && x.at > d.at);
     if (!e || e.at > due + h.late) { if (!e && newest <= due + h.late) score.waiting++; else score.noPrice++; continue; }
-    const move = e.price! / d.price - 1, ai = d.target * move, diff = ai - move;
+    const move = e.price! / d.price - 1, ai = d.target * move, kept = from * move, diff = ai - kept;
     const verdict = diff > GRADE_TIE ? 'ahead' : diff < -GRADE_TIE ? 'behind' : 'same';
-    grades.set(d.hash, { at: e.at, move, ai, diff, verdict });
-    score.graded++; score[verdict]++; score.ai += ai; score.hold += move;
+    grades.set(d.hash, { at: e.at, move, ai, kept, diff, verdict });
+    score.graded++; score[verdict]++; score.diff += diff;
   }
   return { grades, score };
 }

@@ -1,6 +1,11 @@
-// Starting a strategy on the HashKey exchange: the one flow behind every "시작" on the CEX side (the columns under the
-// chart, the agent market, the arbitrage tab). Anything may call `startCex(target)`; the sheet is mounted once at the
-// app root by `CexStartProvider`, the way RemoveAgent.tsx mounts the delete confirmation.
+// Starting a strategy on the HashKey exchange: the one flow behind every "시작" / "미리보기" on the CEX side (the
+// columns under the chart, the agent market, the arbitrage tab). Anything may call `startCex(target)`; the sheet is
+// mounted once at the app root by `CexStartProvider`, the way RemoveAgent.tsx mounts the delete confirmation.
+// With the server's exchange orders OFF (the default, and production) there is no wizard (round 9): the sheet opens
+// straight on one short honest page, `CexPreview`: what the strategy would do on the exchange, that orders are off on
+// this server, one button for the same strategy on the DEX, and, quietly under it, that a key can still be
+// connected to see the exchange balance (the key card, folded). While the switch is being read, a short wait.
+// With them ON, the two steps below, as before:
 //   Step 1, connect the exchange: the existing card (CexConnect.tsx), asked for here and not before. A wallet whose
 //           key is already connected skips to step 2, with step 1 ticked.
 //   Step 2, `CexStartStep`: what can be started. Two states, by the server's own switch (MOA_CEX_TRADING):
@@ -20,7 +25,7 @@ import { authHeaders, useSession } from './account.ts';
 import { CexOnStep } from './cexStep.tsx';
 import { cexSwitch, useCexOn, useCexSwitch, type CexTradingStatus } from './cexTrade.ts';
 import { agentById, type Agent } from './agents.ts';
-import { agentName, Face } from './AgentCard.tsx';
+import { agentName, Face, ruleLines } from './AgentCard.tsx';
 import CexConnect from './CexConnect.tsx';
 import { useT } from './i18n.ts';
 import { Icon } from './Icons.tsx';
@@ -112,10 +117,10 @@ interface StepProps {
 export type CexStepProps = StepProps;
 
 /** What works on the DEX for this target: one button and its line (or only a line when there is no DEX twin). */
-export function DexOffer({ target, onDex, onDexCombo, quiet }: Pick<StepProps, 'target' | 'onDex' | 'onDexCombo'> & { /** Beside a start on the exchange: the plain button, not the primary one. */ quiet?: boolean }) {
+export function DexOffer({ target, onDex, onDexCombo, quiet, bare }: Pick<StepProps, 'target' | 'onDex' | 'onDexCombo'> & { /** Beside a start on the exchange: the plain button, not the primary one. */ quiet?: boolean; /** No mark beside it (the preview shows the mark at its top). */ bare?: boolean }) {
   const { t } = useT();
   const hunter = useHunter(target.kind === 'arb2' ? target.asset : null);
-  const cls = `${quiet ? 'btn' : 'btn-primary'} cs-dex`;
+  const cls = `${quiet ? 'b-secondary' : 'b-primary'} cs-dex`;
   // What works today, as one button; or one line that there is nothing.
   let offer: ReactNode = null;
   if (target.kind === 'agent') offer = <button className={cls} onClick={() => onDex(target.agent)}>{t.csDex}</button>;
@@ -124,8 +129,8 @@ export function DexOffer({ target, onDex, onDexCombo, quiet }: Pick<StepProps, '
   const sub = target.kind === 'carry' ? t.csNoTwin : target.kind === 'arb2' ? (hunter !== undefined && !hunter?.runnable ? t.csHunterWait : t.csHunterSub) : t.csDexSub;
   return (
     <div className="cs-offer">
-      {target.kind === 'agent' && <Face rule={target.agent.rule} base={target.agent.base} size="lg" />}
-      {target.kind === 'arb2' && <Face rule="spread" base={target.asset} size="lg" />}
+      {!bare && target.kind === 'agent' && <Face rule={target.agent.rule} base={target.agent.base} size="lg" />}
+      {!bare && target.kind === 'arb2' && <Face rule="spread" base={target.asset} size="lg" />}
       <div className="cs-offer-text">{offer}<small>{sub}</small></div>
     </div>
   );
@@ -155,12 +160,56 @@ export function CexStartStep(p: StepProps & { serverOn: boolean }) {
   return on ? <CexOnStep {...p} /> : <NotYet {...p} />;
 }
 
+/**
+ * The sheet with exchange orders off: what it would do there, the truth, one button for the DEX, and the key card
+ * folded under it (a key still shows the exchange balance). Nothing on it starts anything on the exchange.
+ */
+function CexPreview({ target, slot, keyOpen, onKey, onDex, onDexCombo }: Pick<StepProps, 'target' | 'onDex' | 'onDexCombo'> & { slot: React.RefObject<HTMLDivElement | null>; keyOpen: boolean; onKey: () => void }) {
+  const { t } = useT();
+  const nick = (a: Agent) => a.made?.name ?? t.agNick[a.rule];
+  return (
+    <div className="cs-two cs-look" data-trading="off">
+      <section className="cs-would">
+        <small>{t.d1PvWould}</small>
+        {target.kind === 'agent' && (
+          <div className="cs-would-who">
+            <Face rule={target.agent.rule} base={target.agent.base} size="lg" />
+            <span><b>{agentName(t, target.agent)}</b><span>{target.agent.made ? ruleLines(t, target.agent)[0] : t.agPlain[target.agent.rule]}</span></span>
+          </div>
+        )}
+        {(target.kind === 'arb2' || target.kind === 'carry') && (
+          <div className="cs-would-who">
+            <Face rule="spread" base={target.asset} size="lg" />
+            <span><b>{t.hzCexOnly[target.kind][0]}</b><span>{t.hzCexOnly[target.kind][1]}</span></span>
+          </div>
+        )}
+        {target.kind === 'combo' && <ul className="cs-would-parts">{target.parts.map((p) => <li key={p.role}><b>{p.share}%</b>{nick(p.agent)}</li>)}</ul>}
+        {(target.kind === 'agent' || target.kind === 'combo') && <p>{target.kind === 'agent' ? t.d1PvSameRule : t.d1PvCombo}</p>}
+      </section>
+      <div className="cs-truth" role="status">
+        <b>{t.d1PvOffHead}</b>
+        <p>{t.csTruth}</p>
+      </div>
+      <DexOffer target={target} onDex={onDex} onDexCombo={onDexCombo} bare />
+      <section className="cs-keybox">
+        <p>{t.d1PvKey}</p>
+        <button type="button" className="b-secondary b-sm cs-key-btn" aria-expanded={keyOpen} onClick={onKey}>{keyOpen ? t.d1PvKeyHide : t.d1PvKeyBtn}</button>
+        {/* Mounted while folded, so what it knows (and what was typed) stays when it is opened and closed. */}
+        <div className="cs-card" ref={slot} hidden={!keyOpen}><CexConnect /></div>
+      </section>
+    </div>
+  );
+}
+
 function Sheet({ target, onClose, onHire, onCombo, onStartOnExchange }: { target: CexTarget; onClose: () => void; onHire: (a: Agent) => void; onCombo: (parts: ComboPart[]) => void; onStartOnExchange?: (req: CexStartRequest) => void }) {
   const { t } = useT();
   const token = useSession()?.token;
   const [step, setStep] = useState<1 | 2>(1);
   const [status, setStatus] = useState<CexStatus | null>(null);
-  const serverOn = useCexOn();
+  // The server's switch: undefined while it is read (once for the page), then off (or unreadable) or on.
+  const sw = useCexSwitch();
+  const serverOn = sw?.trading === 'on';
+  const [keyOpen, setKeyOpen] = useState(false);
   const linked = !!status?.connected;
   // Read when the sheet opens, and again whenever the card changes state (a key connected or removed in it).
   const slot = useRef<HTMLDivElement>(null);
@@ -189,11 +238,21 @@ function Sheet({ target, onClose, onHire, onCombo, onStartOnExchange }: { target
     const mo = new MutationObserver(read);
     mo.observe(el, { subtree: true, attributes: true, attributeFilter: ['data-state'], childList: true });
     return () => { mo.disconnect(); turn.current++; };
-  }, [token]);
+  }, [token, sw]);
   // After the wallet's switch or limits changed, or an order was sent: the same read again.
   const reload = useCallback(() => { const mine = ++turn.current; void readCexStatus().then((s) => { if (mine === turn.current) setStatus(s); }); }, []);
   const name = target.kind === 'agent' ? agentName(t, target.agent) : target.kind === 'combo' ? t.cbTitle : t.hzCexOnly[target.kind][0];
   const leave = (then: () => void) => { onClose(); then(); };
+
+  // Exchange orders off (or not read yet): no steps, one honest page.
+  if (sw === undefined) return <Modal title={t.d1PvTitle(name)} onClose={onClose} actions={<button className="b-secondary cs-close" onClick={onClose}>{t.csClose}</button>}><div className="cs" data-step="wait"><div className="skel-block" style={{ height: 120 }} /></div></Modal>;
+  if (!serverOn) return (
+    <Modal title={t.d1PvTitle(name)} onClose={onClose} actions={<button className="b-secondary cs-close" onClick={onClose}>{t.csClose}</button>}>
+      <div className="cs" data-step="preview" data-kind={target.kind} data-linked={linked}>
+        <CexPreview target={target} slot={slot} keyOpen={keyOpen} onKey={() => setKeyOpen((v) => !v)} onDex={(a) => leave(() => onHire(a))} onDexCombo={(parts) => leave(() => onCombo(parts))} />
+      </div>
+    </Modal>
+  );
 
   return (
     <Modal title={t.csTitle(name)} onClose={onClose} actions={step === 1 ? <>

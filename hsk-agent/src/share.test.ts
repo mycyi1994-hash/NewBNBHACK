@@ -62,3 +62,36 @@ test('the link carries the id and is read back from the address', () => {
   assert.equal(linkedId('?agent=../../x'), null);
   assert.equal(linkedId(''), null);
 });
+
+/* ---------- the ranking against holding, and the examples' marks (round 9) ---------- */
+import { excessOf, familyRuleOf, rankShared, type RankRow } from './share.ts';
+import { seedAgents } from './sharedSeeds.ts';
+
+const rr = (id: string, total?: number, hold?: number, likes = 0, hires = 0): RankRow => ({ s: { id, likes, hires, createdAt: 0 }, total, hold });
+const order = (xs: RankRow[]) => xs.map((x) => x.s.id).join(' ');
+
+test('"result" ranks by the return minus holding the same coin over the same days, not by the raw return', () => {
+  // An ETH agent that made +24% while ETH itself made +60% did worse than a BTC agent that lost 10% while BTC lost 30%.
+  const eth = rr('eth', 0.24, 0.6), btc = rr('btc', -0.1, -0.3), hsk = rr('hsk', -0.5, -0.74), none = rr('none', undefined, 0.2);
+  assert.equal(order(rankShared([eth, btc, hsk, none], 'result')), 'hsk btc eth none');
+  assert.ok(Math.abs(excessOf(eth)! - -0.36) < 1e-12);
+  assert.equal(excessOf(none), undefined, 'no result for the period: no place');
+  assert.equal(excessOf(rr('x', 0.1, undefined)), undefined, 'no holding figure: no place either, never a made-up zero');
+  assert.equal(excessOf(rr('x', NaN, 0)), undefined);
+});
+
+test('likes and hires rank by the counts exactly as given; ties fall back to the result against holding', () => {
+  const rows = [rr('a', 0.1, 0.2, 0, 4), rr('b', 0.3, 0.1, 5, 0), rr('c', 0.0, -0.4, 5, 4)];
+  assert.equal(order(rankShared(rows, 'likes')), 'c b a');
+  assert.equal(order(rankShared(rows, 'hires')), 'c a b');
+  assert.deepEqual(rows.map((r) => [r.s.likes, r.s.hires]), [[0, 4], [5, 0], [5, 4]], 'the counts are not touched');
+});
+
+test('each example wears its family\'s mark, read from what it buys on', () => {
+  const fam = Object.fromEntries(seedAgents().map((s) => [s.id, familyRuleOf(s.spec)]));
+  assert.deepEqual(fam, {
+    moaex01: 'ema', moaex02: 'rsi', moaex03: 'break', moaex04: 'tsmom', moaex05: 'tsmom',
+    moaex06: 'ema', moaex07: 'rsi', moaex08: 'trend', moaex09: 'ema', moaex10: 'rsi',
+  });
+  assert.equal(familyRuleOf({ buy: [] }), 'made');
+});

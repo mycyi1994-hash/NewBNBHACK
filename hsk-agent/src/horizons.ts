@@ -1,13 +1,18 @@
 // The three columns under the chart (장기 / 중기 / 단기) and the same filter on the agent market. Pure: no React.
-// Which column an agent is in comes from its rule (agents.ts `horizonOf`); nothing here looks at a result to place
-// one. The order inside a column is a rule too, not a ranking by backtest:
+// Which column an agent is in is how long it holds the coin once it buys: its measured median holding time in the
+// backtest (agents.ts `horizonOf`: ≤ 10 days 단기 "며칠 안에", ≤ 60 days 중기 "몇 주", longer 장기 "몇 달씩"). That is
+// behaviour, not a result: nothing here reads a return to place an agent. The order inside a column is a rule too:
 //   1. Moa's default for the coin leads its column (the basket on BTC and ETH, daily buying on HSK: 장기);
-//   2. Moa AI leads its column (단기: it decides every 4 hours and may move its share at each decision, so what it
-//      holds turns over in hours and days, not weeks);
-//   3. then the list order used everywhere (agents.ts `byMerit`: the tiers in order, lab last; inside a tier working
-//      now first, then the smaller worst drop).
+//   2. then agents that earned the label "beats holding" (none today);
+//   3. then variety, by a written rule (`orderColumn`): the first agent that always holds the coin (holds some of it on
+//      at least ALWAYS_IN of the days), then every agent that goes in and out, then the other always-holding ones; each
+//      group in the list order used everywhere (agents.ts `byMerit`: tiers, working now first, then the smaller worst
+//      drop). Three ways of always holding the coin in a row are one idea three times;
+//   4. lab agents last, always (in 단기 a lab agent never sits above a non-lab one).
+// Moa AI is not in any column: it is one slot pinned above them (`columnOf` says null), placed by the board (`columns`
+// leaves it out; `byHorizon` puts it in front of 단기 for the board as it is today).
 // A column shows its first few rows; "더 보러가기" asks the app for the agent market at that horizon and coin.
-import { byMerit, horizonOf, HORIZONS, isDefault, onCex, tradesOn, type Agent, type Horizon, type Venue } from './agents.ts';
+import { byMerit, horizonOf, HORIZONS, isDefault, onCex, tierOf, tradesOn, type Agent, type Horizon, type Venue } from './agents.ts';
 
 export { HORIZONS };
 export type { Horizon };
@@ -22,16 +27,43 @@ export function layoutFor(width: number, rem = 14): BoardLayout {
 /** Rows a column shows before "더 보러가기": four where four columns stand side by side (the panel is tall there), else three. */
 export const ROWS: Record<BoardLayout, number> = { wide: 4, mid: 3, phone: 3 };
 
-const leads = (a: Pick<Agent, 'rule' | 'base'>) => isDefault(a) || a.rule === 'aiPilot';
-/** The order inside a column (see the top of this file). */
-export const columnOrder = (a: Agent, b: Agent) => Number(!leads(a)) - Number(!leads(b)) || byMerit(a, b);
+/** The column an agent belongs to, or null for Moa AI (pinned above the columns, never ranked inside one). */
+export const columnOf = (a: Pick<Agent, 'rule' | 'made' | 'holdDays'>): Horizon | null => (a.rule === 'aiPilot' ? null : horizonOf(a));
+/** Holding some of the coin on at least this share of the days: an agent that is always in (the basket, DCA, volatility targeting). */
+export const ALWAYS_IN = 0.9;
+export const alwaysIn = (a: Pick<Agent, 'inMarket'>) => a.inMarket >= ALWAYS_IN;
+/** The pairwise part of the order: the default first, then the list order (tiers with the lab last, working now, worst drop). */
+export const columnOrder = (a: Agent, b: Agent) => Number(!isDefault(a)) - Number(!isDefault(b)) || byMerit(a, b);
+/**
+ * One column's rows in order (see the top of this file): the default, the agents that beat holding, then one
+ * always-holding agent, the in-and-out ones, the other always-holding ones, and the lab last. Each group keeps the
+ * list order. A total order: the same agents give the same rows whatever order they come in.
+ */
+export function orderColumn(list: Agent[]): Agent[] {
+  const xs = [...list].sort(columnOrder);
+  const head = xs.filter((a) => isDefault(a) || tierOf(a) === 'ahead');
+  const lab = xs.filter((a) => !head.includes(a) && tierOf(a) === 'lab');
+  const rest = xs.filter((a) => !head.includes(a) && !lab.includes(a));
+  const always = rest.filter(alwaysIn), moving = rest.filter((a) => !alwaysIn(a));
+  const first = always.slice(0, 1);
+  return [...head, ...first, ...moving, ...always.filter((a) => !first.includes(a)), ...lab];
+}
 
-/** A list cut into the three columns, each in column order. Every agent lands in exactly one. */
-export function byHorizon(list: Agent[]): Record<Horizon, Agent[]> {
+/** A list cut into the three columns, each in column order (`orderColumn`). Every agent but Moa AI lands in exactly one. */
+export function columns(list: Agent[]): Record<Horizon, Agent[]> {
   const out: Record<Horizon, Agent[]> = { long: [], swing: [], short: [] };
-  for (const a of list) out[horizonOf(a)].push(a);
-  for (const h of HORIZONS) out[h].sort(columnOrder);
+  for (const a of list) { const h = columnOf(a); if (h) out[h].push(a); }
+  for (const h of HORIZONS) out[h] = orderColumn(out[h]);
   return out;
+}
+/**
+ * The board's call until it pins Moa AI in its own slot (team D1): `columns`, with Moa AI, when it is in the list, put
+ * in front of 단기 where the board shows it today. Not a ranking: it is placed, never ordered among the others. A board
+ * that pins Moa AI itself calls `columns`.
+ */
+export function byHorizon(list: Agent[]): Record<Horizon, Agent[]> {
+  const out = columns(list);
+  return { ...out, short: [...list.filter((a) => columnOf(a) === null), ...out.short] };
 }
 
 /**

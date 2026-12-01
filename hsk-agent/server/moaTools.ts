@@ -134,3 +134,26 @@ export function vaultTool(input: unknown, hasVault: boolean): VaultOut {
   if (!change) return { ok: false, content: 'Not a valid vault setting. A limit is a positive dollar amount (0 removes it); a stop-loss is 1 to 90 percent (0 turns it off).' };
   return { ok: true, change, content: 'Shown to the user as a card their own wallet signs. You cannot sign it and nothing has changed on chain; say so in one sentence.' };
 }
+
+/* ---------- what the model reads: plain words, no field names ---------- */
+
+/**
+ * A field name in plain words: "valueNowUsd" → "value now USD", "worthDoingNow" → "worth doing now", "ret30dPct" →
+ * "ret30d %". The model repeated field names to people ("actionableNow가 false"); a tool result with none in it gives
+ * it none to repeat. Keys that are words already ("$100", "+1%", "coin") stay as they are.
+ */
+export function plainKey(k: string): string {
+  if (!/[a-z0-9][A-Z]|[A-Z][A-Z][a-z]/.test(k)) return k;
+  return k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').split(' ').map((w) => {
+    const l = w.toLowerCase();
+    return l === 'pct' ? '%' : l === 'usd' ? 'USD' : l === 'usdt' ? 'USDT' : l === 'hsk' ? 'HSK' : l;
+  }).join(' ');
+}
+/** Every key of a tool result, at any depth, in plain words. Values are left as they are. */
+export function plainKeys(x: unknown): unknown {
+  if (Array.isArray(x)) return x.map(plainKeys);
+  if (x && typeof x === 'object' && Object.getPrototypeOf(x) === Object.prototype) return Object.fromEntries(Object.entries(x).map(([k, v]) => [plainKey(k), plainKeys(v)]));
+  return x;
+}
+/** The one way a tool result becomes the text the model reads (server/moaAgent.ts): JSON with plain-word keys. */
+export const toolContent = (x: unknown): string => JSON.stringify(plainKeys(x));

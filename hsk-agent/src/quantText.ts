@@ -1,13 +1,13 @@
 // What the app says about the research set (scratchpad/quant-research.md #1–#7). Every source is the real paper or
 // page the research opened, with its address. The proof line says how strong the test is (peer-reviewed, working
-// paper or practitioner), and where the published test used lower costs or other assets than Moa's 0.3% per trade
-// on one coin. Nothing here claims a fund runs these agents.
+// paper or practitioner), and where the published test used lower costs or other assets than Moa's costs on HSKSwap
+// (the 0.3% fee plus the pool's price gap and impact, fills.ts) on one coin. Nothing here claims a fund runs these agents.
 import type { RuleText } from './ruleText.ts';
 
 export type QuantTextRule = 'volTarget' | 'donchEns' | 'tsmom3' | 'coreTrend' | 'maEns' | 'basket' | 'brkAtr' | 'breakC' | 'turtle2C' | 'donchianC';
 
-const COST_EN = 'Moa pays 0.3% per trade on HSKSwap, more than the published tests assumed.';
-const COST_KO = '모아는 HSKSwap에서 거래마다 0.3%를 내요. 논문들이 가정한 비용보다 커요.';
+const COST_EN = 'On HSKSwap each trade pays the 0.3% fee plus the pool’s price gap and price impact, more than the published tests assumed.';
+const COST_KO = 'HSKSwap에서는 거래마다 수수료 0.3%에 풀 가격 차이와 가격 영향까지 내요. 논문들이 가정한 비용보다 커요.';
 const CHAND_EN = 'Chandelier exit by Charles LeBeau: stop = highest high of 22 days minus 3 average true ranges (https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/chandelier-exit). Why a stop can help when prices trend: Kaminski and Lo, “When Do Stop-Loss Rules Stop Losses?”, Journal of Financial Markets 2014 (https://dspace.mit.edu/handle/1721.1/114876).';
 const CHAND_KO = 'Charles LeBeau의 샹들리에 청산: 22일 최고가에서 평균 하루 변동폭(ATR)의 3배를 뺀 곳에 손절선 (https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/chandelier-exit). 추세가 있을 때 손절이 도움이 되는 이유: Kaminski·Lo, 「When Do Stop-Loss Rules Stop Losses?」, Journal of Financial Markets 2014 (https://dspace.mit.edu/handle/1721.1/114876).';
 const CHAND_PROOF_EN = `A practitioner rule (LeBeau) with peer-reviewed theory (Kaminski and Lo) tested on equity futures, not crypto. Adding it to this rule is Moa’s combination; nothing published tests the pair. ${COST_EN}`;
@@ -49,7 +49,7 @@ export const QUANT_TEXT: Record<'en' | 'ko', Record<QuantTextRule, RuleText>> = 
       origin: 'Moa’s default · chosen from the literature',
       from: 'Chosen before looking at Moa’s backtests. The trend blend: Hurst, Ooi and Pedersen, “A Century of Evidence on Trend-Following Investing”, Journal of Portfolio Management 2017 (https://fairmodel.econ.yale.edu/ec439/hurst.pdf). The wide no-trade band: Novy-Marx and Velikov, “A Taxonomy of Anomalies and Their Trading Costs”, RFS 2016 (https://www.nber.org/papers/w20721), and Gârleanu and Pedersen, “Dynamic Trading with Predictable Returns and Transaction Costs”, JF 2013 (https://www.nber.org/papers/w15205). A simple fixed mix over picking a winner: DeMiguel, Garlappi and Uppal, “Optimal Versus Naive Diversification”, RFS 2009 (https://ideas.repec.org/a/oup/rfinst/v22y2009i5p1915-1953.html).',
       users: 'Trend-following funds blend horizons like this; no record of a fund running this exact 50/50 mix on crypto.',
-      proof: `Each part is published and peer-reviewed; the blend was tested on futures, not crypto, and the mix is fixed in advance, not tuned. ${COST_EN}`,
+      proof: `Parts published: each part is peer-reviewed, but nobody published this mix. The blend of horizons was tested on futures, not crypto; the 50/50 split is fixed in advance, not tuned. ${COST_EN}`,
       fit: 'You want to own the coin but hold less of it when it has been falling for months.', good: 'Long trends, up or down.', ov: '',
     },
     coreTrend: {
@@ -139,7 +139,7 @@ export const QUANT_TEXT: Record<'en' | 'ko', Record<QuantTextRule, RuleText>> = 
       origin: 'Moa 기본값 · 연구 문헌에서 고름',
       from: 'Moa 백테스트를 보기 전에 정했어요. 추세 섞기: Hurst·Ooi·Pedersen, 「A Century of Evidence on Trend-Following Investing」, Journal of Portfolio Management 2017 (https://fairmodel.econ.yale.edu/ec439/hurst.pdf). 넓게 두는 거래 안 함 구간: Novy-Marx·Velikov, 「A Taxonomy of Anomalies and Their Trading Costs」, RFS 2016 (https://www.nber.org/papers/w20721), Gârleanu·Pedersen, 「Dynamic Trading with Predictable Returns and Transaction Costs」, JF 2013 (https://www.nber.org/papers/w15205). 1등을 고르기보다 단순하게 섞기: DeMiguel·Garlappi·Uppal, 「Optimal Versus Naive Diversification」, RFS 2009 (https://ideas.repec.org/a/oup/rfinst/v22y2009i5p1915-1953.html).',
       users: '추세 추종 펀드들이 이렇게 여러 기간을 섞어요. 이 50/50 조합을 암호화폐에 그대로 운용한 기록은 없어요.',
-      proof: `부품은 각각 논문 심사를 거쳤어요. 섞는 방식은 선물로 검증됐고 암호화폐는 아니에요. 비율은 미리 고정했고 맞추지 않았어요. ${COST_KO}`,
+      proof: `부품만 검증됐어요. 부품은 각각 논문 심사를 거쳤지만, 이 조합을 발표한 사람은 없어요. 섞는 방식은 선물로 검증됐고 암호화폐는 아니에요. 비율은 미리 고정했고 맞추지 않았어요. ${COST_KO}`,
       fit: '코인은 갖고 싶지만, 몇 달째 떨어질 땐 덜 들고 싶은 분.', good: '오르든 내리든 길게 가는 추세.', ov: '',
     },
     coreTrend: {

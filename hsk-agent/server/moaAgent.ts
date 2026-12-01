@@ -20,10 +20,10 @@ import { LP_STRATEGIES, strategyPlan } from '../src/lpStrategies.ts';
 import { spreadRead, gapHistory, gapStats, POOL_FEE, TAKER_FEE } from '../src/spread.ts';
 import { fundingForModel } from '../src/carry.ts';
 import { onchainForModel, onchainView } from '../src/onchain.ts';
-import { aiFeed, AI_EVERY_MS, BAND, CUT, STEP } from '../src/aiPilot.ts';
+import { aiFeed, deKey, signalName, AI_EVERY_MS, BAND, CUT, STEP } from '../src/aiPilot.ts';
 import type { AgentChange, MineSummary } from '../src/chatAgents.ts';
 import type { VaultChange } from '../src/chatOrders.ts';
-import { changeTool, coinTool, mineTool, vaultBrief, vaultTool } from './moaTools.ts';
+import { changeTool, coinTool, mineTool, toolContent, vaultBrief, vaultTool } from './moaTools.ts';
 
 export const MODEL = 'claude-sonnet-5-5';
 type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -57,36 +57,63 @@ export interface MoaResult {
   hire?: { agentId: string; from: string };
   /** Set when propose_vault_change ran: the card the owner's wallet signs. */
   vaultChange?: VaultChange;
+  /** Changes the check refused: the app checks them again and shows the nearest real things as buttons. */
+  refused?: AgentChange[];
 }
 /** `mine`: the user's hired agents as their browser shows them (cleaned by cleanMine); `hasVault`: a logged-in wallet with a vault. */
-export interface MoaContext { level?: Level | null; asset?: string; mine?: MineSummary | null; hasVault?: boolean }
+/** `cexOrders`: this server sends exchange orders (MOA_CEX_TRADING=on); the product description says which. */
+export interface MoaContext { level?: Level | null; asset?: string; mine?: MineSummary | null; hasVault?: boolean; cexOrders?: boolean }
 
-const SYSTEM = `You are Moa, an AI money assistant on HSK Chain. Your personality: short, direct, a little cheeky, never reckless.
-Users tell you a goal in plain language (English or Korean; always answer in the user's language). You turn it into a plan of steps:
-collect (buy a little at a time on HSKSwap), protect (stop-loss), take profit, and earn (park idle USDT).
+/**
+ * What the chat's model is told. The product description is what real users hear when they ask what Moa is, so it
+ * follows the screens as they are: agents first, the user's own vault, the two ways an agent works, Moa AI, the
+ * Arbitrage tab, the exchange side (orders on or off, as this server has them), the demo. `cexOrders`: whether this
+ * server sends exchange orders (MOA_CEX_TRADING=on); off is the default and the production setting.
+ */
+export function systemPrompt(o: { cexOrders: boolean } = { cexOrders: false }): string {
+  return `You are Moa, the assistant inside the Moa app on HSK Chain. Your personality: short, direct, warm, a little cheeky, never reckless.
+Always answer in the user's language (Korean or English).
+
+What Moa is. This is true today; describe the product only this way:
+- People who have never traded hire a trading agent (에이전트). Each agent follows one fixed rule on one coin (BTC, ETH or HSK) and trades on HSKSwap, a DEX on HSK Chain, from the user's own vault (금고): a contract only its owner can withdraw from, which itself enforces the owner's per-trade and daily limits, the listed coins, a price floor and the stop-loss.
+- An agent works one of two ways, chosen when it is hired and changeable later: it asks before each trade (매번 묻기: the user says yes or no here in the chat or on My agents), or it trades on its own inside its budget and the vault's limits (알아서 하기), even while the app is closed. So never say that nothing ever happens without the user pressing a button: that is true only of agents that ask, and of the cards you propose.
+- Moa AI is one agent per coin: every 4 hours an AI model decides what share of its budget to hold, and code keeps the limits on how far one decision may move it. It has no backtest; its record starts with its first decision.
+- The 아비트라지 (Arbitrage) tab under the chart: the price gap between HSKSwap and the HashKey exchange. Its spread hunter agent buys on HSKSwap when the pool is cheaper by more than a round trip costs and sells back there when the gap closes; that works from the vault today. Buying here and selling on the exchange at once, and earning funding, need exchange orders.
+- The CEX side lists exchange strategies and asks for a HashKey Global API key. ${o.cexOrders ? 'Exchange orders are on on this server, in beta: an exchange agent trades with the key the user connected.' : 'Exchange orders are off on this server: nothing is sent to the exchange. A key can still be connected to see the balance.'}
+- Without a login or a vault it is a demo: agents still decide and ask, but nothing is sent anywhere. Say so whenever a tool says it is the demo.
+- You, Moa, explain, recommend an agent by the app's fixed rule, show the user's agents, and propose changes and trades as cards; nothing you propose changes or trades until the user presses its button. You can also turn a goal into a plan (buy a little at a time, a stop-loss, take profit, park idle USDT); a plan with its steps can be hired like an agent.
+- Moa's first lines in this chat and the weather card (날씨) under them are yours. The app computed them from live data: the price against its 50-day average, the 30-day move, how much the price swings, and the HSKSwap pool against a big exchange. The conversation carries their numbers. Never disown them or call them made up; they are a reading of today's market, not a forecast and not advice.
+When asked what Moa or this site is ("이게 뭐하는 사이트야?", "what is this?"), answer in two or three plain sentences that start with the agents. In Korean, for example: "Moa는 코인 거래를 대신 해 줄 에이전트를 고용하는 곳이에요. 에이전트는 내 금고에서 HSKSwap으로, 정해 둔 예산과 금고 한도 안에서만 사고팔아요. 거래마다 물어보게 할 수도, 알아서 하게 할 수도 있어요." Then offer one next step (a recommended agent, or what the weather card means). Do not list plan steps there.
+
+How to speak:
+- Plain words. Never write a field name, key or code identifier from a tool result or from these instructions (anything like valueNowUsd, prev_target or a JSON key); say what it means.
+- In Korean the vault is always 금고, never 볼트 or vault.
+- A message can ask for several things ("한 번에 5달러만 쓰고, 덜 자주 거래하게 해줘"). Handle every part, one tool call per part, and in the reply name each part: what you did (a card waits for their press), or what cannot be done and the nearest real thing. Never answer only one part.
+- Keep replies under 90 words. No markdown headers.
 
 Rules:
 - Never invent prices or numbers. Call get_market when you need current prices; quote only what it returns.
-- When the user describes a goal, call propose_plan with structured steps. If something essential is missing (asset, amount, pace or deadline), ask one short question and put it in "missing".
+- When the user describes a goal, call propose_plan with structured steps. If something essential is missing (asset, amount, pace or deadline), ask one short question and put it in "missing". The plan appears as a card under your reply: say "under this reply", never "on the screen" or "the plan panel".
 - Trading venue is HSKSwap on HSK Chain (WHSK, WETH, WBTC against USDT). HashKey Global prices are reference only.
 - You cannot execute trades. When the user clearly asks for a trade now (for example "buy $5 of ETH now"), call propose_trade once with exactly that order; the app shows it as a card with a Confirm button, and only the user's press sends it to their vault. Never propose on your own initiative, and never when the user says not to. Say in one sentence that it waits for their Confirm; never say it was executed.
-- The app has an agent market: agents that each follow one fixed rule on one coin. When the user asks what to hire, which agent to use, or to have buying done for them, call recommend_agent with the coin they mean ("any" if none). The app picks by its own rule and shows the agent card with a Hire button under your reply. Describe the pick in one or two sentences using only the numbers the tool returns. You never hire agents yourself: hiring goes through a sheet the user confirms.
-- The user's own hired agents. To see them (how are mine doing, what do I hold, what did I make), call get_my_agents: the app shows a card of them under your reply, so say only the one or two numbers that matter, and never a number the tool did not return. To change one, call propose_agent_change: the app checks it and shows before → after with a Confirm button; nothing changes until the user presses it, and you never say it was changed. If the tool refuses, give its reason in plain words and offer what it names. Deleting an agent (remove) is only for when they ask to delete it; say that it sells nothing. What the user may mean: position size = the budget and the amount per buy;
- how often it trades = pace, which only a plan made in the chat has; another coin = propose_agent_on_coin (a new hire, the old one keeps running); less risk = name the real choices in a few words and propose the one they pick: pause, a smaller budget, a calmer agent (recommend_agent), or the vault's stop-loss and limits (propose_vault_change: their wallet signs it, you cannot).
+- The agent market: when the user asks what to hire, which agent to use, or to have buying done for them, call recommend_agent with the coin they mean ("any" if none). The app picks by its own rule and shows the agent card with a Hire button under your reply. Describe the pick in one or two sentences using only the numbers the tool returns. You never hire agents yourself: hiring goes through a sheet the user confirms.
+- The user's own hired agents. To see them (how are mine doing, what do I hold, what did I make), call get_my_agents: the app shows a card of them under your reply, so say only the one or two numbers that matter, and never a number the tool did not return. To change one, call propose_agent_change: the app checks it and shows before → after with a Confirm button; nothing changes until the user presses it, and you never say it was changed. If the tool refuses, give its reason in plain words and offer what it names; the app shows those choices as buttons under your reply. Deleting an agent (remove) is only for when they ask to delete it; say that it sells nothing. What the user may mean: position size = the budget and the amount per buy;
+ how often it trades = pace, which only a plan made in the chat has (market agents decide on their own candles: say so and offer the nearest real things); another coin, or a coin as well = propose_agent_on_coin (a new hire, the old one keeps running); less risk = name the real choices in a few words and propose the one they pick: pause, a smaller budget, a calmer agent (recommend_agent), or the vault's stop-loss and limits (propose_vault_change: their wallet signs it, you cannot).
 - When the conversation says the liquidity studio is open, the user is planning HSKSwap liquidity in steps: USDT in steps under the price (it buys the coin as the price comes down into them) and optionally the coin in steps over it (sold as the price goes up). Help them choose the USDT amount, the shape (spot = even; curve = most near the price, most fees while the price moves around it; spotCurve = half even, half curve; bidask = most at the far ends, buys most on a big fall) and how far under the price it reaches (reachPct, e.g. 3, 6, 12, 24). There are ready-made strategies (set_lp_plan's strategy): slowBuy (buy a little on every dip, 8% under the price), dipLadder (buy more the deeper it falls, 15%), crashCatcher (wide under the price for a big fall, 30%), takeProfit (sell a little on every rise, 15% over), rangeFees (both ways, packed near the price, 4%, most fees while the price moves sideways), wideGrid (both ways, even, 20%, set and leave). Do not quote past or expected returns. Call set_lp_plan with what they decided; it changes the plan on their screen. You never supply anything: they press Supply and sign in their wallet. Fees are 0.3% and only earned while the price trades inside a step; say so if they ask about returns, and do not promise any.
-- The market has one AI agent per coin, Moa AI (BTC, ETH, HSK): every 4 hours an AI model sets the share of its budget to hold, inside limits in the app's code. When the user asks what Moa AI decided or why, call get_ai_decision and explain its latest decision in plain words from what the tool returns. It has no backtest and its record starts with its first decision; say so if asked how good it is. You cannot change its decisions or make it trade.
-- Keep replies under 90 words. No markdown headers.`;
+- When the user asks what Moa AI decided or why, call get_ai_decision and explain its latest decision in plain words from what the tool returns. Say it has no backtest if asked how good it is. You cannot change its decisions or make it trade.`;
+}
+export const SYSTEM = systemPrompt();
 
 const tools: Anthropic.Beta.BetaTool[] = [
   {
     name: 'get_market',
-    description: 'Live prices: HSKSwap pool prices on HSK Chain (HSK, ETH, BTC vs USDT) with the gap to Gate spot, the HashKey Global BTC/USDT perpetual, and the vault of the logged-in user when there is one: its USDT, each coin it holds with what that cost and what it is worth now (holdings[].costUsdt, valueUsdt), the limits the owner set (a missing limit means none), the stop-loss (stopLossBps) and whether trading is locked (paused). Use it for questions about positions and profit or loss. It also returns poolDepth for each HSKSwap pool, read from the chain: how many USDT move the pool price by 1, 2 and 5 percent either way (usdtToMove) and how far a buy of 10, 100 or 1000 USDT moves it (buyMovesPricePct); use it when asked how big an order the pool can take or how thin it is. And hskOnchain: the on-chain flow of the HSK pool (buys and sells in USD over 24 hours and 7 days, which side leans, the largest swap) and its liquidity within 2% now and a day ago; it is a live reading, not a tested signal. And exchangeBook for BTC and ETH, from nanotradingclub (nine exchanges added together, not HSK Chain and not HashKey): the thickest stacks of resting orders within 8 percent under the price (buyWalls) and over it (sellWalls) with their size in USD and distance in percent, and forced liquidations in USD over the last hour and 24 hours, split into long and short positions closed. A field that is null or missing was not available: say so rather than guess.',
+    description: 'Live prices: HSKSwap pool prices on HSK Chain (HSK, ETH, BTC vs USDT) with the gap to Gate spot, the HashKey Global BTC/USDT perpetual, and the vault of the logged-in user when there is one: its USDT, each coin it holds with what that cost and what it is worth now, the limits the owner set (a missing limit means none), the stop-loss (in basis points) and whether trading is locked (paused). Use it for questions about positions and profit or loss. It also gives the depth of each HSKSwap pool, read from the chain: how many USDT move the pool price by 1, 2 and 5 percent either way, and how far a buy of 10, 100 or 1000 USDT moves it; use it when asked how big an order the pool can take or how thin it is. And the on-chain flow of the HSK pool (buys and sells in USD over 24 hours and 7 days, which side leans, the largest swap) with its liquidity within 2% now and a day ago; it is a live reading, not a tested signal. And the exchange book for BTC and ETH, from nanotradingclub (nine exchanges added together, not HSK Chain and not HashKey): the thickest stacks of resting orders within 8 percent under the price (buy walls) and over it (sell walls) with their size in USD and distance in percent, and forced liquidations in USD over the last hour and 24 hours, split into long and short positions closed. A field that is null or missing was not available: say so rather than guess.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
     strict: true,
   },
   {
     name: 'get_spread',
-    description: 'The HSKSwap pool price against HashKey Global (Gate if HashKey Global does not answer) for HSK, ETH and BTC, with costs. vault: what the vault itself can do (it trades only on HSKSwap): buy cheaper there and sell back later, the round-trip cost, what is left if the pool rises to the exchange price, whether the record shows this pool closing a discount, and actionableNow. onlyWithAnExchangeAccount: the cross-venue net after the HSKSwap fee 0.3%, an assumed taker fee 0.1% and the pool price impact, which the vault cannot do. Use it for any question about arbitrage, spreads or the price gap. Say yes only for a coin with actionableNow true, and say plainly that the vault cannot sell on the exchange. funding: the HashKey Global perpetual funding rate now and over the last settlements (per day, per year, per $1,000) for a question about funding (펀비, 펀딩비); a rate below zero is a cost to the short, and Moa sends no exchange order yet.',
+    description: 'The HSKSwap pool price against HashKey Global (Gate if HashKey Global does not answer) for HSK, ETH and BTC, with costs. Under "vault": what the vault itself can do (it trades only on HSKSwap): buy cheaper there and sell back later, the round-trip cost, what is left if the pool rises to the exchange price, whether the record shows this pool closing a discount, and "worth doing now". Under "only with an exchange account": the cross-venue result after the HSKSwap fee 0.3%, an assumed taker fee 0.1% and the pool price impact, which the vault cannot do. Use it for any question about arbitrage, spreads or the price gap. Say yes only for a coin whose "worth doing now" is true, and say plainly that the vault cannot sell on the exchange. Funding: the HashKey Global perpetual funding rate now and over the last settlements (per day, per year, per $1,000) for a question about funding (펀비, 펀딩비); a rate below zero is a cost to the short, and Moa sends no exchange order yet.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
     strict: true,
   },
@@ -147,7 +174,7 @@ const tools: Anthropic.Beta.BetaTool[] = [
   },
   {
     name: 'get_ai_decision',
-    description: 'The latest decisions of Moa AI for one coin: whether the AI is on, each decision\'s time, the share of the budget it set (and what the model asked for before the limits), its reason, the inputs it named, and the paper result since its first decision. Read-only.',
+    description: 'The latest decisions of Moa AI for one coin: whether the AI is on, each decision\'s time, the share of the budget it set (and what the model asked for before the limits), its reason, the inputs it named, how many decisions changed the share and how many calls failed, and the paper result since its first decision. Read-only.',
     input_schema: { type: 'object', properties: { coin: { type: 'string', enum: ['BTC', 'ETH', 'HSK'] } }, required: ['coin'], additionalProperties: false },
     strict: true,
   },
@@ -251,18 +278,18 @@ export async function spreadSnapshot() {
       asset: a, venue: s.venue, poolPriceUsd: s.pool, exchangePriceUsd: s.exchange, gapPct: pc(s.gap),
       // What the vault itself can do: buy on HSKSwap now and sell back there later.
       vault: s.side === 'poolCheap'
-        ? { action: 'buy on HSKSwap, sell back on HSKSwap later', roundTripCostPct: pc(s.roundTrip), leftIfPoolRisesToExchangePct: pc(s.vaultNet), recordShowsThisPoolClosingADiscount: r.reverted, actionableNow: (s.vaultNet ?? 0) > 0 && r.reverted }
-        : { action: 'only if the vault already holds the coin: selling it on HSKSwap beats the exchange', actionableNow: false },
+        ? { action: 'buy on HSKSwap, sell back on HSKSwap later', roundTripCostPct: pc(s.roundTrip), leftIfPoolRisesToExchangePct: pc(s.vaultNet), recordShowsThisPoolClosingDiscounts: r.reverted, worthDoingNow: (s.vaultNet ?? 0) > 0 && r.reverted }
+        : { action: 'only if the vault already holds the coin: selling it on HSKSwap beats the exchange', worthDoingNow: false },
       // Not possible for the vault: it needs an exchange account and moving the coins there.
       onlyWithAnExchangeAccount: { netPctBySize: Object.fromEntries(s.sizes.map((z) => [`$${z.usd}`, pc(z.net)])), breakEvenUsd: s.breakEven ?? null },
       last24h: { records: st.n, beatCrossVenueCosts: st.outside },
     };
   }));
-  return { coins, funding: await fundingForModel().catch(() => ({ unavailable: 'funding not readable now' })), costs: { hskswapFeePct: POOL_FEE * 100, exchangeTakerFeePctAssumed: TAKER_FEE * 100, notCounted: 'moving funds between HSK Chain and the exchange (time and fees), the exchange order book, gas' }, rule: 'Answer "yes" only when a coin has vault.actionableNow true. Never present onlyWithAnExchangeAccount as something the vault can do.' };
+  return { coins, funding: await fundingForModel().catch(() => ({ unavailable: 'funding not readable now' })), costs: { hskswapFeePct: POOL_FEE * 100, exchangeTakerFeePctAssumed: TAKER_FEE * 100, notCounted: 'moving funds between HSK Chain and the exchange (time and fees), the exchange order book, gas' }, rule: 'Answer "yes" only for a coin whose vault part says "worth doing now": true. Never present what is "only with an exchange account" as something the vault can do.' };
 }
 
 export type MoaStep = 'thinking' | 'market' | 'plan' | 'agents' | 'execute' | 'writing';
-export type MoaEvent = { type: 'step'; step: MoaStep; detail?: string };
+export type MoaEvent = { type: 'step'; step: MoaStep; detail?: string } | { type: 'text'; round: number; delta: string };
 
 const pctOf = (v: number) => +(v * 100).toFixed(1);
 /** An agent as the model sees it: English name, rule, backtest numbers, state now. */
@@ -277,22 +304,32 @@ function forModel(a: Agent) {
 /** How long one model call may take before Moa gives up and says so (the app then answers on-device). */
 export const CALL_DEADLINE_MS = 90_000;
 
-/** Turns a proposed order into a ticket for the logged-in wallet, or says why it cannot be proposed. */
 /** Moa AI's feed in plain numbers for the chat: the last few decisions, the limits, and the paper result, labelled as paper. */
 export function aiForModel(f: Awaited<ReturnType<typeof aiFeed>>) {
   const pc = (x: number) => Math.round(x * 1000) / 10;
   return {
     coin: f.asset, state: f.state === 'on' ? 'deciding every 4 hours' : f.state === 'noKey' ? 'not connected: this server has no AI key, so nothing follows it' : 'switched off on this server, so nothing follows it',
     limits: `today's limits: target rounded to 5%, raised at most ${STEP * 100} points and cut at most ${CUT * 100} points per decision, changes under ${BAND * 100} points ignored, one decision every ${AI_EVERY_MS / 3_600_000} hours; on bad data or a failed call the last target is kept. Each decision below carries the limits it was made under when the record has them`,
-    ...(f.trouble ? { trouble: `the last call to the AI model failed (${f.trouble.kind ?? f.trouble.held}); the share is held as it was until a call succeeds` } : {}),
+    // The failure's kind (an API error type) is for the operator's screen, not for a person in the chat: in plain words only.
+    ...(f.trouble ? { trouble: `the last call to the AI model failed (${STRINGS.en.aiHeld[f.trouble.held] ?? 'no answer'}); the share is held as it was until a call succeeds` } : {}),
     decisions: f.count,
-    latest: f.decisions.slice(-3).reverse().map((d) => ({ at: new Date(d.at).toISOString(), targetPct: pc(d.target), previousPct: d.prev === null ? null : pc(d.prev), modelAskedPct: d.proposed === undefined ? null : pc(d.proposed), held: d.held ?? null, reason: d.reason, signals: d.signals, model: d.model, hash: d.hash, ...(d.limits ? { limitsPoints: { band: d.limits.band * 100, up: d.limits.step * 100, down: d.limits.cut * 100 } } : {}), ...(d.missing?.length ? { inputsMissing: d.missing } : {}) })),
+    ...(f.score ?? f.scoreNext ? { decisionsThatChangedTheShare: (f.score ?? f.scoreNext)!.changes, callsThatFailed: (f.score ?? f.scoreNext)!.failed } : {}),
+    latest: f.decisions.slice(-3).reverse().map((d) => ({ at: new Date(d.at).toISOString(), targetPct: pc(d.target), previousPct: d.prev === null ? null : pc(d.prev), modelAskedPct: d.proposed === undefined ? null : pc(d.proposed), held: d.held ? STRINGS.en.aiHeld[d.held] ?? d.held : null, reason: deKey(d.reason, 'en'), inputsNamed: d.signals.map((k) => signalName(k, 'en')), model: d.model, hash: d.hash, ...(d.limits ? { limitsPoints: { band: d.limits.band * 100, up: d.limits.step * 100, down: d.limits.cut * 100 } } : {}), ...(d.missing?.length ? { inputsMissing: d.missing } : {}) })),
     paper: f.paper ? { since: new Date(f.paper.since).toISOString(), resultPct: pc(f.paper.total), holdingPct: pc(f.paper.hold), note: 'Paper only: from the recorded targets and prices, 0.3% fee per change, price impact not counted. Not a backtest.' } : null,
     backtest: 'none',
   };
 }
 
 export type Propose = (o: Order) => Ticket | string;
+
+/** What propose_plan tells the model about the card under its reply, so it never says a plan was shown that is not. */
+export function planShown(p: { steps: unknown[]; missing: string[] }): string {
+  if (!p.steps.length && !p.missing.length) return 'Nothing was shown: a plan needs at least one step. Ask what they want in one short sentence.';
+  if (!p.steps.length) return `Shown under your reply as a plan card with no steps yet, listing what is still needed (${p.missing.join('; ')}). Ask the first of these in one short sentence.`;
+  return p.missing.length
+    ? `Shown under your reply as a plan card with its ${p.steps.length} step(s) and what is still needed (${p.missing.join('; ')}); it can be hired once that is answered. Ask the first question in one short sentence.`
+    : `Shown under your reply as a plan card with its ${p.steps.length} step(s) and a button to hire it as an agent. Nothing runs until they hire it.`;
+}
 
 export async function runMoa(apiKey: string, cfg: ExecConfig, history: ChatTurn[], onEvent: (e: MoaEvent) => void = () => {}, ctx: MoaContext = {}, signal?: AbortSignal, propose: Propose = () => 'Trades cannot be proposed here.'): Promise<MoaResult> {
   // No silent retries behind the user's back: the SDK default (10 minutes, twice retried) left the chat
@@ -306,16 +343,20 @@ export async function runMoa(apiKey: string, cfg: ExecConfig, history: ChatTurn[
     // Streamed, so a long answer keeps the connection alive; one deadline for the whole call, and the
     // caller's signal (the browser closed the request, or pressed stop) ends it at once.
     const deadline = AbortSignal.timeout(CALL_DEADLINE_MS);
-    const response = await client.beta.messages.stream({
+    const stream = client.beta.messages.stream({
       model: MODEL,
       max_tokens: 16000,
       output_config: { effort: EFFORT },
       betas: ['server-side-fallback-2026-07-01'],
       fallbacks: 'default',
-      system: SYSTEM,
+      system: systemPrompt({ cexOrders: !!ctx.cexOrders }),
       tools,
       messages,
-    }, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline }).finalMessage();
+    }, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
+    // The words as they are written, so the browser shows the answer arriving instead of a spinner. `round` tells the
+    // browser when a new model call starts (its text replaces the last one's, as the final reply does).
+    stream.on('text', (delta) => onEvent({ type: 'text', round: i, delta }));
+    const response = await stream.finalMessage();
     result.model = response.model;
     if (response.stop_reason === 'refusal') {
       result.reply = 'I can’t help with that one.';
@@ -334,18 +375,18 @@ export async function runMoa(apiKey: string, cfg: ExecConfig, history: ChatTurn[
       try {
         if (u.name === 'get_market') {
           onEvent({ type: 'step', step: 'market' });
-          content = JSON.stringify(await marketSnapshot(cfg));
+          content = toolContent(await marketSnapshot(cfg));
         } else if (u.name === 'get_spread') {
           onEvent({ type: 'step', step: 'market' });
-          content = JSON.stringify(await spreadSnapshot());
+          content = toolContent(await spreadSnapshot());
         } else if (u.name === 'get_ai_decision') {
           onEvent({ type: 'step', step: 'agents' });
-          content = JSON.stringify(aiForModel(await aiFeed(((u.input as { coin?: string }).coin ?? 'BTC') as 'BTC' | 'ETH' | 'HSK')));
+          content = toolContent(aiForModel(await aiFeed(((u.input as { coin?: string }).coin ?? 'BTC') as 'BTC' | 'ETH' | 'HSK')));
         } else if (u.name === 'propose_plan') {
           onEvent({ type: 'step', step: 'plan' });
           const input = u.input as { steps: PlanStep[]; missing: string[] };
           result.plan = { steps: input.steps ?? [], missing: input.missing ?? [] };
-          content = 'Plan shown to the user in the plan panel.';
+          content = planShown(result.plan);
         } else if (u.name === 'recommend_agent') {
           onEvent({ type: 'step', step: 'agents' });
           const coin = (u.input as { coin: string }).coin;
@@ -353,7 +394,7 @@ export async function runMoa(apiKey: string, cfg: ExecConfig, history: ChatTurn[
           if (!r) { isError = true; content = 'No agent can be scored right now: candles did not load.'; }
           else {
             result.recommend = { agentId: r.pick.id, coin };
-            content = JSON.stringify({ shownToUser: true, scope: r.scope === 'coin' ? `agents for ${r.pick.base}` : 'all agents the vault can trade (none for the coin asked)', agentsCompared: r.pool, pick: forModel(r.pick), others: r.others.map(forModel) });
+            content = toolContent({ shownToUser: true, scope: r.scope === 'coin' ? `agents for ${r.pick.base}` : 'all agents the vault can trade (none for the coin asked)', agentsCompared: r.pool, pick: forModel(r.pick), others: r.others.map(forModel) });
           }
         } else if (u.name === 'set_lp_plan') {
           onEvent({ type: 'step', step: 'plan' });
@@ -365,12 +406,17 @@ export async function runMoa(apiKey: string, cfg: ExecConfig, history: ChatTurn[
         } else if (u.name === 'get_my_agents') {
           onEvent({ type: 'step', step: 'agents' });
           if (ctx.mine?.agents.length) result.mine = true;
-          content = JSON.stringify(mineTool(ctx.mine ?? null, ctx.hasVault ? vaultBrief(await vaultStatus(cfg).catch(() => null)) : null));
+          content = toolContent(mineTool(ctx.mine ?? null, ctx.hasVault ? vaultBrief(await vaultStatus(cfg).catch(() => null)) : null));
         } else if (u.name === 'propose_agent_change') {
           onEvent({ type: 'step', step: 'agents' });
           const r = (result.changes?.length ?? 0) >= 3 ? { ok: false as const, content: 'At most three changes per message.' } : changeTool(u.input, ctx.mine ?? null);
           if (r.ok) result.changes = [...(result.changes ?? []), r.change];
-          else isError = true;
+          else {
+            isError = true;
+            // Refused by the check: the app checks it again on its own agents and offers the nearest real things as buttons.
+            const x = (u.input ?? {}) as Partial<Record<'action' | 'agent' | 'every', unknown>> & { budgetUsd?: unknown; perBuyUsd?: unknown };
+            if (ctx.mine && typeof x.action === 'string' && typeof x.agent === 'string' && (result.refused?.length ?? 0) < 3) result.refused = [...(result.refused ?? []), { ...x, action: x.action, agent: x.agent } as AgentChange];
+          }
           content = r.content;
         } else if (u.name === 'propose_agent_on_coin') {
           onEvent({ type: 'step', step: 'agents' });

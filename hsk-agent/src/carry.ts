@@ -4,6 +4,8 @@
 // to. Left out, and said so on screen: the exchange's trading fees, the pool's gap when the coin is bought on
 // HSKSwap, the margin the short needs and the risk of that short being liquidated.
 import { FUNDING_EVERY_MS, MARKETS, fundingHistory, fundingNow, type Funding } from './cex.ts';
+import type { PoolState } from './depth.ts';
+import { fills, poolOnly, roundTripCost } from './fills.ts';
 
 const DAY = 86_400_000;
 
@@ -49,6 +51,19 @@ export function carryOf(xs: Funding[]): Carry | null {
 export function carryMoney(c: Pick<Carry, 'day' | 'year'>, usd: number): { side: 'earn' | 'pay' | 'flat'; day: number; year: number } {
   const day = c.day * usd, year = c.year * usd;
   return { side: day > 0 ? 'earn' : day < 0 ? 'pay' : 'flat', day: Math.abs(day), year: Math.abs(year) };
+}
+
+/**
+ * How many days of the average funding it takes to pay back buying the coin on HSKSwap and selling it back there,
+ * for a position of `usd`: the pool's round trip at that size (the one side-cost function, fills.ts, on the pool's
+ * depth: fee and price impact both ways) ÷ the average funding per day. Null when funding does not pay the short (a
+ * zero or negative average never pays it back), undefined when the depth cannot carry the size.
+ */
+export function breakEvenDays(c: Pick<Carry, 'day'>, depth: PoolState, usd: number): { days: number; cost: number } | null | undefined {
+  if (!(c.day > 0)) return null;
+  if (!fills(depth, usd, 'buy') || !fills(depth, usd, 'sell')) return undefined;
+  const cost = roundTripCost(poolOnly(depth, usd), usd);
+  return { days: cost / c.day, cost };
 }
 
 /**

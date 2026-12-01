@@ -4,9 +4,10 @@ import * as cex from './cex.ts';
 import * as I from './indicators.ts';
 import { gateCandles, GATE_SECONDS, type GateInterval } from './gate.ts';
 import { EXPLORER, POOLS, poolDetail, type PoolDetail } from './dex.ts';
+import RecentSwaps from './RecentSwaps.tsx';
 import { ASSETS, type Asset } from './intent.ts';
 import { fmtPrice, type Quote } from './market.ts';
-import { FillSwitch, HeatSwitch, NanoChart, PoolRange, useNanoChart } from './ChartExtras.tsx';
+import { FillSwitch, HeatOverlay, HeatSwitch, PoolRange, PoolSwitch, useNanoChart } from './ChartExtras.tsx';
 import LpStudio from './LpStudio.tsx';
 import { defaultPlan, type LpPlan } from './lp.ts';
 import { strategyPlan } from './lpStrategies.ts';
@@ -27,12 +28,13 @@ import { marksFor, pinMarks, type FillMark } from './realFills.ts';
 import { agentColors, OTHER_COLOR } from './portfolio.ts';
 import { hiredName, money, qtyText } from './hiredText.ts';
 import type { HiredAgent } from './runner.ts';
+import { wheelIsChart, wheelPixels, wheelRange } from './chartWheel.ts';
+import { axisWhole, wholeDollars } from './chartAxis.ts';
 
 type Venue = 'cex' | 'dex';
-const usd = (v: number, d = 2) => v.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const compact = (v: number) => v.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 2 });
-const ago = (t: number) => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
 const arrow = (up: boolean) => (up ? '▲' : '▼');
+const WHEEL_HINT = 'moa.wheelHint';
 
 /* ---------- chart ---------- */
 
@@ -84,8 +86,9 @@ function chartOptions() {
     timeScale: { borderColor: '#e8e6e3', timeVisible: true, secondsVisible: false, rightOffset: RIGHT_BARS, minBarSpacing: 0.5, barSpacing: 7, tickMarkFormatter: koTicks },
     crosshair: { mode: 0 },
     localization: { locale: en ? 'en-US' : 'ko-KR', dateFormat: en ? 'dd MMM \'yy' : 'yyyy-MM-dd' },
-    handleScale: { axisPressedMouseMove: { time: true, price: true }, mouseWheel: true, pinch: true },
-    handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+    // The wheel is the page's: CandleChart zooms on Ctrl/⌘ + wheel or after a click into the chart (src/chartWheel.ts).
+    handleScale: { axisPressedMouseMove: { time: true, price: true }, mouseWheel: false, pinch: true },
+    handleScroll: { mouseWheel: false, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
   };
 }
 
@@ -165,6 +168,38 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
   const older = useRef(onOlder); older.current = onOlder;
   const tips = useRef(markerTips); tips.current = markerTips;
   const tipEl = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  // The wheel scrolls the page; the chart takes it with Ctrl/⌘, or after a click into it until the pointer leaves.
+  const [engaged, setEngaged] = useState(false);
+  const [wheelHint, setWheelHint] = useState(false);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    let on = false, hintTimer = 0;
+    const wheel = (e: WheelEvent) => {
+      const c = chart.current, b = box.current;
+      if (!c || !b) return;
+      if (!wheelIsChart(e, on)) {
+        // The first plain wheel over a chart: say once how to zoom. The page scrolls as usual.
+        let seen = true;
+        try { seen = localStorage.getItem(WHEEL_HINT) === '1'; if (!seen) localStorage.setItem(WHEEL_HINT, '1'); } catch { /* storage unavailable: no hint */ }
+        if (!seen) { setWheelHint(true); window.clearTimeout(hintTimer); hintTimer = window.setTimeout(() => setWheelHint(false), 4000); }
+        return;
+      }
+      e.preventDefault();
+      const ts = c.timeScale(), r = ts.getVisibleLogicalRange();
+      if (!r) return;
+      const x = e.clientX - b.getBoundingClientRect().left;
+      const anchor = ts.coordinateToLogical(x) ?? r.to;
+      ts.setVisibleLogicalRange(wheelRange({ from: r.from, to: r.to }, anchor, wheelPixels(e.deltaY, e.deltaMode), wheelPixels(e.deltaX, e.deltaMode), ts.width()));
+    };
+    const down = () => { if (!on) { on = true; setEngaged(true); setWheelHint(false); } };
+    const leave = () => { if (on) { on = false; setEngaged(false); } };
+    el.addEventListener('wheel', wheel, { passive: false, capture: true });
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointerleave', leave);
+    return () => { el.removeEventListener('wheel', wheel, { capture: true }); el.removeEventListener('pointerdown', down); el.removeEventListener('pointerleave', leave); window.clearTimeout(hintTimer); };
+  }, []);
 
   useEffect(() => {
     if (!box.current) return;
@@ -172,8 +207,8 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
     chart.current = c;
     main.current = c.addCandlestickSeries({ upColor: '#16a34a', downColor: '#dc2626', borderVisible: false, wickUpColor: '#16a34a', wickDownColor: '#dc2626' });
     box.current.querySelector('a')?.setAttribute('aria-label', 'TradingView Lightweight Charts');
-    // Near the left edge: ask for older candles.
-    c.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && r.from < 30) older.current?.(); });
+    // Near the left edge: ask for older candles. (How many bars are in view is on the frame, for the screen tests.)
+    c.timeScale().subscribeVisibleLogicalRangeChange((r) => { if (r && wrap.current) wrap.current.dataset.bars = (r.to - r.from).toFixed(1); if (r && r.from < 30) older.current?.(); });
     // Over a bar with markers: what they stand for (e.g. how many swaps and how much), next to the pointer.
     c.subscribeCrosshairMove((ev) => {
       const el = tipEl.current;
@@ -286,6 +321,10 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
     }
     // A coin under $1 (HSK at $0.08) needs more than the default two decimals, or every axis label reads "0.08".
     else if (candles[candles.length - 1].close < 1) m.applyOptions({ priceFormat: { type: 'price', precision: 5, minMove: 0.00001 } });
+    // Above $1,000 the cents say nothing on the axis (59,424 rather than 59424.20): whole dollars, grouped.
+    else if (wholeDollars(candles[candles.length - 1].close)) m.applyOptions({ priceFormat: { type: 'custom', minMove: 1, formatter: axisWhole } });
+    // Between the two: the library's two decimals (set again, as the chart may have shown another market before).
+    else m.applyOptions({ priceFormat: { type: 'price', precision: 2, minMove: 0.01 } });
     draw();
     m.setMarkers(markers ?? []);
     if (pl.current) { m.removePriceLine(pl.current); pl.current = null; }
@@ -662,7 +701,8 @@ export function CandleChart({ candles, inds, onOlder, priceLine, markers, marker
   }, [pop]);
 
   return (
-    <div className="chart-wrap">
+    <div ref={wrap} className={`chart-wrap${engaged ? ' engaged' : ''}`} data-wheel={engaged ? 'chart' : 'page'}>
+      {wheelHint && <div className="chart-wheel-hint" role="status">{t.wheelHint}</div>}
       <div className="chart-main"><div ref={box} className="chart" /><div ref={zoneLayer} className="chart-zones" aria-hidden /><div ref={stepLayer} className="chart-steps" aria-hidden /><div ref={dragLayer} className="chart-drags" /><div ref={layer} className="chart-badges" aria-hidden /><div ref={fillLayer} className="chart-fills" /><div ref={tipEl} className="chart-tip" hidden />
         {pop && (
           <div ref={popEl} className="cf-pop" role="dialog" aria-label={t.fmToggle} style={{ visibility: 'hidden' }}>
@@ -764,8 +804,8 @@ function useCandles(key: string, latest: (limit: number) => Promise<cex.Candle[]
   return { candles, err, more, retry: () => setAgain((n) => n + 1) };
 }
 
-function Stat({ label, value, cls }: { label: string; value: string; cls?: string }) {
-  return <div className="stat"><span className="muted">{label}</span><RollNum className={cls} text={value} /></div>;
+function Stat({ label, value, cls, k }: { label: string; value: string; cls?: string; /** names the figure for the layout (shell.css) */ k?: string }) {
+  return <div className="stat" data-k={k}><span className="muted">{label}</span><RollNum className={cls} text={value} /></div>;
 }
 
 /* ---------- a hired agent's real trades on the chart ---------- */
@@ -977,6 +1017,8 @@ function stored<T extends string>(key: string, list: readonly T[], dflt: T): T {
   return dflt;
 }
 const save = (key: string, v: string) => { try { localStorage.setItem(key, v); } catch { /* storage unavailable */ } };
+/** The pool strip's switch, and the side last picked (HSKSwap unless the exchange side was picked: Moa trades on HSKSwap). */
+const POOL_KEY = 'moa.pool', VENUE_KEY = 'moa.venue';
 
 export interface MineTab { node: React.ReactNode; count: number; asks: number }
 interface PanelProps { venueTabs: React.ReactNode; selId: string | null; setSel: (a: Agent | null) => void; onHire: (a: Agent) => void; onAsk: (a: Agent) => void; onBuild: (coin: string) => void; mine?: MineTab; lp?: LpLink; trades?: FillLink }
@@ -1041,10 +1083,11 @@ function CexPanel({ market, setMarket, asset, dexPrice, venueTabs, selId, setSel
           <IntervalBar list={CEX_IV} value={interval} set={pickIv} label={(v) => s.ivLabel[v]} />
           <IndMenu on={inds} toggle={toggleInd} />
           <HeatSwitch on={heatOn} state={nano} toggle={() => setHeatOn((v) => !v)} />
-          {trades && own.count > 0 && !sel && !heatOn && <FillSwitch on={trades.on} count={own.count} toggle={trades.toggle} />}
+          {trades && own.count > 0 && !sel && <FillSwitch on={trades.on} count={own.count} toggle={trades.toggle} />}
           {sel ? <BacktestChip a={sel} replay={replay} onClose={() => setSel(null)} /> : <span className="live"><span className="live-dot" /> {s.live} · HashKey Global</span>}
         </div>
-        {heatOn ? <NanoChart base={market.base} interval={interval} state={nano} /> : candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} study={study} fills={sel ? undefined : own.fills} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
+        {heatOn && <HeatOverlay base={market.base} interval={interval} state={nano} onClose={() => setHeatOn(false)} />}
+        {candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} study={study} fills={sel ? undefined : own.fills} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
       </section>
 
       <Dock venue="cex" coin={market.base} onLp={lp && market.base === asset ? (x) => lp.setPlan(x ? { ...defaultPlan(asset), ...strategyPlan(x) } : defaultPlan(asset)) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} onBuild={() => onBuild(market.base)} list={list} at={listAt} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} />
@@ -1065,6 +1108,9 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
   // The liquidity studio has its own interval (4-hour by default: about ten days in view, the last week's low with it), and
   // only candles: the zones need the chart's whole height, and an average line far away would only crowd it.
   const [lpIv, setLpIv] = useState<GateInterval>('4h');
+  // The pool's liquidity strip above the chart folds away (it pushed the agents below the first screen); remembered.
+  const [poolOn, setPoolOn] = useState(() => { try { return localStorage.getItem(POOL_KEY) === 'on'; } catch { return false; } });
+  const togglePool = () => setPoolOn((v) => { save(POOL_KEY, v ? 'off' : 'on'); return !v; });
   const studio = !!lp?.plan;
   const shownIv = studio ? lpIv : iv;
   const studioInds = useMemo(() => new Set<Ind>(), []);
@@ -1133,6 +1179,9 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
   }, [fx?.n, candles, chartFocus?.key, studio]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (fx) document.querySelector('.chart-card')?.scrollIntoView({ block: 'nearest', behavior: reduced() ? 'auto' : 'smooth' }); }, [fx?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const priceLine = useMemo(() => (detail ? { price: detail.price, title: 'HSKSwap' } : undefined), [detail?.price]); // eslint-disable-line react-hooks/exhaustive-deps
+  const gateChip = (cls: string) => (gap !== undefined && gate?.exchange !== undefined ? (
+    <span className={cls} data-tip={s.vsGateLabel}>{s.gateSpot}<b>${fmtPrice(gate.exchange)}</b><em className={gap < 0 ? 'pos' : 'neg'}>{gap < 0 ? s.mhLow(`${Math.abs(gap * 100).toFixed(2)}%`) : s.mhHigh(`${(gap * 100).toFixed(2)}%`)}</em></span>
+  ) : null);
 
   return (
     <>
@@ -1148,17 +1197,17 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
               {ASSETS.map((a) => <button key={a} role="tab" aria-selected={a === asset} className={a === asset ? 'on' : ''} onClick={() => setAsset(a)}>{a}</button>)}
             </div>
             <div className="last"><RollNum text={detail ? `$${fmtPrice(detail.price)}` : '—'} /></div>
-            {gap !== undefined && gate?.exchange !== undefined && (
-              <span className="mh-dex" data-tip={s.vsGateLabel}>{s.gateSpot}<b>${fmtPrice(gate.exchange)}</b><em className={gap < 0 ? 'pos' : 'neg'}>{gap < 0 ? s.mhLow(`${Math.abs(gap * 100).toFixed(2)}%`) : s.mhHigh(`${(gap * 100).toFixed(2)}%`)}</em></span>
-            )}
+            {gateChip('mh-dex')}
           </div>
           {venueTabs}
         </div>
+        {/* In a narrow middle column on a short window the Gate chip moves into this row (shell.css), one row fewer. */}
         <div className="mh-stats">
+          {gateChip('mh-dex mh-dex-row')}
           <Stat label={s.poolUsdt} value={detail ? `$${compact(detail.reserveUsdt)}` : '—'} />
-          <Stat label={s.swaps24h} value={detail ? String(detail.swaps.length) : '—'} />
+          <Stat label={s.swaps24h} value={detail ? String(detail.swaps.length) : '—'} k="swaps" />
           <Stat label={s.vol24h} value={detail ? `$${compact(vol)}` : '—'} />
-          <span className="mh-pool">Uniswap V3 · 0.3% · <a href={`${EXPLORER}/address/${p.pool}`} target="_blank" rel="noreferrer" data-tip={p.pool}>{p.pool.slice(0, 6)}…{p.pool.slice(-4)} ↗</a></span>
+          <span className="mh-pool"><span className="mh-pool-kind">Uniswap V3 · 0.3% · </span><a href={`${EXPLORER}/address/${p.pool}`} target="_blank" rel="noreferrer" data-tip={p.pool}>{p.pool.slice(0, 6)}…{p.pool.slice(-4)} ↗</a></span>
         </div>
       </div>
       {lp?.plan ? <LpStudio plan={lp.plan} setPlan={lp.setPlan} vault={lp.vault} onSay={lp.say} interval={lpIv} setInterval={setLpIv}
@@ -1168,27 +1217,15 @@ function DexPanel({ asset, setAsset, market, detail, quotes, venueTabs, selId, s
         <div className="chart-toolbar">
           <IntervalBar list={DEX_IV} value={iv} set={pickIv} label={(v) => s.ivLabel[v === '7d' ? '1w' : v]} />
           <IndMenu on={inds} toggle={toggleInd} />
+          <PoolSwitch on={poolOn} toggle={togglePool} />
           {trades && own.count > 0 && !sel && <FillSwitch on={trades.on} count={own.count} toggle={trades.toggle} />}
           {sel ? <BacktestChip a={sel} replay={replay} onClose={() => setSel(null)} />
             : <span className="live chart-legend"><i className="lg-candle" />{s.dexCandles}<i className="lg-pool" />{s.dexPoolLine}<i className="lg-swap" />{s.dexSwapMarks}</span>}
         </div>
-        <PoolRange asset={asset} symbol={p.symbol} price={detail?.price} onLp={lp ? () => lp.setPlan(defaultPlan(asset)) : undefined} />
+        {poolOn && <PoolRange asset={asset} symbol={p.symbol} price={detail?.price} onLp={lp ? () => lp.setPlan(defaultPlan(asset)) : undefined} />}
         {candles.length ? <CandleChart candles={candles} inds={inds} onOlder={more} priceLine={priceLine} markers={study ? undefined : markers} markerTips={study ? undefined : swapMarks.tips} study={study} fills={sel ? undefined : own.fills} focus={sel ? undefined : chartFocus} until={replay.cursor ?? undefined} range={shown ? { from: shown.from - LEAD_DAYS * 86_400, key: `${shown.id}-${period}-${shown.days}` } : undefined} resetKey={key} /> : err ? <div className="chart-empty"><StateBox title={s.errChart} text={s.errChartText} retry={s.retry} onRetry={retry} /></div> : <div className="chart-empty loading" role="status"><span className="spin" aria-hidden />{s.loadingCandles}</div>}
       </section>
-      <Dock venue="dex" coin={asset} onLp={lp ? (x) => lp.setPlan(x ? { ...defaultPlan(asset), ...strategyPlan(x) } : defaultPlan(asset)) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} list={list} at={listAt} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} swaps={(
-        <div className="swaps">
-          <div className="book-cols four muted"><span>{s.side}</span><span>{s.price}</span><span>{s.amount}</span><span>{s.when}</span></div>
-          {detail?.swaps.slice(0, 20).map((x) => (
-            <a key={x.tx + x.block} className="tape-row four" href={`${EXPLORER}/tx/${x.tx}`} target="_blank" rel="noreferrer">
-              <span className={x.side === 'buy' ? 'pos' : 'neg'}>{arrow(x.side === 'buy')} {x.side === 'buy' ? s.buy : s.sell}</span>
-              <span>{fmtPrice(x.price)}</span>
-              <span>${usd(x.usdt)}</span>
-              <span className="muted">{ago(x.time)}</span>
-            </a>
-          ))}
-          {detail && detail.swaps.length === 0 && <div className="muted pad">{s.noSwaps}</div>}
-        </div>
-      )} />
+      <Dock venue="dex" coin={asset} onLp={lp ? (x) => lp.setPlan(x ? { ...defaultPlan(asset), ...strategyPlan(x) } : defaultPlan(asset)) : undefined} mine={mine?.node} mineCount={mine?.count} mineAsks={mine?.asks} list={list} at={listAt} failed={failed} sel={sel} shown={shown} period={period} setPeriod={setPeriod} busy={busy} cursor={replay.cursor} onRetry={reloadAgents} onSelect={setSel} onHire={onHire} onAsk={onAsk} swaps={<RecentSwaps detail={detail} />} />
       </>}
     </>
   );
@@ -1203,8 +1240,10 @@ let focused = 0; // the same for a request to open the chart at a trade
 /** The "My trades" switch is remembered; on unless it was switched off. */
 const FILLS_KEY = 'moa.fills';
 
-export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild, mine, lp, hired, focus }: {
+export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild, mine, lp, hired, focus, back }: {
   mine?: MineTab; lp?: LpLink;
+  /** Opened from another screen on one agent (the market's "자세히"): closing that agent goes back there. */
+  back?: { id: string; go: () => void };
   /** The user's hired agents, whose real trades are drawn on the coin's chart; and one of them to open the chart at. */
   hired?: HiredAgent[]; focus?: FillFocus | null;
   quotes: Quote[]; show?: ShowAgent | null; onContext: (c: MoaContext) => void; onAsk: (a: Agent) => void; onHire: (a: Agent) => void; onBuild: (coin: string) => void;
@@ -1213,7 +1252,8 @@ export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild,
   const fresh = show && show.n > shown ? show.agent : null;
   // A trade to open the chart at wins over an older request to show a backtest.
   const at = focus && focus.n > focused ? focus : null;
-  const [venue, setVenue] = useState<Venue>(at || fresh?.kind === 'collect' ? 'dex' : 'cex');
+  const [venue, setVenue] = useState<Venue>(() => (at || fresh?.kind === 'collect' ? 'dex' : fresh?.market ? 'cex' : stored(VENUE_KEY, ['dex', 'cex'] as const, 'dex')));
+  const pickVenue = (v: Venue) => { setVenue(v); save(VENUE_KEY, v); };
   const [asset, setAsset] = useState<Asset>(at ? at.asset : fresh && (ASSETS as readonly string[]).includes(fresh.base) ? fresh.base as Asset : 'BTC');
   const [fillsOn, setFillsOn] = useState(() => { try { return localStorage.getItem(FILLS_KEY) !== 'off'; } catch { return true; } });
   const toggleFills = () => setFillsOn((v) => { save(FILLS_KEY, v ? 'off' : 'on'); return !v; });
@@ -1259,12 +1299,14 @@ export default function Trade({ quotes, show, onContext, onAsk, onHire, onBuild,
   const venueTabs = (
     <div className="segmented has-pill venue" role="tablist" aria-label="Venue">
       <SlidePill dep={venue} />
-      <button role="tab" aria-selected={venue === 'cex'} className={venue === 'cex' ? 'on' : ''} onClick={() => setVenue('cex')}>{t.cex} <span>{t.cexSub}</span></button>
-      <button role="tab" aria-selected={venue === 'dex'} className={venue === 'dex' ? 'on' : ''} onClick={() => setVenue('dex')}>{t.dex} <span>{t.dexSub}</span></button>
+      <button role="tab" aria-selected={venue === 'cex'} className={venue === 'cex' ? 'on' : ''} onClick={() => pickVenue('cex')}>{t.cex} <span>{t.cexSub}</span></button>
+      <button role="tab" aria-selected={venue === 'dex'} className={venue === 'dex' ? 'on' : ''} onClick={() => pickVenue('dex')}>{t.dex} <span>{t.dexSub}</span></button>
     </div>
   );
   const trades: FillLink | undefined = hired ? { hired, on: fillsOn, toggle: toggleFills, focus } : undefined;
-  const panel = { venueTabs, selId, setSel: (a: Agent | null) => setSelId(a?.id ?? null), onHire, onAsk, onBuild, mine, lp, trades };
+  // Closing the agent another screen opened goes back to that screen (with its tab, filters and scroll: App.tsx).
+  const setSel = (a: Agent | null) => { if (!a && back && selId === back.id) { back.go(); return; } setSelId(a?.id ?? null); };
+  const panel = { venueTabs, selId, setSel, onHire, onAsk, onBuild, mine, lp, trades };
   // The studio lives on the HSKSwap side: opening it (from here or from Moa) brings that side and its coin up.
   const lpAsset = lp?.plan?.asset;
   useEffect(() => { if (lpAsset) { setVenue('dex'); setAsset(lpAsset); } }, [lpAsset]);

@@ -1,6 +1,13 @@
-// My agents: one place per agent. Each hired agent shows what it is doing, the money it was given and what it
-// holds, with its controls; someone with none gets one ready to start, and one empty place invites another.
-// The agents trade; the vault under them is the wallet they trade from, with the limits it enforces.
+// My agents: one compact row per agent beside the portfolio. A row says who it is and what it is doing, how much of
+// its budget it has spent, what its coins are worth now and its result, with "Pause" (or "Review") and a ⋯ menu for the
+// rest (change, records, ask Moa, remove); a row with a real trade also offers its chart. The portfolio beside the
+// rows is the ring of where the money is, with the total and the result in its centre.
+// Every figure is worked out by the same functions as the My agents tab under the chart (src/MineDock.tsx):
+// portfolio.ts `agentRows` / `totalPnl`, runner.ts `book`, and the same formatting (PortfolioRing.tsx, hiredText.ts),
+// so the two agree number for number for the same agents. The bar of chips on other screens is not shown on this page
+// (it would list the same agents a second time).
+// Someone with no agent gets one ready to start, and one empty place invites another. The vault under them is the
+// wallet they trade from, with the limits it enforces.
 import { JournalBox, journalOf } from './Journal.tsx';
 import { useMemo, useState } from 'react';
 import { VaultCard } from './VaultCard.tsx';
@@ -10,20 +17,20 @@ import type { VaultInfo } from './parts.tsx';
 import type { Execution } from './store.ts';
 import { useRemoveAsk } from './RemoveAgent.tsx';
 import { Icon, Spark } from './Icons.tsx';
-import { book, statusOf, type HiredAgent } from './runner.ts';
-import { eventLine, hiredName, money, moneyLine, qtyText, statusCore } from './hiredText.ts';
+import { budgetUsed, type HiredAgent } from './runner.ts';
+import { eventLine, hiredName, money, qtyText, statusCore } from './hiredText.ts';
 import type { Agent } from './agents.ts';
 import { agentName, Face, ruleLines } from './AgentCard.tsx';
 import { readLevel, recommend } from './recommend.ts';
 import { agentRows } from './portfolio.ts';
-import { Portfolio, signedUsd } from './PortfolioRing.tsx';
-import { RollNum } from './motion.tsx';
+import { Portfolio, signedUsd, tone } from './PortfolioRing.tsx';
 import { pct } from './AgentCard.tsx';
 import type { CSSProperties } from 'react';
 import { MyShared } from './Shared.tsx';
 import RunnerPanel from './RunnerPanel.tsx';
 import { useSession } from './account.ts';
 import { lastMark } from './realFills.ts';
+import { Menu } from './ui.tsx';
 
 const loc = () => (document.documentElement.lang === 'en' ? 'en-US' : 'ko-KR');
 const when = (t: number) => new Date(t).toLocaleString(loc(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -46,6 +53,8 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
   // Deleting asks first, in the one confirmation every screen shares (RemoveAgent.tsx).
   const askRemove = useRemoveAsk();
   const [open, setOpen] = useState<string | null>(null);
+  // Pointing at a row lifts its slice in the ring beside it, and the ring's centre reads that agent.
+  const [active, setActive] = useState<string | null>(null);
   // Someone with no agent yet gets one ready to start: Moa's pick for bitcoin at the level they chose.
   const ready = useMemo(() => (hired.length || !agents ? null : recommend(agents, { coin: 'BTC', level: readLevel() })?.pick ?? null), [hired.length, agents]);
   const priceOf = (a: string) => quotes.find((q) => q.asset === a)?.pool;
@@ -54,21 +63,21 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
     <div className="page mine-page">
       <header className="page-head">
         <h1>{t.mineTitle}</h1>
-        <button className="btn" onClick={onRecommend}><Spark size={14} />{t.barRecommend}</button>
+        <button className="b-secondary" onClick={onRecommend}><Spark size={14} />{t.barRecommend}</button>
       </header>
       <p className="page-sub">{t.mineSub}</p>
 
+      <div className={`mine-grid${hired.length ? '' : ' none'}`} data-agents={hired.length}>
       <ol className="slots" aria-label={t.mineTitle}>
-        {hired.map((h, i) => {
-          const st = statusOf(h, now);
-          const r = rows[i];
-          const b = book(h);
-          const price = quotes.find((q) => q.asset === h.asset)?.pool;
-          const m = moneyLine(t, h, price);
+        {rows.map((r) => {
+          const h = r.h, st = r.status;
           const log = [...h.log].reverse();
-          const frac = h.budgetUsd > 0 ? Math.min(1, b.spent / h.budgetUsd) : 0;
+          const used = budgetUsed(h);   // the budget in use now (runner.budgetUsed), the same figure as the tab under the chart
+          const frac = h.budgetUsd > 0 ? Math.min(1, used / h.budgetUsd) : 0;
+          const isOpen = open === h.id;
           return (
-            <li key={h.id} className={`slot mine st-${st}${r.running ? ' run' : ''}`} style={{ '--agent': r.color } as CSSProperties}>
+            <li key={h.id} className={`slot mine st-${st}${r.running ? ' run' : ''}${active === h.id ? ' on' : ''}`} data-hired={h.id} style={{ '--agent': r.color } as CSSProperties}
+              onPointerEnter={(e) => { if (e.pointerType === 'mouse') setActive(h.id); }} onPointerLeave={() => setActive(null)}>
               <div className="slot-row">
                 <span className={`slot-face${r.running ? ' orbit' : ''}`}>{h.source.type === 'market' ? <Face rule={h.source.rule} base={h.source.base} /> : <Icon name="bot" size={22} />}</span>
                 <span className="slot-main">
@@ -78,32 +87,42 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
                     <span className="state-text">{(!r.running || st === 'confirm') && <i className={`pf-dot ${st}`} aria-hidden />}{statusCore(t, h, now)}</span>
                   </span>
                 </span>
+                {/* The same three figures as the tab under the chart, from the same functions and in the same format. */}
                 <span className="slot-num slot-money">
-                  <small>{t.slotMoney}</small>
-                  <b>${money(b.spent)} <em>/ ${money(h.budgetUsd)}</em></b>
-                  <span className="gauge" role="img" aria-label={`${Math.round(frac * 100)}%`}><i style={{ width: `${Math.round(frac * 100)}%` }} /></span>
+                  <small>{t.thBudget}</small>
+                  <b>${money(used)} <em>/ ${money(h.budgetUsd)}</em></b>
+                  <span className={`gauge${frac >= 0.999 ? ' full' : ''}`} role="img" aria-label={`${Math.round(frac * 100)}%`}><i style={{ width: `${Math.round(frac * 100)}%` }} /></span>
                 </span>
-                <span className="slot-num slot-holds">
-                  <small>{t.slotHolds}</small>
-                  <b>{b.qty > 0 ? `${qtyText(b.qty)} ${h.asset}` : t.scNone}</b>
-                  <small>{b.qty > 0 && price !== undefined ? <><span className="lbl">{t.scValue} </span>${money(b.qty * price)}</> : <><span className="lbl">{t.scPer} </span>${money(h.perBuyUsd)}</>}</small>
-                </span>
-                <span className={`slot-num slot-pnl ${r.pnl !== undefined ? m.cls : ''}`}>
-                  <small>{t.thPnl}</small>
-                  {r.pnl !== undefined ? <><b><RollNum text={signedUsd(r.pnl)} /></b>{r.pnlPct !== undefined && <em>{pct(r.pnlPct)}</em>}</> : <b className="none">{t.pfNoTrade}</b>}
-                </span>
+                {/* Before its first trade there is nothing to value and nothing made: said once, not as two dashes. */}
+                {r.pnl === undefined && r.qty === 0 ? (
+                  <span className="slot-num slot-none"><small>{t.scValue} · {t.thPnl}</small><b>{t.pfNoTrade}</b></span>
+                ) : <>
+                  <span className="slot-num slot-holds">
+                    <small>{t.scValue}</small>
+                    <b>{r.qty > 0 ? `$${money(r.coins)}` : t.scNone}</b>
+                    {r.qty > 0 && <small className="slot-qty" data-tip={r.atCost ? t.pfAtCost : undefined}>{qtyText(r.qty)} {h.asset}</small>}
+                  </span>
+                  <span className={`slot-num slot-pnl ${tone(r.pnl)}`}>
+                    <small>{t.thPnl}</small>
+                    {r.pnl !== undefined ? <><b>{signedUsd(r.pnl)}</b>{r.pnlPct !== undefined && <em>{pct(r.pnlPct)}</em>}</> : <b>{t.scNone}</b>}
+                  </span>
+                </>}
                 <span className="tbl-actions">
-                  <button className="icon-btn" onClick={() => onOpen(h.id)} aria-label={t.acAsk} data-tip={t.acAsk}><Icon name="chat" size={18} /></button>
+                  {st === 'confirm'
+                    ? <button className="b-secondary b-sm slot-act ask" onClick={() => onOpen(h.id)}>{t.stReview}</button>
+                    : h.paused
+                      ? <button className="b-secondary b-sm slot-act" onClick={() => onResume(h.id)}><Icon name="play" size={14} />{t.stResume}</button>
+                      : <button className="b-secondary b-sm slot-act" onClick={() => onPause(h.id)} disabled={st === 'done'}><Icon name="pause" size={14} />{t.stPause}</button>}
                   {onChart && lastMark(h) && <button className="icon-btn to-chart" onClick={() => onChart(h.id)} aria-label={t.fmOpen} data-tip={t.fmOpen}><Icon name="chart" size={18} /></button>}
-                  <button className="icon-btn" onClick={() => onEdit(h.id)} aria-label={t.scEdit} data-tip={t.scEdit}><Icon name="edit" size={18} /></button>
-                  {h.paused
-                    ? <button className="icon-btn" onClick={() => onResume(h.id)} aria-label={t.stResume} data-tip={t.stResume}><Icon name="play" size={18} /></button>
-                    : <button className="icon-btn" onClick={() => onPause(h.id)} disabled={st === 'done'} aria-label={t.stPause} data-tip={t.stPause}><Icon name="pause" size={18} /></button>}
-                  <button className={`icon-btn${open === h.id ? ' on' : ''}`} onClick={() => setOpen(open === h.id ? null : h.id)} aria-expanded={open === h.id} aria-label={t.mineLog} data-tip={`${t.mineLog} (${h.log.length})`}><Icon name="list" size={18} /></button>
-                  <button className="icon-btn" onClick={() => askRemove(h.id)} aria-label={t.mineRemove} data-tip={t.mineRemove}><Icon name="trash" size={18} /></button>
+                  <Menu label={t.mnMore} items={[
+                    { label: t.scEdit, onSelect: () => onEdit(h.id) },
+                    { label: isOpen ? t.mnLogClose : t.mnLogOpen(h.log.length), onSelect: () => setOpen(isOpen ? null : h.id) },
+                    { label: t.acAsk, onSelect: () => onOpen(h.id) },
+                    { label: t.mineRemove, danger: true, onSelect: () => askRemove(h.id) },
+                  ]} />
                 </span>
               </div>
-              {open === h.id && (
+              {isOpen && (
                 <ol className="tbl-log">
                   {!log.length && <li className="muted">{t.mineNoLog}</li>}
                   {log.slice(0, 40).map((e, i) => {
@@ -165,7 +184,8 @@ export default function MyAgents({ hired, quotes, vault, execs, now, agents, age
         </li>
       </ol>
 
-      <Portfolio rows={rows} hired={hired} vault={vault} quotes={quotes} priceOf={priceOf} now={now} ready={ready} onStart={onStart} onOpen={onOpen} />
+      <Portfolio rows={rows} hired={hired} vault={vault} quotes={quotes} priceOf={priceOf} now={now} active={active} onActive={setActive} />
+      </div>
 
       {/* The agents this wallet made and shared, with their real hires and the fees the vaults paid it. */}
       <MyShared onBuild={onBuild} />

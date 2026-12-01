@@ -83,7 +83,8 @@ test('no file adds to a like or hire count: the counts are only read', () => {
 
 /* ---------- the ranking ---------- */
 
-const row = (id: string, total: number | undefined, likes = 0, hires = 0, createdAt = 0): RankRow => ({ s: { id, likes, hires, createdAt }, total });
+// Holding is flat here (0), so the result against holding is the result itself; src/share.test.ts covers holding that moved.
+const row = (id: string, total: number | undefined, likes = 0, hires = 0, createdAt = 0): RankRow => ({ s: { id, likes, hires, createdAt }, total, hold: 0 });
 const ids = (xs: RankRow[]) => xs.map((x) => x.s.id).join('');
 
 test('the ranking is by the result, then by what the server counted, and the same for everyone', () => {

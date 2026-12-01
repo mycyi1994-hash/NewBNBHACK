@@ -908,15 +908,21 @@ test('an agent hired on the exchange buys and sells through the bounded orders, 
     assert.deepEqual([book(h).qty, book(h).spent], [0.0033, 9.9]);
     assert.deepEqual(state.agents.get('cex1'), { at: w.clock.now, k: 'order', signal: signal.now, side: 'buy', amount: 10, ok: true, tx: undefined });
     assert.deepEqual([w.trade.orders(ANN)[0].via, w.trade.orders(ANN)[0].agent], ['agent', 'cex1']);
+    // Changed on purpose (round 9, R1): holding $9.90 of its $100 budget with the signal still on, it buys the next
+    // slice through the same bounded order (it used to hold at the first $10 until the signal flipped).
     await tick(store, deps, w.clock.now + 300_000, state);
-    assert.equal(w.x.creates().length, 1, 'holding and the signal still on: nothing more');
-    // the signal goes off: it sells what it holds, on the exchange
+    assert.equal(w.x.creates().length, 2, 'the signal still on: one more slice');
+    const c2 = createOf(w.x.creates()[1]);
+    assert.deepEqual([c2.side, c2.quantity], ['BUY', '0.0033']);
+    h = store.list(ANN)[0];
+    assert.equal(h.log.find((e) => e.k === 'asked' && e.order.side === 'buy' && e.order.why.k === 'signalOn' && e.order.why.held === 9.9)?.k, 'asked', 'the second order tops up what it holds');
+    // the signal goes off: it sells all it holds, on the exchange
     signal.now = { kind: 'position', live: false };
     await tick(store, deps, w.clock.now + 600_000, state);
-    const s = createOf(w.x.creates()[1]);
-    assert.deepEqual([s.side, s.quantity, s.price], ['SELL', '0.0033', '2985.00']);
+    const s = createOf(w.x.creates()[2]);
+    assert.deepEqual([s.side, s.quantity, s.price], ['SELL', '0.0066', '2985.00']);
     h = store.list(ANN)[0];
-    assert.deepEqual([h.fills.length, h.fills[1].side, h.fills[1].qty, h.fills[1].usd, book(h).qty], [2, 'sell', 0.0033, 9.9, 0]);
+    assert.deepEqual([h.fills.length, h.fills[2].side, h.fills[2].qty, book(h).qty], [3, 'sell', 0.0066, 0]);
     assert.equal(vaultTrades.length, 0, 'the vault was never asked');
     assert.deepEqual(state.owners.get(ANN.toLowerCase()), { at: w.clock.now + 600_000 }, 'a wallet with only exchange agents is not reported as an error for having no vault');
   } finally { console.log = had; }

@@ -27,6 +27,10 @@ describe('the chat and my agents', () => {
     const { page, errors, done } = await open('desktop', '', { 'moa.hired.v1': JSON.stringify([BASKET, DUAL]) });
     const sent = tradeWatch(page);
     const seen = [];
+    // Round 9: the chat reads /api/health at start and does not call a model this server says it does not have, so
+    // the stubbed reply needs the server to say the AI is on (changed on purpose; the reply stub is as before).
+    await page.route('**/api/health', (r) => r.fulfill({ json: { ok: true, vaults: 'demo', factory: 'not configured', ai: 'on', anchor: 'off' } }));
+    await page.reload();
     await page.route('**/api/moa', (r) => {
       const body = r.request().postDataJSON();
       seen.push(body.context?.mine);
@@ -55,7 +59,7 @@ describe('the chat and my agents', () => {
     assert.equal(await page.locator('.agx').count(), 1, 'the change for an agent that does not exist is not a card');
     const change = await page.locator('.agx').innerText();
     assert.match(change, /Change BTC Steady Basket\?/);
-    assert.match(change, /Total budget\s*\$100\s*→\s*\$50/);
+    assert.match(change, /Budget\s*\$100\s*→\s*\$50/);
     assert.match(change, /Demo/);
     // ... and its refusal is said in words, a moment later
     await page.waitForFunction(() => /can’t find that agent/.test(document.querySelector('.feed')?.innerText ?? ''), null, { timeout: 10_000 });
@@ -155,7 +159,7 @@ describe('the chat and my agents', () => {
     await page.waitForSelector('.mnc', { timeout: 30_000 });
     await ask(page, '든든 바구니 예산을 50달러로 줄여줘');
     await page.waitForSelector('.agx', { timeout: 30_000 });
-    assert.match(await page.locator('.agx').innerText(), /총 예산\s*\$100\s*→\s*\$50/);
+    assert.match(await page.locator('.agx').innerText(), /예산\s*\$100\s*→\s*\$50/);
     assert.ok(await noOverflow(page));
     const wide = await page.evaluate(() => [...document.querySelectorAll('.mnc, .agx')].every((el) => el.getBoundingClientRect().right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1));
     assert.ok(wide, 'neither card is wider than the screen or scrolls sideways');

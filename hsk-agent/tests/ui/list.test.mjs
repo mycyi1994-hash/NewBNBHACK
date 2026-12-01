@@ -101,17 +101,18 @@ describe('the list under the chart', () => {
     }
   }
 
-  test('Moa AI leads the short-term column: what it is, the share it holds, no past results, and Hire opens the sheet', async () => {
+  test('Moa AI has its own row pinned over the columns: what it is, the share it holds, no past results, and Hire opens the sheet', async () => {
     const { page, errors, done } = await open('desktop');
     await aiOn(page);
     await page.reload();
     const ai = page.locator('.hz-row.ai');
     await ai.waitFor({ timeout: 60_000 });
     await firstRow(page);
-    // The first row of its column, level with Moa's default at the top of the long-term one, and in view without scrolling.
-    assert.equal(await page.locator('.hz-col[data-horizon="short"] .hz-row').first().getAttribute('data-agent'), 'aiPilot-BTC');
+    // Its own slot (round 9: one place at every size): pinned over the columns, in no column, in view without scrolling.
+    assert.equal(await page.locator('.hz-pin .hz-row').first().getAttribute('data-agent'), 'aiPilot-BTC');
+    assert.equal(await page.locator('.hz-col .hz-row[data-agent="aiPilot-BTC"]').count(), 0);
     const [aiY, firstY, body] = await Promise.all([ai.boundingBox(), page.locator('.hz-col[data-horizon="long"] .hz-row').first().boundingBox(), page.locator('.tdock-body').boundingBox()]);
-    assert.ok(Math.abs(aiY.y - firstY.y) <= 6, 'level with the default');
+    assert.ok(aiY.y + aiY.height <= firstY.y, 'above the first row of the columns');
     assert.ok(aiY.y + aiY.height <= body.y + body.height, 'in view');
     await settled(page);   // the share has finished counting up
     const text = await ai.innerText();
@@ -126,13 +127,13 @@ describe('the list under the chart', () => {
     await done();
   });
 
-  test('without an AI key the row says so and cannot be hired', async () => {
+  test('without an AI key the row is one calm line with no hire button, and its last recorded decision when there is one', async () => {
     const { page, errors, done } = await open('desktop');
     const ai = page.locator('.hz-row.ai');
     await ai.waitFor({ timeout: 60_000 });   // the row is there once the feed has arrived
-    assert.ok(await ai.locator('.hz-act').isDisabled());
-    assert.doesNotMatch(await ai.locator('.hz-money').innerText(), /%/, 'no share: it is not deciding');
-    assert.match(await ai.locator('.hz-money').innerText(), /AI connection needed/);
+    assert.equal(await ai.locator('.hz-act, button[disabled]').count(), 0, 'no hire button, not even a disabled one');
+    assert.doesNotMatch(await ai.locator('.hz-money').innerText(), /%/, 'no share: it is not deciding, and it has no record here');
+    assert.match(await ai.locator('.hz-money').innerText(), /Resting on this server · no decision on record yet/);
     assert.equal(await ai.locator('.hz-name').getAttribute('title'), null, 'it does not claim to be deciding');
     assert.doesNotMatch(await ai.innerText(), /every 4 hours/);
     assert.deepEqual(errors, []);

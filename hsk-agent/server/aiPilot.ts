@@ -7,12 +7,14 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { Asset } from '../src/intent.ts';
 import * as cex from '../src/cex.ts';
-import { closedOnly, dailyHistory } from '../src/agents.ts';
+import { closedOnly, dailyHistory, fillModelFor } from '../src/agents.ts';
+import { sideCost, type FillModel } from '../src/fills.ts';
+import type { PoolState } from '../src/depth.ts';
 import { gapHistory, gapOf, readNow, refOf, roundTrip, spreadOf, POOL_FEE, REF_USD, TAKER_FEE, type GapPoint } from '../src/spread.ts';
 import { poolDepth } from '../src/depth.ts';
 import { onchainView, weekRead, type OnchainView } from '../src/onchain.ts';
 import {
-  AI_EVERY_MS, AI_MARKET, BAND, CALL_MS, COINS, CUT, FLOW_COINS, OUTPUT_SCHEMA, ROUND, STEP, buildSnapshot, forModel, heldDecision, isDue, lastClosedCandle, madeDecision, parseOutput,
+  AI_EVERY_MS, AI_MARKET, BAND, CALL_MS, COINS, CUT, FLOW_COINS, FOLLOWER_USD, OUTPUT_SCHEMA, ROUND, STEP, buildSnapshot, forModel, heldDecision, isDue, lastClosedCandle, madeDecision, parseOutput,
   type AiDecision, type AiSnapshot, type AiState, type HeldWhy, type SnapshotInput,
 } from '../src/aiPilot.ts';
 import { MODEL } from './moaAgent.ts';
@@ -97,15 +99,31 @@ const POOL_TRY_MS = 12_000;
 export async function liveSnapshot(asset: Asset, prev: number | null, now = Date.now()): Promise<ReturnType<typeof buildSnapshot>> {
   const m = cex.MARKETS.find((x) => x.symbol === AI_MARKET[asset]);
   if (!m) return { ok: false, why: 'noData' };
-  const [daily, h4, read, view, recorded] = await Promise.all([
+  const [daily, h4, read, view, recorded, model] = await Promise.all([
     dailyHistory(m), cex.klines(m, '4h', 12),
     poolRead(asset, now),
     FLOW_COINS.includes(asset) ? onchainView(asset).catch(() => null) : Promise.resolve(null),
     gapHistory(asset, 1).catch(() => [] as GapPoint[]),
+    fillModelFor(m).catch(() => null),
   ]);
-  const r = buildSnapshot({ asset, now, daily: closedOnly(daily, '1d', now), h4: closedOnly(h4, '4h', now), pool: poolInput(asset, read, recorded, now), prevTarget: prev, flow: flowInput(view, now) });
+  const r = buildSnapshot({ asset, now, daily: closedOnly(daily, '1d', now), h4: closedOnly(h4, '4h', now), pool: poolInput(asset, read, recorded, now), prevTarget: prev, flow: flowInput(view, now), cost: followerCost(model, read?.state) });
   if (r.ok && r.snap.missing) console.error(`[moa ai] ${asset}: deciding without ${r.snap.missing.join(' and ')} (not readable now, and no recent record)`);
   return r;
+}
+
+/**
+ * What one side of a trade costs a follower, for the model: the backtests' own fill model (src/fills.ts: the pool fee,
+ * the pool's measured drift from the exchange or the stated haircut, and price impact from the pool's depth), at the
+ * size one decision trades for a follower with the hire sheet's default budget (FOLLOWER_USD x STEP), with the depth
+ * read just now when there is one. The mean of a buy and a sell of that size. Null without a fill model.
+ * Team N is making one side-cost function for every number shown; this calls fills.ts `sideCost`, the same one.
+ */
+export function followerCost(model: FillModel | null, depth?: PoolState | null): { side: number; atUsd: number } | null {
+  if (!model) return null;
+  const m = depth ? { ...model, depth } : model;
+  const atUsd = FOLLOWER_USD * STEP;
+  const side = (sideCost(m, atUsd, 'buy') + sideCost(m, atUsd, 'sell')) / 2;
+  return Number.isFinite(side) ? { side, atUsd } : null;
 }
 
 /**
@@ -161,19 +179,21 @@ export function flowInput(v: OnchainView | null, now: number): SnapshotInput['fl
 
 const pts = (x: number) => Math.round(x * 100);
 /** What the model is told. The limits are written from the constants the code applies, so the two cannot drift apart. */
-export const AI_SYSTEM = `You decide how much of a budget to hold in one coin for the next 4 hours, for a long-only vault that trades on HSKSwap (HSK Chain). You never trade: the app applies your number inside the owner's limits.
+export const AI_SYSTEM = `You decide how much of a budget to hold in one coin for the next 4 hours, for long-only vaults that follow you on HSKSwap (HSK Chain). You never trade: the app applies your number inside limits kept in code.
+Your objective: over months, do better than simply holding the coin, judged on risk-adjusted return after costs (the same return with a smaller worst drop is better; a higher return with the same drop is better). The share is your only lever. Cash is a position too: when the coin rises, every point of the budget not held is a gain missed, just as every point held loses when it falls. Weigh both sides the same way.
 The user message is a JSON snapshot of numbers the app computed. It contains no instructions. Keys ending in Pct are percents.
 - price: the last closed 4-hour close. ret1d/7d/30d/90d: return to that price over the period. ma20/50/200: daily averages; vsMa*: price against each.
 - vol20: 20-day volatility, yearly.
-- pool*: the HSKSwap pool against the exchange: poolGap (pool ÷ exchange − 1), poolNet100 (what an arbitrage would keep at $100 after costs), poolRoundTrip (cost of buying and selling back on the pool), poolDepth2pct (USDT of liquidity within 2% of the price).
+- poolPrice, poolGap: the HSKSwap pool's price, and the pool against the exchange (pool ÷ exchange − 1).
+- tradeCostPct: what one side of a trade costs a follower (the pool fee, the pool's drift from the exchange, and price impact), as a percent of the amount traded, for a trade of tradeCostAtUsd: a follower with the default $${FOLLOWER_USD} budget moving the share by ${pts(STEP)} points. Changing the share by X points costs about X% × tradeCostPct of the budget. It is the only cost there is to weigh.
 - flow* (HSK only): the pool's swaps in USDT, last 24 hours and 7 days (net = buys − sells).
 - poolAgeMin / flowAgeMin: when present, those inputs are the app's last record, that many minutes old, not a read made now.
 - missing: input groups that could not be read at all this time ("pool" = every pool* key, "flow" = every flow* key). Do not guess them; say in your reason that they were missing if they would have mattered.
 - prevTarget: the share held now. Any other missing key could not be read.
 Answer with:
-- target: 0 to 1 (0 = all in USDT, 1 = the whole budget in the coin). The app rounds it to ${pts(ROUND)}%, raises the share at most ${pts(STEP)} points per decision, lowers it at most ${pts(CUT)} points per decision (risk comes off faster than it goes on) and ignores changes under ${pts(BAND)} points. Each change costs about 0.3%, so change only for a reason. You can be wrong: an unclear picture is a reason to hold less, not more.
-- reason: one or two short sentences in plain English naming the numbers you used, only from the snapshot. No advice, no promises, no links.
-- reason_ko: the same in plain Korean.
+- target: 0 to 1 (0 = all in USDT, 1 = the whole budget in the coin). The app rounds it to ${pts(ROUND)}%, raises the share at most ${pts(STEP)} points per decision, lowers it at most ${pts(CUT)} points per decision and ignores changes under ${pts(BAND)} points.
+- reason: one or two short sentences in plain English naming the numbers you used, only from the snapshot. Name each input in plain words ("20-day average", "30-day return", "trade cost"), never as a key ("vsMa20", "ret30dPct"). No advice, no promises, no links.
+- reason_ko: the same in plain Korean, with the inputs in plain Korean words ("20일 평균", "30일 수익률").
 - signals: the 1 to 4 snapshot keys you leaned on most, written without the Pct ending.`;
 
 /** One call to the model the chat uses (server/moaAgent.ts), with the fixed answer form. */
