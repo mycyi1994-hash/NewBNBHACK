@@ -73,9 +73,9 @@ Each row was checked against HSK Chain mainnet on 28 Nov 2026 (block 30,775,459)
 
 - **Built for this hackathon, from scratch.** Everything in `hsk-agent/` was written from 21 November 2026 on, and is
   still being worked on (see the commit dates).
-- **The repository is reused.** This repository and branch first held an unrelated project (an entry for BNB Hack,
-  "Ijaro/Yieldvest"). That code was deleted on 27 November 2026. Commits before 21 November 2026 in the history
-  belong to that project and are not part of Moa.
+- **Moa's own history.** The commits here are Moa's, from its first one on 21 November 2026, carried over with their
+  dates from the working repository where it was first built. That repository also held an unrelated earlier
+  project; none of it is here.
 - **AI-assisted.** Moa was built with an AI coding agent (Claude Code) working from the author's instructions and
   reviews.
 
