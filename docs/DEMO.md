@@ -8,7 +8,7 @@ The four-box pitch is in [`PITCH.md`](PITCH.md).
 
 | Time | On screen | Narration |
 | --- | --- | --- |
-| 0:00–0:15 | Trade opens on the HSKSwap chart; the line at the top: "에이전트에게 맡기면, 내 금고에서 정해 둔 만큼만 대신 사고팔아요" | "Moa is for people who have never traded. You hire an agent; it trades on HSKSwap from your own vault, only inside the money and limits you set." |
+| 0:00–0:15 | Trade opens on the HSKSwap chart, with the agents right under it | "Moa is for people who have never traded. You hire an agent; it trades on HSKSwap from your own vault, only inside the money and limits you set." |
 | 0:15–0:40 | Under the chart: 장기 / 중기 / 단기 / 추천 조합, each row "100만원 맡겼다면 → N만원" with "그냥 보유" beside it; the line "1년은 대부분 보유보다 덜 잃었지만, 3년 내내 확실히 이긴 건 없었어요" | "Every agent is shown as money against simply holding, after HSKSwap's real costs. None clearly beat holding over three years, and the app says so instead of showing a winner. Agents are grouped by how long they hold." |
 | 0:40–1:00 | The Moa AI row; open 판단 기록: the scorecard line "비중을 바꾼 판단 N번 · 호출 실패 N번", a decision's reason, 해시 확인 | "Moa AI is the agent whose decision is made by an AI model: every four hours it reads numbers and sets how much to hold. Code limits each move, any bad answer keeps the last share, and every decision is public with a hash anyone can check." |
 | 1:00–1:20 | 맡기기 on 든든 바구니 → the hire sheet: 예산, ≈ 만원, "한 달에 한 번 보고, 비중이 25%p 넘게 바뀔 때만 사고팔아요", the checks ("예산보다 많이 들고 있지 않아요") | "I give it a budget and let it run. It looks once a month, never holds more than this budget, and only I can withdraw." |
