@@ -10,7 +10,7 @@ Everything here is taken from the [README](../README.md); if the two differ, the
 - **One line:** An AI trading agent for people who have never traded: it trades on HSKSwap from your own vault on
   HSK Chain, inside limits the contract enforces, and shows everything it did and why.
 - **Live app:** https://grabitmoa.onrender.com (no wallet needed: it opens as a full demo that sends nothing)
-- **Git:** https://github.com/mycyi1994-hash/NewBNBHACK/tree/claude/dazzling-thompson-1kj2p2
+- **Git:** https://github.com/mycyi1994-hash/MOA-by-Grabit-for-hashkey-
   (use this link with the branch in it: the repository's default branch still shows an older, unrelated project)
 - **Demo video:** `<link>` (script: [`DEMO.md`](DEMO.md))
 - **In person in Seoul on 5 December:** `<yes / no>`

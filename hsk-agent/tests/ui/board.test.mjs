@@ -13,7 +13,6 @@ after(close);
 
 const WIDE = { width: 2000, height: 1100 }, DESK = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
 const HEADS = { ko: ['장기', '중기', '단기', '추천 조합'], en: ['Long term', 'Mid term', 'Short term', 'Recommended mix'] };
-const SUBS = { ko: ['몇 달씩 들고 가요', '몇 주 단위로 타요', '며칠 안에 사고팔아요'], en: ['Holds for months', 'Rides a move for weeks', 'In and out within days'] };
 const MORE = { ko: /^더 보러가기 · (\d+)개$/, en: /^See more · (\d+)$/ };
 
 /** The board is there, Moa AI's row has its feed, the market's list has arrived (the links carry their counts) and nothing is still counting. */
@@ -50,7 +49,8 @@ describe('four columns under the chart', () => {
       await board(page);
       assert.equal(await page.locator('.hz').getAttribute('data-layout'), 'wide');
       assert.deepEqual(await page.locator('.hz-col .hz-head b').allInnerTexts(), HEADS[lang]);
-      assert.deepEqual(await page.locator('.hz-col:not(.hz-combo) .hz-head small').allInnerTexts(), SUBS[lang]);
+      // No line under 장기 / 중기 / 단기 (the owner's copy sweep): the names say it.
+      assert.equal(await page.locator('.hz-col:not(.hz-combo) .hz-head small').count(), 0);
       const cols = await boxes(page);
       assert.deepEqual(cols.map((c) => c.h), ['long', 'swing', 'short', 'combo']);
       assert.ok(cols.every((c) => Math.abs(c.y - cols[0].y) <= 1), 'one row of columns');

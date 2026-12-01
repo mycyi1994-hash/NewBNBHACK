@@ -1,5 +1,5 @@
 // The first screen, the app shell and the flows (round 9, team F):
-//  - at 1210x935 in Korean the promise line and the first agents with an enabled 맡기기 are in the first screen; the
+//  - at 1210x935 in Korean the first agents with an enabled 맡기기 are in the first screen; the
 //    HSKSwap chart is the default; the pool strip is folded behind its switch;
 //  - the mouse wheel over the chart scrolls the page; Ctrl + wheel, or the wheel after a click into the chart, zooms it;
 //  - every screen has an address (#market, #mine, #build, #trade): Back and Forward move between them, a reload lands on
@@ -33,14 +33,12 @@ async function openAt(viewport, lang = 'ko', storage = {}, path = '/') {
 const firstHire = (page) => page.locator('.hz-row[data-agent] .hz-act:not([disabled])').first();
 
 describe('the first screen at 1210x935', () => {
-  test('in Korean: the promise, the HSKSwap chart and the first agents with 맡기기 are all in view without scrolling', async () => {
+  test('in Korean: the HSKSwap chart and the first agents with 맡기기 are all in view without scrolling', async () => {
     const { page, errors, done } = await openAt(OWNER_SIZE);
     await firstHire(page).waitFor({ timeout: 120_000 });
     await page.waitForTimeout(800);
-    const promise = await page.locator('.topbar .promise').boundingBox();
-    assert.ok(promise && promise.y >= 0 && promise.y + promise.height <= 70, 'the promise is in the top bar');
-    assert.equal(await page.locator('.topbar .promise-text').innerText(), '에이전트에게 맡기면, 내 금고에서 정해 둔 만큼만 대신 사고팔아요');
-    assert.match(await page.locator('.topbar .promise-vault').innerText(), /실제 금고 보기 · 직접 시험/);
+    // The tagline over the chart is gone on purpose (the owner's copy sweep): the top bar holds the screen's name.
+    assert.equal(await page.locator('.promise').count(), 0);
     assert.equal(await page.evaluate(() => window.scrollY), 0);
     const hire = await firstHire(page).boundingBox();
     assert.ok(hire && hire.y > 0 && hire.y + hire.height <= OWNER_SIZE.height, `the first enabled 맡기기 stands whole in the first screen (${hire && Math.round(hire.y + hire.height)} of ${OWNER_SIZE.height})`);
@@ -69,7 +67,6 @@ describe('the first screen at 1210x935', () => {
       assert.ok(await noOverflow(page), `${size.width}: no sideways scroll`);
       const share = await page.evaluate(() => document.querySelector('.chart-main').getBoundingClientRect().height / window.innerHeight);
       assert.ok(share >= 0.25, `${size.width}: the chart keeps its room (${share.toFixed(2)})`);
-      if (size.width < 1000) assert.ok(await page.locator('.promise-phone').isVisible(), 'the promise is over the chart on a phone');
       assert.deepEqual(errors, []);
       await done();
     }
@@ -162,10 +159,6 @@ describe('addresses, Back and Forward', () => {
     assert.equal(await btn.getAttribute('aria-current'), 'page');
     await page.goBack();
     await page.waitForSelector('.chart-card', { timeout: 10_000 });
-    // The line under the promise goes to the same vault.
-    await page.locator('.topbar .promise-vault').click();
-    await page.waitForSelector('.vv-top', { timeout: 30_000 });
-    assert.equal(new URL(page.url()).searchParams.get('vault'), SHOWCASE);
     assert.deepEqual(errors, []);
     await done();
   });

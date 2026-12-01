@@ -58,8 +58,8 @@ export function VaultMini({ vault, onOpen, active }: { vault: VaultInfo | null; 
 /** Under Moa's input: the limits in one line. */
 export function VaultLine({ vault }: { vault: VaultInfo | null }) {
   const { t } = useT();
-  const why = vaultWhy(vault);
-  if (!vault?.configured) return <><Icon name="shield" size={14} /><span>{stateText(t, why)}</span>{why !== 'wait' && why !== 'making' && <><span className="vl-sep">·</span><span>{why === 'login' ? t.vcLoginShort : t.vcDemoShort}</span></>}</>;
+  // Without a vault there is nothing to say here: the sidebar says "demo" once.
+  if (!vault?.configured) return null;
   const u = vaultUse(vault);
   const empty = num(vault.usdtBalance) === 0 && !vault.holdings?.length;
   return (

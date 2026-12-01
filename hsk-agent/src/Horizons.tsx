@@ -245,7 +245,6 @@ export default function HorizonBoard({ side, coin, chart, list, failed, period, 
         <header className="hz-head">
           <b>{t.hz[h]}</b>
           {h === 'short' && <span className="hz-warn">{t.hzCost}</span>}
-          <small>{t.hzSub[h]}</small>
         </header>
         <ol className="hz-list">
           {!list && !failed && Array.from({ length: ROWS[layout] }, (_, i) => <SkelRow key={i} />)}

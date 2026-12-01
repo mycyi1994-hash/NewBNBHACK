@@ -557,7 +557,6 @@ const amKo: typeof amEn = {
 /* ---------- the four columns under the chart (src/Horizons.tsx), the recommended mix (src/ComboSheet.tsx)
    and starting a strategy on the exchange (src/cexStart.tsx) ---------- */
 const boardEn = {
-  hzSub: { long: 'Holds for months', swing: 'Rides a move for weeks', short: 'In and out within days' } as Record<'long' | 'swing' | 'short', string>,
   hzCost: 'Costs add up fast',
   hzMore: (n?: number) => (n ? `See more · ${n}` : 'See more'),
   hzMoreHere: (n: number) => `Show ${n} more`, hzLess: 'Show fewer',
@@ -602,7 +601,6 @@ const boardEn = {
   csNoTwin: 'There is no DEX version of this one.',
 };
 const boardKo: typeof boardEn = {
-  hzSub: { long: '몇 달씩 들고 가요', swing: '몇 주 단위로 타요', short: '며칠 안에 사고팔아요' },
   hzCost: '자주 사고팔아 비용이 커요',
   hzMore: (n) => (n ? `더 보러가기 · ${n}개` : '더 보러가기'),
   hzMoreHere: (n) => `${n}개 더 보기`, hzLess: '접기',
@@ -1122,7 +1120,6 @@ const r10sKo: typeof r10sEn = {
 
 // ---- Team F, round 9: the first screen, the app shell and the flows (Trade, App, HireSheet input, Account, Builder) ----
 const shellEn = {
-  promise: 'Hire an agent: it buys and sells for you from your own vault, only as much as you set.',
   promiseVault: 'See a real vault · test it',
   wheelHint: 'The wheel scrolls the page. Zoom with Ctrl + wheel, or click the chart first.',
   vmShowcase: 'Look inside a real vault', vmMine: 'Open my vault',
@@ -1137,7 +1134,6 @@ const shellEn = {
   buHire: 'Hire',
 };
 const shellKo: typeof shellEn = {
-  promise: '에이전트에게 맡기면, 내 금고에서 정해 둔 만큼만 대신 사고팔아요',
   promiseVault: '실제 금고 보기 · 직접 시험',
   wheelHint: '휠은 페이지를 내려요. 확대는 Ctrl + 휠, 또는 차트를 한 번 누른 뒤 휠.',
   vmShowcase: '실제 금고 둘러보기', vmMine: '내 금고 보기',

@@ -205,16 +205,6 @@ function MoreSheet({ vault, onGo, onVault, onClose }: { vault: VaultInfo | null;
 }
 
 /** What Moa does, in one line, where the trade screen begins; and the door to a real vault to look inside and test. */
-function PromiseLine({ onVault, className = '' }: { onVault: () => void; className?: string }) {
-  const { t } = useT();
-  return (
-    <p className={`promise ${className}`}>
-      <span className="promise-text">{t.promise}</span>
-      <button type="button" className="promise-vault" onClick={onVault}><Icon name="shield" size={13} />{t.promiseVault}</button>
-    </p>
-  );
-}
-
 function Topbar({ title, lead, vault, onMenu, onReload, onRetryVault }: { title: string; lead?: ReactNode; vault: VaultInfo | null; onMenu: () => void; onReload: () => void; onRetryVault: () => void }) {
   return (
     <header className="topbar">
@@ -715,8 +705,7 @@ function Shell() {
       <Sidebar view={view} go={go} hired={hired} vault={vault} onOpenHired={(id) => tell({ kind: 'status', hiredId: id })} onVault={openVault} />
       {/* data-market-ask: what "더 보러가기" asked the market to open on (side:coin:horizon), while the market is on screen. */}
       <main className="main" data-market-ask={view === 'agents' && marketAsk ? `${marketAsk.side}:${marketAsk.coin}:${marketAsk.horizon}` : undefined}>
-        <Topbar title={title} lead={view === 'trade' ? <PromiseLine onVault={openVault} className="desktop-only" /> : undefined} vault={vault} onMenu={() => setNavMini((v) => !v)} onReload={reloadVault} onRetryVault={retryVault} />
-        {view === 'trade' && <PromiseLine onVault={openVault} className="mobile-only promise-phone" />}
+        <Topbar title={title} vault={vault} onMenu={() => setNavMini((v) => !v)} onReload={reloadVault} onRetryVault={retryVault} />
         {/* On the trade screen the agents have their own tab under the chart, with the numbers; elsewhere, the bar. */}
         {view !== 'trade' && <MyAgentsBar hired={hired} now={now} onOpen={(id) => tell({ kind: 'status', hiredId: id })} onAll={() => go('mine')} />}
         {view === 'trade' && <Trade quotes={quotes} show={show} hired={hired} focus={fillFocus} lp={{ plan: lp, setPlan: openLp, vault, say: (text) => tell({ kind: 'note', text }) }}

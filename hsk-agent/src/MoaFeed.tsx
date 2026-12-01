@@ -944,7 +944,7 @@ export default function MoaFeed({ lp, onLp, quotes, vault, inject, context, agen
             : <button className="sq-btn" type="submit" disabled={!draft.trim()} aria-label={t.ask} data-tip={`${t.ask} (Enter)`}><SIcon name="arrowUp" size={16} /></button>}
         </div>
       </form>
-      <div className="feed-foot"><VaultLine vault={vault} /></div>
+      {vault?.configured && <div className="feed-foot"><VaultLine vault={vault} /></div>}
 
     </aside>
   );
